@@ -118,6 +118,22 @@ impl Guest for SoPv {
                 return Err(error::invalid("entry", format!("未知入口 {other}")));
             }
         };
+        // 建模/存储类入口成功后主动刷新面板。
+        // 实测 0.52.0：仅靠 design.changed 监听，插入完成后结构树会停留在旧快照。
+        if matches!(
+            entry.as_str(),
+            "pv-init"
+                | "insert-shell"
+                | "insert-head"
+                | "insert-nozzle"
+                | "insert-repad"
+                | "insert-support"
+                | "pv-sync"
+        ) {
+            if let Err(e) = panel::refresh() {
+                log::log(Level::Warn, &format!("面板刷新失败：{e:?}"));
+            }
+        }
         Ok(reply.to_string())
     }
 }
