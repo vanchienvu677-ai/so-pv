@@ -37,6 +37,11 @@
       "parameters.list",
       "parameters.delete",
       "solid.cylinder",
+      "solid.extrude",
+      "solid.revolve",
+      "sketch.spline.control_point",
+      "sketch.line",
+      "sketch.create",
       "solid.move",
       "material.assign",
       "storage.get",
@@ -188,6 +193,75 @@
         }
       },
       {
+        "name": "insert-head",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "required": [
+            "diameter_mm",
+            "nominal_thickness_mm"
+          ],
+          "properties": {
+            "diameter_basis": {
+              "type": "string",
+              "title": "直径基准",
+              "enum": [
+                "ID",
+                "OD"
+              ],
+              "default": "ID"
+            },
+            "diameter_mm": {
+              "type": "number",
+              "title": "直径 (mm)",
+              "description": "GB/T 25198 EHA 2:1，内径 300~3000",
+              "default": 2400
+            },
+            "nominal_thickness_mm": {
+              "type": "number",
+              "title": "名义壁厚 δn (mm)",
+              "default": 14
+            },
+            "min_formed_thickness_mm": {
+              "type": "number",
+              "title": "最小成形厚度 (mm)",
+              "description": "成形减薄后的最小厚度，不得大于 δn",
+              "default": 12.2
+            },
+            "straight_flange_mm": {
+              "type": "number",
+              "title": "直边高度 h2 (mm)",
+              "default": 40
+            },
+            "direction": {
+              "type": "string",
+              "title": "朝向",
+              "description": "-X 为左封头，只能作为第一个主构件",
+              "enum": [
+                "+X",
+                "-X"
+              ],
+              "default": "+X"
+            },
+            "material": {
+              "type": "string",
+              "title": "材质牌号",
+              "enum": [
+                "Q345R",
+                "Q235B",
+                "S30408",
+                "TA2"
+              ],
+              "default": "Q345R"
+            },
+            "if_revision": {
+              "type": "integer",
+              "title": "数据修订号"
+            }
+          }
+        }
+      },
+      {
         "name": "pv-sync",
         "effect": "edit",
         "input_schema": {
@@ -243,9 +317,10 @@
               "name": "主构件",
               "groups": [
                 {
-                  "name": "筒体",
+                  "name": "主构件",
                   "entries": [
-                    "insert-shell"
+                    "insert-shell",
+                    "insert-head"
                   ]
                 }
               ]

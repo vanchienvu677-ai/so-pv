@@ -107,6 +107,7 @@ impl Guest for SoPv {
             }
             "pv-ws-exit" => json!({ "ok": true }),
             "insert-shell" => geometry::with_rollback(|| geometry::insert_shell(&p))?,
+            "insert-head" => geometry::with_rollback(|| geometry::insert_head(&p))?,
             "pv-sync" => geometry::sync_layout()?,
             other => {
                 return Err(error::invalid("entry", format!("未知入口 {other}")));

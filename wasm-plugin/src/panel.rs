@@ -229,8 +229,8 @@ pub fn declarations() -> Declarations {
                 ui::RibbonTab {
                     name: "主构件".into(),
                     groups: vec![ui::RibbonGroup {
-                        name: "筒体".into(),
-                        entries: vec!["insert-shell".into()],
+                        name: "主构件".into(),
+                        entries: vec!["insert-shell".into(), "insert-head".into()],
                     }],
                 },
             ],
@@ -388,6 +388,7 @@ pub fn open_row_form(row_id: &str) -> Result<(), PluginError> {
             }
             let entry = match c.kind.as_str() {
                 "shell" => "insert-shell",
+                "elliptical_head" => "insert-head",
                 other => {
                     return Err(crate::error::invalid(
                         "row",

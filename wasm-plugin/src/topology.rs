@@ -57,12 +57,27 @@ pub fn layout(components: &[MainComponent]) -> Result<Vec<Slot>, String> {
     for c in components {
         let len = axial_length_mm(&c.kind, &c.params)
             .ok_or_else(|| format!("主构件 {} 缺少可计算轴向长度（type={}）", c.id, c.kind))?;
-        out.push(Slot {
-            id: c.id.clone(),
-            start_mm: cursor,
-            length_mm: len,
-        });
-        cursor += len;
+        let dir = c
+            .params
+            .get("direction")
+            .and_then(|v| v.as_str())
+            .unwrap_or("+X");
+        // 朝 -X 的构件（左封头）从串联点往回长，不推进游标；
+        // 这样「左封头 [-H,0] → 筒节 [0,L] → 右封头 [L,L+H]」是一条连续轴。
+        if dir.eq_ignore_ascii_case("-X") {
+            out.push(Slot {
+                id: c.id.clone(),
+                start_mm: cursor - len,
+                length_mm: len,
+            });
+        } else {
+            out.push(Slot {
+                id: c.id.clone(),
+                start_mm: cursor,
+                length_mm: len,
+            });
+            cursor += len;
+        }
     }
     Ok(out)
 }
@@ -161,6 +176,23 @@ mod tests {
             extra: Map::new(),
         };
         assert_eq!(attachment_x(&a, &slots), Some(1200.0));
+    }
+
+    #[test]
+    fn left_head_grows_backwards_and_shell_starts_at_tangent() {
+        let comps = vec![
+            comp(
+                "head_left",
+                "elliptical_head",
+                json!({ "diameter_basis": "ID", "diameter_mm": 2400, "straight_flange_mm": 40, "direction": "-X" }),
+            ),
+            comp("shell_1", "shell", shell_params(4000.0)),
+        ];
+        let slots = layout(&comps).unwrap();
+        assert_eq!(slots[0].start_mm, -640.0);
+        assert_eq!(slots[0].end_mm(), 0.0);
+        assert_eq!(slots[1].start_mm, 0.0);
+        assert_eq!(slots[1].end_mm(), 4000.0);
     }
 
     #[test]
