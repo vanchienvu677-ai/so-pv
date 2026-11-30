@@ -267,6 +267,33 @@ pub fn sync_layout() -> Result<Value, PluginError> {
         moved.push(json!({ "id": slot.id, "dx_mm": dx, "x_mm": slot.start_mm }));
     }
 
+    // 附属件跟随父件：目标位置由拓扑重新推导，位移 = 目标 − 已记（幂等）。
+    for idx in 0..assembly.attachments.len() {
+        let att = &assembly.attachments[idx];
+        let Some(target) = topology::attachment_x(att, &slots) else {
+            continue;
+        };
+        let (body, stored) = (
+            att.params.get("body").and_then(|v| v.as_str()).map(str::to_string),
+            att.params.get("abs_x_mm").and_then(|v| v.as_f64()),
+        );
+        let (Some(body), Some(stored)) = (body, stored) else {
+            continue;
+        };
+        let dx = target - stored;
+        if dx.abs() < 1e-6 {
+            continue;
+        }
+        cmd(
+            "solid.move",
+            json!({ "bodies": [body], "translate": [dx, 0.0, 0.0] }),
+        )?;
+        doc.assembly_mut().attachments[idx]
+            .params
+            .insert("abs_x_mm".into(), json!(target));
+        moved.push(json!({ "id": att.id, "dx_mm": dx, "x_mm": target }));
+    }
+
     let revision = if moved.is_empty() {
         doc.data_revision
     } else {
@@ -495,4 +522,335 @@ pub fn insert_head(raw: &Value) -> Result<Value, PluginError> {
         "total_depth_mm": h_total,
         "data_revision": revision,
     }))
+}
+
+#[derive(Debug, Deserialize)]
+struct NozzleInput {
+    parent_id: String,
+    dn: f64,
+    #[serde(default)]
+    tag: Option<String>,
+    #[serde(default)]
+    angle_deg: f64,
+    axial_pos_mm: f64,
+    #[serde(default)]
+    axial_ref: Option<String>,
+    #[serde(default)]
+    pipe_series: Option<String>,
+    #[serde(default)]
+    pipe_od_mm: Option<f64>,
+    #[serde(default)]
+    pipe_thickness_mm: Option<f64>,
+    #[serde(default)]
+    projection_from: Option<String>,
+    #[serde(default)]
+    projection_mm: Option<f64>,
+    #[serde(default)]
+    inner_protrusion_mm: Option<f64>,
+    #[serde(default)]
+    flange_standard: Option<String>,
+    #[serde(default)]
+    pressure_rating: Option<String>,
+    #[serde(default)]
+    flange_type: Option<String>,
+    #[serde(default)]
+    facing: Option<String>,
+    #[serde(default)]
+    material: Option<String>,
+    #[serde(default)]
+    if_revision: Option<u64>,
+}
+
+/// 方位角 → 径向单位向量。卧式：沿 +X 看，0° 为 +Y，顺时针。
+/// 该约定与 Schema `angle_convention.horizontal` 一致，PoC 目视确认后冻结。
+pub fn radial_dir(angle_deg: f64) -> [f64; 3] {
+    let a = angle_deg.to_radians();
+    [0.0, a.cos(), -a.sin()]
+}
+
+/// 管口贴合标记的几何位置：父件外表面点、接管起点、总长。
+/// 返回 (surface, start, length)；`start` 已含内伸段，`length` = 外伸 + 内伸。
+pub fn nozzle_geometry(
+    x_abs: f64,
+    di: f64,
+    t: f64,
+    angle_deg: f64,
+    inner: f64,
+    projection: f64,
+) -> ([f64; 3], [f64; 3], f64) {
+    let r_out = di / 2.0 + t;
+    let d = radial_dir(angle_deg);
+    let surface = [x_abs, d[1] * r_out, d[2] * r_out];
+    let start = [
+        surface[0] - d[0] * inner,
+        surface[1] - d[1] * inner,
+        surface[2] - d[2] * inner,
+    ];
+    (surface, start, projection + inner)
+}
+
+/// 接管外径：GB/T 17395 / HG/T 20592 的 A（英制）与 B（公制）系列常用档。
+fn pipe_od(dn: f64, series: &str) -> Option<f64> {
+    const A: &[(f64, f64)] = &[
+        (15.0, 21.3), (20.0, 26.9), (25.0, 33.7), (32.0, 42.4), (40.0, 48.3),
+        (50.0, 60.3), (65.0, 76.1), (80.0, 88.9), (100.0, 114.3), (125.0, 139.7),
+        (150.0, 168.3), (200.0, 219.1), (250.0, 273.0), (300.0, 323.9),
+    ];
+    const B: &[(f64, f64)] = &[
+        (15.0, 18.0), (20.0, 25.0), (25.0, 32.0), (32.0, 38.0), (40.0, 45.0),
+        (50.0, 57.0), (65.0, 76.0), (80.0, 89.0), (100.0, 108.0), (125.0, 133.0),
+        (150.0, 159.0), (200.0, 219.0), (250.0, 273.0), (300.0, 325.0),
+    ];
+    let table = if series.eq_ignore_ascii_case("B") { B } else { A };
+    table.iter().find(|(d, _)| (*d - dn).abs() < 1e-9).map(|(_, od)| *od)
+}
+
+/// 新增一个管口（骨架期：接管颈贴合标记，**不切除筒体材料**）。
+pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
+    let input: NozzleInput = serde_json::from_value(raw.clone())
+        .map_err(|e| invalid("input", format!("参数解析失败：{e}")))?;
+
+    if !(15.0..=300.0).contains(&input.dn) {
+        return Err(invalid("dn", "骨架期管口 DN 支持 15 ~ 300"));
+    }
+    if !(0.0..360.0).contains(&input.angle_deg) {
+        return Err(invalid("angle_deg", "方位角需在 0° ~ 360° 之间"));
+    }
+    let series = input.pipe_series.as_deref().unwrap_or("A").to_ascii_uppercase();
+    if series != "A" && series != "B" {
+        return Err(invalid("pipe_series", "接管系列只能是 A（英制）或 B（公制）"));
+    }
+    let od = match input.pipe_od_mm {
+        Some(v) => v,
+        None => pipe_od(input.dn, &series).ok_or_else(|| {
+            invalid(
+                "pipe_od_mm",
+                format!("DN{} 不在骨架期的 {series} 系列表中，请显式填写接管外径", input.dn),
+            )
+        })?,
+    };
+    let wall = input.pipe_thickness_mm.unwrap_or(6.0);
+    if !(1.0..od / 2.0).contains(&wall) {
+        return Err(invalid("pipe_thickness_mm", "接管壁厚需大于 1 mm 且小于外半径"));
+    }
+    let projection = input.projection_mm.unwrap_or(200.0);
+    if !(50.0..=2000.0).contains(&projection) {
+        return Err(invalid("projection_mm", "外伸长度需在 50 ~ 2000 mm 之间"));
+    }
+    let inner = input.inner_protrusion_mm.unwrap_or(0.0);
+    if !(0.0..=500.0).contains(&inner) {
+        return Err(invalid("inner_protrusion_mm", "内伸长度需在 0 ~ 500 mm 之间"));
+    }
+    let projection_from = input
+        .projection_from
+        .as_deref()
+        .unwrap_or("shell_od")
+        .to_ascii_lowercase();
+    if projection_from != "shell_od" && projection_from != "flange_face" {
+        return Err(invalid("projection_from", "外伸基准只能是 shell_od 或 flange_face"));
+    }
+    let grade = input.material.as_deref().unwrap_or("S30408");
+    let host_material = catalog::host_material(grade)?;
+
+    let mut doc = store::open(input.if_revision)?;
+    let (slot, di, t) = {
+        let assembly = doc.assembly().cloned().unwrap_or_default();
+        let slots =
+            topology::layout(&assembly.main_components).map_err(|e| invalid("assembly", e))?;
+        let comp = assembly
+            .main_components
+            .iter()
+            .find(|c| c.id == input.parent_id)
+            .ok_or_else(|| invalid("parent_id", format!("找不到父主构件 {}", input.parent_id)))?;
+        if comp.kind != "shell" {
+            return Err(invalid(
+                "parent_id",
+                "骨架期管口只支持挂在筒节上；封头接管随后续增量交付",
+            ));
+        }
+        let slot = slots
+            .iter()
+            .find(|s| s.id == comp.id)
+            .cloned()
+            .ok_or_else(|| invalid("parent_id", "父件缺少串联槽位"))?;
+        let di = comp
+            .params
+            .get("diameter_mm")
+            .and_then(|v| v.as_f64())
+            .ok_or_else(|| invalid("parent_id", "父件缺少直径参数"))?;
+        let t = comp
+            .params
+            .get("nominal_thickness_mm")
+            .and_then(|v| v.as_f64())
+            .ok_or_else(|| invalid("parent_id", "父件缺少壁厚参数"))?;
+        (slot, di, t)
+    };
+
+    let axial_ref = input.axial_ref.as_deref().unwrap_or("left_tl").to_string();
+    if axial_ref != "left_tl" && axial_ref != "right_tl" {
+        return Err(invalid("axial_ref", "轴向基准只能是 left_tl 或 right_tl"));
+    }
+    if input.axial_pos_mm < 0.0 || input.axial_pos_mm > slot.length_mm {
+        return Err(invalid(
+            "axial_pos_mm",
+            format!(
+                "轴向位置需在父筒节 0 ~ {:.1} mm 范围内",
+                slot.length_mm
+            ),
+        ));
+    }
+    let x_abs = if axial_ref == "right_tl" {
+        slot.end_mm() - input.axial_pos_mm
+    } else {
+        slot.start_mm + input.axial_pos_mm
+    };
+
+    // 贴合标记：从父筒体外表面起，沿径向伸出；内伸段向里，但不切材料。
+    let (surface, start, length) =
+        nozzle_geometry(x_abs, di, t, input.angle_deg, inner, projection);
+    let d = radial_dir(input.angle_deg);
+    let _ = surface;
+
+    let id = doc.next_id("nozzle");
+    let tag = input
+        .tag
+        .clone()
+        .unwrap_or_else(|| format!("N{}", doc.assembly().map(|a| a.attachments.len() + 1).unwrap_or(1)));
+    control::progress(0.2, &format!("创建管口 {tag}：DN{} ∠{:.0}°", input.dn, input.angle_deg));
+
+    let (comp_id, comp_name, body) = create_component(&format!("NOZZLE_{tag}_DN{:.0}", input.dn))?;
+    cmd(
+        "solid.cylinder",
+        json!({
+            "radius": od / 2.0,
+            "height": length,
+            "base": start,
+            "axis": d,
+            "operation": "new",
+            "body_name": body,
+        }),
+    )?;
+    cmd(
+        "solid.cylinder",
+        json!({
+            "radius": od / 2.0 - wall,
+            "height": length + 20.0,
+            "base": [start[0] - d[0] * 10.0, start[1] - d[1] * 10.0, start[2] - d[2] * 10.0],
+            "axis": d,
+            "operation": "cut",
+            "targets": [body],
+        }),
+    )?;
+    cmd(
+        "material.assign",
+        json!({ "bodies": [body], "material": host_material }),
+    )?;
+
+    let mut params = Map::new();
+    params.insert("tag".into(), json!(tag));
+    params.insert("dn".into(), json!(input.dn));
+    params.insert("pipe_series".into(), json!(series));
+    params.insert("pipe_od_mm".into(), json!(od));
+    params.insert("pipe_thickness_mm".into(), json!(wall));
+    params.insert("flange_standard".into(), json!(input.flange_standard.unwrap_or_else(|| "HG/T 20592-2009".into())));
+    params.insert("pressure_rating".into(), json!(input.pressure_rating.unwrap_or_else(|| "PN16".into())));
+    params.insert("flange_type".into(), json!(input.flange_type.unwrap_or_else(|| "WN".into())));
+    params.insert("facing".into(), json!(input.facing.unwrap_or_else(|| "RF".into())));
+    params.insert("axial_ref".into(), json!(axial_ref));
+    params.insert("axial_pos_mm".into(), json!(input.axial_pos_mm));
+    params.insert("angle_deg".into(), json!(input.angle_deg));
+    params.insert("projection_from".into(), json!(projection_from));
+    params.insert("projection_mm".into(), json!(projection));
+    params.insert("inner_protrusion_mm".into(), json!(inner));
+    params.insert("material".into(), json!(grade));
+    params.insert("body".into(), json!(body));
+    params.insert("component_name".into(), json!(comp_name));
+    params.insert("abs_x_mm".into(), json!(x_abs));
+    // 骨架期硬标注：贴合标记，筒体未开孔。
+    params.insert("opening".into(), json!("not_cut"));
+
+    {
+        let assembly = doc.assembly_mut();
+        assembly.attachments.push(crate::schema::Attachment {
+            id: id.clone(),
+            kind: "nozzle_manhole".into(),
+            parent_id: Some(input.parent_id.clone()),
+            component: Some(comp_name.clone()),
+            params,
+            extra: Map::new(),
+        });
+        let weld_id = doc.next_id("w_nozzle");
+        doc.assembly_mut().welds.push(Weld {
+            id: weld_id,
+            kind: "nozzle".into(),
+            joint: None,
+            component_id: None,
+            attachment_id: Some(id.clone()),
+            angle_deg: None,
+            detection_ratio_pct: None,
+            grade: None,
+            extra: Map::new(),
+        });
+    }
+
+    let revision = store::save(&mut doc)?;
+    Ok(json!({
+        "ok": true,
+        "kind": "nozzle",
+        "id": id,
+        "tag": tag,
+        "parent_id": input.parent_id,
+        "component": comp_name,
+        "body": body,
+        "angle_deg": input.angle_deg,
+        "x_mm": x_abs,
+        "opening": "not_cut",
+        "note": "骨架期管口为贴合标记，未切除筒体材料",
+        "data_revision": revision,
+    }))
+}
+
+#[cfg(test)]
+mod nozzle_tests {
+    use super::{nozzle_geometry, radial_dir};
+
+    #[test]
+    fn top_nozzle_starts_at_shell_od() {
+        let (surface, start, len) = nozzle_geometry(1200.0, 2400.0, 14.0, 0.0, 0.0, 200.0);
+        assert_eq!(surface, [1200.0, 1214.0, 0.0]);
+        assert_eq!(start, surface);
+        assert_eq!(len, 200.0);
+    }
+
+    #[test]
+    fn ninety_degree_nozzle_sits_on_minus_z() {
+        let (surface, _, _) = nozzle_geometry(1200.0, 2400.0, 14.0, 90.0, 0.0, 200.0);
+        assert!((surface[1]).abs() < 1e-9);
+        assert!((surface[2] + 1214.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn inner_protrusion_moves_start_inward() {
+        let (surface, start, len) = nozzle_geometry(0.0, 2400.0, 14.0, 0.0, 50.0, 200.0);
+        assert_eq!(start[1], surface[1] - 50.0);
+        assert_eq!(len, 250.0);
+    }
+
+    #[test]
+    fn zero_degrees_points_up() {
+        assert_eq!(radial_dir(0.0), [0.0, 1.0, 0.0]);
+    }
+
+    #[test]
+    fn ninety_degrees_points_to_minus_z() {
+        let d = radial_dir(90.0);
+        assert!((d[1]).abs() < 1e-12);
+        assert!((d[2] + 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn one_eighty_points_down() {
+        let d = radial_dir(180.0);
+        assert!((d[1] + 1.0).abs() < 1e-12);
+    }
 }

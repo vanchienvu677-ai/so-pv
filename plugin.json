@@ -262,6 +262,135 @@
         }
       },
       {
+        "name": "insert-nozzle",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "required": [
+            "parent_id",
+            "dn",
+            "axial_pos_mm"
+          ],
+          "properties": {
+            "parent_id": {
+              "type": "string",
+              "title": "父主构件 ID"
+            },
+            "dn": {
+              "type": "number",
+              "title": "公称直径 DN (mm)",
+              "default": 100
+            },
+            "tag": {
+              "type": "string",
+              "title": "管口位号",
+              "description": "如 N1；留空自动编号"
+            },
+            "angle_deg": {
+              "type": "number",
+              "title": "方位角 (°)",
+              "description": "沿 +X 看，0° 为 +Y，顺时针",
+              "default": 0
+            },
+            "axial_pos_mm": {
+              "type": "number",
+              "title": "轴向位置 (mm)",
+              "description": "自父件切线量起"
+            },
+            "axial_ref": {
+              "type": "string",
+              "title": "轴向基准",
+              "enum": [
+                "left_tl",
+                "right_tl"
+              ],
+              "default": "left_tl"
+            },
+            "pipe_series": {
+              "type": "string",
+              "title": "接管系列",
+              "enum": [
+                "A",
+                "B"
+              ],
+              "default": "A"
+            },
+            "pipe_od_mm": {
+              "type": "number",
+              "title": "接管外径 (mm)",
+              "description": "留空按 A/B 系列表取值"
+            },
+            "pipe_thickness_mm": {
+              "type": "number",
+              "title": "接管壁厚 (mm)",
+              "default": 6.0
+            },
+            "projection_from": {
+              "type": "string",
+              "title": "外伸基准",
+              "enum": [
+                "shell_od",
+                "flange_face"
+              ],
+              "default": "shell_od"
+            },
+            "projection_mm": {
+              "type": "number",
+              "title": "外伸长度 (mm)",
+              "default": 200
+            },
+            "inner_protrusion_mm": {
+              "type": "number",
+              "title": "内伸长度 (mm)",
+              "default": 0
+            },
+            "flange_standard": {
+              "type": "string",
+              "title": "法兰标准",
+              "default": "HG/T 20592-2009"
+            },
+            "pressure_rating": {
+              "type": "string",
+              "title": "压力等级",
+              "default": "PN16"
+            },
+            "flange_type": {
+              "type": "string",
+              "title": "法兰型式",
+              "default": "WN"
+            },
+            "facing": {
+              "type": "string",
+              "title": "密封面",
+              "enum": [
+                "RF",
+                "FF",
+                "M",
+                "FM",
+                "T",
+                "TG"
+              ],
+              "default": "RF"
+            },
+            "material": {
+              "type": "string",
+              "title": "材质牌号",
+              "enum": [
+                "S30408",
+                "Q345R",
+                "Q235B",
+                "TA2"
+              ],
+              "default": "S30408"
+            },
+            "if_revision": {
+              "type": "integer",
+              "title": "数据修订号"
+            }
+          }
+        }
+      },
+      {
         "name": "pv-sync",
         "effect": "edit",
         "input_schema": {
@@ -321,6 +450,17 @@
                   "entries": [
                     "insert-shell",
                     "insert-head"
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "附属件",
+              "groups": [
+                {
+                  "name": "管口",
+                  "entries": [
+                    "insert-nozzle"
                   ]
                 }
               ]

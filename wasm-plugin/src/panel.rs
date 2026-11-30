@@ -233,6 +233,13 @@ pub fn declarations() -> Declarations {
                         entries: vec!["insert-shell".into(), "insert-head".into()],
                     }],
                 },
+                ui::RibbonTab {
+                    name: "附属件".into(),
+                    groups: vec![ui::RibbonGroup {
+                        name: "管口".into(),
+                        entries: vec!["insert-nozzle".into()],
+                    }],
+                },
             ],
             panels: vec![(DockZone::Right, vec![PANEL_ID.to_string()])],
             builtin_panels: vec!["browser".into()],
@@ -269,6 +276,12 @@ fn spec_of(kind: &str, params: &serde_json::Map<String, serde_json::Value>) -> S
             "EHA DN{:.0} × δ{:.0}",
             g("diameter_mm").unwrap_or(0.0),
             g("nominal_thickness_mm").unwrap_or(0.0)
+        ),
+        "nozzle_manhole" => format!(
+            "{} DN{:.0} ∠{:.0}°",
+            params.get("tag").and_then(|v| v.as_str()).unwrap_or("N?"),
+            g("dn").unwrap_or(0.0),
+            g("angle_deg").unwrap_or(0.0)
         ),
         _ => String::new(),
     }
@@ -399,5 +412,22 @@ pub fn open_row_form(row_id: &str) -> Result<(), PluginError> {
             return crate::craft::plugin::forms::open(entry, &params.to_string());
         }
     }
-    Err(crate::error::invalid("row", format!("未找到主构件 {row_id}")))
+    for t in &assembly.attachments {
+        if t.id == row_id {
+            let mut params = json!({ "if_revision": doc.data_revision });
+            if let Some(obj) = params.as_object_mut() {
+                for (k, v) in &t.params {
+                    if k == "body" || k == "component_name" || k == "abs_x_mm" || k == "opening" {
+                        continue;
+                    }
+                    obj.insert(k.clone(), v.clone());
+                }
+                if let Some(p) = t.parent_id.clone() {
+                    obj.insert("parent_id".into(), json!(p));
+                }
+            }
+            return crate::craft::plugin::forms::open("insert-nozzle", &params.to_string());
+        }
+    }
+    Err(crate::error::invalid("row", format!("未找到构件 {row_id}")))
 }
