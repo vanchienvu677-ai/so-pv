@@ -17,6 +17,8 @@ mod catalog;
 mod error;
 mod geometry;
 mod panel;
+mod repad;
+mod saddle;
 mod schema;
 mod store;
 mod topology;
@@ -109,6 +111,8 @@ impl Guest for SoPv {
             "insert-shell" => geometry::with_rollback(|| geometry::insert_shell(&p))?,
             "insert-head" => geometry::with_rollback(|| geometry::insert_head(&p))?,
             "insert-nozzle" => geometry::with_rollback(|| geometry::insert_nozzle(&p))?,
+            "insert-repad" => geometry::with_rollback(|| repad::insert(&p))?,
+            "insert-support" => geometry::with_rollback(|| saddle::insert(&p))?,
             "pv-sync" => geometry::sync_layout()?,
             other => {
                 return Err(error::invalid("entry", format!("未知入口 {other}")));

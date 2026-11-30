@@ -235,10 +235,20 @@ pub fn declarations() -> Declarations {
                 },
                 ui::RibbonTab {
                     name: "附属件".into(),
-                    groups: vec![ui::RibbonGroup {
-                        name: "管口".into(),
-                        entries: vec!["insert-nozzle".into()],
-                    }],
+                    groups: vec![
+                        ui::RibbonGroup {
+                            name: "管口".into(),
+                            entries: vec!["insert-nozzle".into()],
+                        },
+                        ui::RibbonGroup {
+                            name: "补强圈".into(),
+                            entries: vec!["insert-repad".into()],
+                        },
+                        ui::RibbonGroup {
+                            name: "支座".into(),
+                            entries: vec!["insert-support".into()],
+                        },
+                    ],
                 },
             ],
             panels: vec![(DockZone::Right, vec![PANEL_ID.to_string()])],
@@ -282,6 +292,24 @@ fn spec_of(kind: &str, params: &serde_json::Map<String, serde_json::Value>) -> S
             params.get("tag").and_then(|v| v.as_str()).unwrap_or("N?"),
             g("dn").unwrap_or(0.0),
             g("angle_deg").unwrap_or(0.0)
+        ),
+        "repad" => format!(
+            "补强圈 DN{:.0} × δ{:.0} ∠{:.0}°",
+            g("repad_od_mm").unwrap_or(0.0),
+            g("thickness_mm").unwrap_or(0.0),
+            g("angle_deg").unwrap_or(0.0)
+        ),
+        "saddle" => format!(
+            "{} {} A={:.0}",
+            params
+                .get("saddle_type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("BI"),
+            match params.get("end_kind").and_then(|v| v.as_str()) {
+                Some("sliding") => "滑动",
+                _ => "固定",
+            },
+            g("a_mm").unwrap_or(0.0)
         ),
         _ => String::new(),
     }
@@ -367,7 +395,7 @@ fn project(doc: &Document) -> Vec<Datum> {
             data.push(text(format!("/tree/{row}/id"), t.id.clone()));
             data.push(text(format!("/tree/{row}/label"), t.id.clone()));
             data.push(text(format!("/tree/{row}/type"), t.kind.clone()));
-            data.push(text(format!("/tree/{row}/spec"), String::new()));
+            data.push(text(format!("/tree/{row}/spec"), spec_of(&t.kind, &t.params)));
             data.push(text(
                 format!("/tree/{row}/status"),
                 if t.parent_id.is_none() { "整机级" } else { "附属件" },
@@ -414,10 +442,28 @@ pub fn open_row_form(row_id: &str) -> Result<(), PluginError> {
     }
     for t in &assembly.attachments {
         if t.id == row_id {
+            let entry = match t.kind.as_str() {
+                "saddle" => "insert-support",
+                "repad" => "insert-repad",
+                "nozzle_manhole" => "insert-nozzle",
+                other => {
+                    return Err(crate::error::invalid(
+                        "row",
+                        format!("{other} 的表单回改将在后续增量交付"),
+                    ))
+                }
+            };
             let mut params = json!({ "if_revision": doc.data_revision });
             if let Some(obj) = params.as_object_mut() {
                 for (k, v) in &t.params {
-                    if k == "body" || k == "component_name" || k == "abs_x_mm" || k == "opening" {
+                    if k == "body"
+                        || k == "component_name"
+                        || k == "abs_x_mm"
+                        || k == "opening"
+                        || k == "representation"
+                        || k == "axial_ref"
+                        || k == "axial_pos_mm"
+                    {
                         continue;
                     }
                     obj.insert(k.clone(), v.clone());
@@ -426,7 +472,7 @@ pub fn open_row_form(row_id: &str) -> Result<(), PluginError> {
                     obj.insert("parent_id".into(), json!(p));
                 }
             }
-            return crate::craft::plugin::forms::open("insert-nozzle", &params.to_string());
+            return crate::craft::plugin::forms::open(entry, &params.to_string());
         }
     }
     Err(crate::error::invalid("row", format!("未找到构件 {row_id}")))

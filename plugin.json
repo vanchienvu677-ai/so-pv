@@ -37,6 +37,7 @@
       "parameters.list",
       "parameters.delete",
       "solid.cylinder",
+      "solid.combine",
       "solid.extrude",
       "solid.revolve",
       "sketch.spline.control_point",
@@ -391,6 +392,195 @@
         }
       },
       {
+        "name": "insert-support",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "required": [
+            "parent_id",
+            "a_mm"
+          ],
+          "properties": {
+            "parent_id": {
+              "type": "string",
+              "title": "父筒节 ID"
+            },
+            "saddle_type": {
+              "type": "string",
+              "title": "支座型式",
+              "description": "A / BI / BII；仅记录选型，几何为简化表示",
+              "enum": [
+                "A",
+                "BI",
+                "BII"
+              ],
+              "default": "BI"
+            },
+            "end_kind": {
+              "type": "string",
+              "title": "端部型式",
+              "enum": [
+                "fixed",
+                "sliding"
+              ],
+              "default": "fixed"
+            },
+            "ref_end": {
+              "type": "string",
+              "title": "轴向基准",
+              "enum": [
+                "left_tl",
+                "right_tl"
+              ],
+              "default": "left_tl"
+            },
+            "a_mm": {
+              "type": "number",
+              "title": "A：切线至支座中心线 (mm)",
+              "description": "需满足 A ≤ 0.2·L 且 A ≤ 0.5·Ri"
+            },
+            "wrap_angle_deg": {
+              "type": "number",
+              "title": "弧板包角 (°)",
+              "enum": [
+                120,
+                150
+              ],
+              "default": 120
+            },
+            "center_height_mm": {
+              "type": "number",
+              "title": "H：底板底面至筒体中心线 (mm)",
+              "description": "底板底面到筒体中心线；不是到底部切线",
+              "default": 1500
+            },
+            "saddle_width_mm": {
+              "type": "number",
+              "title": "支座轴向宽度 (mm)",
+              "default": 300
+            },
+            "web_thickness_mm": {
+              "type": "number",
+              "title": "腹板厚度 (mm)",
+              "default": 12
+            },
+            "base_plate_thickness_mm": {
+              "type": "number",
+              "title": "底板厚度 (mm)",
+              "default": 20
+            },
+            "base_width_mm": {
+              "type": "number",
+              "title": "底板宽度 (mm)",
+              "description": "横向（垂直于筒体轴）宽度，默认 2000",
+              "default": 2000
+            },
+            "with_wear_plate": {
+              "type": "boolean",
+              "title": "带耐磨板",
+              "default": true
+            },
+            "wear_plate_thickness_mm": {
+              "type": "number",
+              "title": "耐磨板厚度 (mm)",
+              "description": "留空取筒体名义壁厚 δn"
+            },
+            "material": {
+              "type": "string",
+              "title": "材质牌号",
+              "enum": [
+                "Q235B",
+                "Q345R",
+                "Q245R",
+                "S30408",
+                "TA2"
+              ],
+              "default": "Q235B"
+            },
+            "if_revision": {
+              "type": "integer",
+              "title": "数据修订号"
+            }
+          }
+        }
+      },
+      {
+        "name": "insert-repad",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "required": [
+            "parent_id"
+          ],
+          "properties": {
+            "parent_id": {
+              "type": "string",
+              "title": "父筒节 ID",
+              "description": "只能挂在筒节上；封头接管补强随后续增量"
+            },
+            "nozzle_tag": {
+              "type": "string",
+              "title": "关联管口位号",
+              "description": "填写后方位角与轴向位置按该管口取值，并切出管孔"
+            },
+            "repad_od_mm": {
+              "type": "number",
+              "title": "补强圈外径 D (mm)",
+              "description": "留空按管口外径 + 2×max(50, 1.5δn) 暂定"
+            },
+            "pad_width_mm": {
+              "type": "number",
+              "title": "补强圈轴向长度 (mm)",
+              "description": "留空取外径；须落在父筒节轴向范围内"
+            },
+            "thickness_mm": {
+              "type": "number",
+              "title": "补强圈厚度 δ (mm)",
+              "description": "不得大于壳体名义厚度的 1.5 倍；留空取壳体厚度"
+            },
+            "material": {
+              "type": "string",
+              "title": "补强圈材质",
+              "description": "留空与父件同材质；Cr-Mo 钢将被拒绝"
+            },
+            "angle_deg": {
+              "type": "number",
+              "title": "方位角 (°)",
+              "description": "未关联管口时使用；沿 +X 看，0° 为 +Y，顺时针"
+            },
+            "axial_pos_mm": {
+              "type": "number",
+              "title": "轴向位置 (mm)",
+              "description": "未关联管口时使用；留空取筒节中点"
+            },
+            "axial_ref": {
+              "type": "string",
+              "title": "轴向基准",
+              "enum": [
+                "left_tl",
+                "right_tl"
+              ],
+              "default": "left_tl"
+            },
+            "with_signal_hole": {
+              "type": "boolean",
+              "title": "设泄漏信号孔 M6",
+              "default": true
+            },
+            "fatigue_design": {
+              "type": "boolean",
+              "title": "疲劳设计",
+              "description": "为真时按 NB/T 11025 §1.4 拒绝补强圈",
+              "default": false
+            },
+            "if_revision": {
+              "type": "integer",
+              "title": "数据修订号"
+            }
+          }
+        }
+      },
+      {
         "name": "pv-sync",
         "effect": "edit",
         "input_schema": {
@@ -461,6 +651,18 @@
                   "name": "管口",
                   "entries": [
                     "insert-nozzle"
+                  ]
+                },
+                {
+                  "name": "补强圈",
+                  "entries": [
+                    "insert-repad"
+                  ]
+                },
+                {
+                  "name": "支座",
+                  "entries": [
+                    "insert-support"
                   ]
                 }
               ]

@@ -1,0 +1,25 @@
+{
+  "entry": "insert-nozzle",
+  "description": "在夹具筒节 shell_1 上插入 DN100、90° 管口（贴合标记）",
+  "design": "base_shell.sc",
+  "params": {
+    "parent_id": "shell_1",
+    "dn": 100,
+    "tag": "N1",
+    "angle_deg": 90,
+    "axial_pos_mm": 1200,
+    "projection_mm": 250
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "kind": "nozzle",
+        "parent_id": "shell_1",
+        "angle_deg": 90,
+        "x_mm": 1200,
+        "opening": "not_cut"
+      }
+    }
+  }
+}

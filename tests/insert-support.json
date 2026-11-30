@@ -1,0 +1,23 @@
+{
+  "entry": "insert-support",
+  "description": "卧式鞍座：DN2400 筒节上 A=400 固定端，默认 BI / 120° / H=1500",
+  "design": "base_shell.sc",
+  "params": {
+    "parent_id": "shell_1",
+    "a_mm": 400
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "kind": "saddle",
+        "parent_id": "shell_1",
+        "x_mm": 400,
+        "a_mm": 400,
+        "wrap_angle_deg": 120,
+        "center_height_mm": 1500,
+        "representation": "simplified"
+      }
+    }
+  }
+}
