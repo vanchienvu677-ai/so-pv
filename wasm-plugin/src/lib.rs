@@ -93,7 +93,11 @@ impl Guest for SoPv {
                 json!({ "ok": true })
             }
             "pv-edit" => {
-                let row = p.get("row").and_then(|v| v.as_str()).unwrap_or_default();
+                let row = p
+                    .get("row")
+                    .or_else(|| p.get("id"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default();
                 panel::open_row_form(row)?;
                 json!({ "ok": true, "opened": row })
             }
