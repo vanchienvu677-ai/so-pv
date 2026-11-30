@@ -1,0 +1,171 @@
+//! 串联拓扑：主构件沿装配点主轴首尾相接，附属件按父件 + 轴向基准定位。
+//!
+//! 这一层是纯函数，不碰宿主命令，便于在 `cargo test` 里用真实数字回归。
+//! 坐标一律为世界 X（卧式主轴），单向递增；立式走 `elevation_mm` 分支，见 `vertical_z`。
+
+use crate::schema::{Attachment, MainComponent};
+use serde_json::{Map, Value};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Slot {
+    pub id: String,
+    pub start_mm: f64,
+    pub length_mm: f64,
+}
+
+impl Slot {
+    pub fn end_mm(&self) -> f64 {
+        self.start_mm + self.length_mm
+    }
+}
+
+fn num(params: &Map<String, Value>, key: &str) -> Option<f64> {
+    params.get(key).and_then(|v| v.as_f64())
+}
+
+/// 单个主构件沿主轴的占用长度。
+///
+/// EHA 2:1 椭圆封头总深度 = Di/4 + 直边 h2（GB/T 25198）。
+/// 未知类型返回 None，由调用方决定是报错还是跳过——不猜。
+pub fn axial_length_mm(kind: &str, params: &Map<String, Value>) -> Option<f64> {
+    match kind {
+        "shell" | "cone" => num(params, "length_mm"),
+        "elliptical_head" => {
+            let d = num(params, "diameter_mm")?;
+            let h2 = num(params, "straight_flange_mm").unwrap_or(40.0);
+            let basis = params
+                .get("diameter_basis")
+                .and_then(|v| v.as_str())
+                .unwrap_or("ID");
+            let di = if basis.eq_ignore_ascii_case("OD") {
+                d - 2.0 * num(params, "nominal_thickness_mm").unwrap_or(0.0)
+            } else {
+                d
+            };
+            Some(di / 4.0 + h2)
+        }
+        "flat_head" => num(params, "thickness_mm").or(Some(0.0)),
+        _ => None,
+    }
+}
+
+/// 按数组顺序首尾串联；返回每个主构件的起点与长度。
+/// 任一构件长度无法确定时返回 Err(构件 id)，避免带着错误坐标继续重排。
+pub fn layout(components: &[MainComponent]) -> Result<Vec<Slot>, String> {
+    let mut out = Vec::with_capacity(components.len());
+    let mut cursor = 0.0_f64;
+    for c in components {
+        let len = axial_length_mm(&c.kind, &c.params)
+            .ok_or_else(|| format!("主构件 {} 缺少可计算轴向长度（type={}）", c.id, c.kind))?;
+        out.push(Slot {
+            id: c.id.clone(),
+            start_mm: cursor,
+            length_mm: len,
+        });
+        cursor += len;
+    }
+    Ok(out)
+}
+
+/// 附属件相对父件的轴向位置 → 世界 X。
+/// `axial_ref`：left_tl（父件左切线）/ right_tl（父件右切线）/ assembly_left。
+pub fn attachment_x(a: &Attachment, slots: &[Slot]) -> Option<f64> {
+    let pos = num(&a.params, "axial_pos_mm")?;
+    let parent = a.parent_id.as_deref()?;
+    let slot = slots.iter().find(|s| s.id == parent)?;
+    let reference = a
+        .params
+        .get("axial_ref")
+        .and_then(|v| v.as_str())
+        .unwrap_or("left_tl");
+    Some(match reference {
+        "right_tl" => slot.end_mm() - pos,
+        _ => slot.start_mm + pos,
+    })
+}
+
+/// 立式：底部基准到管口中心线的绝对标高。
+pub fn vertical_z(a: &Attachment) -> Option<f64> {
+    num(&a.params, "elevation_mm")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn comp(id: &str, kind: &str, params: Value) -> MainComponent {
+        MainComponent {
+            id: id.into(),
+            kind: kind.into(),
+            component: format!("C_{id}"),
+            params: params.as_object().cloned().unwrap_or_default(),
+            extra: Map::new(),
+        }
+    }
+
+    fn shell_params(len: f64) -> Value {
+        json!({ "diameter_basis": "ID", "diameter_mm": 2400, "nominal_thickness_mm": 14, "length_mm": len })
+    }
+
+    #[test]
+    fn shells_are_joined_end_to_end() {
+        let comps = vec![
+            comp("shell_1", "shell", shell_params(4000.0)),
+            comp("shell_2", "shell", shell_params(1000.0)),
+        ];
+        let slots = layout(&comps).unwrap();
+        assert_eq!(slots[0].start_mm, 0.0);
+        assert_eq!(slots[0].length_mm, 4000.0);
+        assert_eq!(slots[1].start_mm, 4000.0);
+        assert_eq!(slots[1].end_mm(), 5000.0);
+    }
+
+    #[test]
+    fn eha_depth_is_quarter_diameter_plus_straight_flange() {
+        let p = json!({ "diameter_basis": "ID", "diameter_mm": 2400, "straight_flange_mm": 40 });
+        // 2400/4 + 40 = 640
+        assert_eq!(axial_length_mm("elliptical_head", p.as_object().unwrap()), Some(640.0));
+    }
+
+    #[test]
+    fn od_basis_head_uses_inner_diameter() {
+        let p = json!({ "diameter_basis": "OD", "diameter_mm": 2428, "nominal_thickness_mm": 14, "straight_flange_mm": 40 });
+        assert_eq!(axial_length_mm("elliptical_head", p.as_object().unwrap()), Some(640.0));
+    }
+
+    #[test]
+    fn head_plus_shell_layout() {
+        let comps = vec![
+            comp("head_left", "elliptical_head", json!({ "diameter_basis": "ID", "diameter_mm": 2400, "straight_flange_mm": 40 })),
+            comp("shell_1", "shell", shell_params(4000.0)),
+        ];
+        let slots = layout(&comps).unwrap();
+        assert_eq!(slots[0].length_mm, 640.0);
+        assert_eq!(slots[1].start_mm, 640.0);
+    }
+
+    #[test]
+    fn attachment_uses_left_tangent_by_default() {
+        let comps = vec![comp("shell_1", "shell", shell_params(4000.0))];
+        let slots = layout(&comps).unwrap();
+        let a = Attachment {
+            id: "nozzle_n1".into(),
+            kind: "nozzle_manhole".into(),
+            parent_id: Some("shell_1".into()),
+            component: None,
+            params: json!({ "axial_pos_mm": 1200.0, "axial_ref": "left_tl" })
+                .as_object()
+                .cloned()
+                .unwrap(),
+            extra: Map::new(),
+        };
+        assert_eq!(attachment_x(&a, &slots), Some(1200.0));
+    }
+
+    #[test]
+    fn unknown_component_type_is_an_error_not_a_guess() {
+        let comps = vec![comp("x", "mystery", json!({}))];
+        assert!(layout(&comps).is_err());
+    }
+}

@@ -1,0 +1,12 @@
+{
+  "entry": "pv-selfcheck",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "has_data": false
+      }
+    }
+  }
+}

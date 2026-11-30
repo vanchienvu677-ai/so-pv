@@ -1,0 +1,21 @@
+{
+  "entry": "insert-shell",
+  "params": {
+    "diameter_basis": "ID",
+    "diameter_mm": 2400,
+    "nominal_thickness_mm": 14,
+    "length_mm": 4000,
+    "longitudinal_seam_angle_deg": 45,
+    "material": "Q345R"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "kind": "shell",
+        "start_mm": 0,
+        "end_mm": 4000
+      }
+    }
+  }
+}

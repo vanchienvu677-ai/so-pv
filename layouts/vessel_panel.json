@@ -1,0 +1,148 @@
+{
+  "root": 0,
+  "nodes": [
+    {
+      "widget": {
+        "group": [
+          1,
+          2,
+          6
+        ]
+      }
+    },
+    {
+      "widget": {
+        "toolbar": [
+          {
+            "label": "初始化",
+            "entry": "pv-init"
+          },
+          {
+            "label": "重排",
+            "entry": "pv-sync"
+          },
+          {
+            "label": "校验",
+            "entry": "pv-selfcheck"
+          }
+        ]
+      }
+    },
+    {
+      "widget": {
+        "tabs": [
+          {
+            "label": "设备结构树",
+            "child": 3
+          },
+          {
+            "label": "工程属性",
+            "child": 4
+          },
+          {
+            "label": "标准件库",
+            "child": 5
+          }
+        ]
+      }
+    },
+    {
+      "widget": {
+        "table": {
+          "bind": "/tree",
+          "row_id": "id",
+          "columns": [
+            {
+              "key": "label",
+              "label": "名称",
+              "unit": null
+            },
+            {
+              "key": "type",
+              "label": "类型",
+              "unit": null
+            },
+            {
+              "key": "spec",
+              "label": "规格",
+              "unit": null
+            },
+            {
+              "key": "status",
+              "label": "状态",
+              "unit": null
+            }
+          ],
+          "select": "single",
+          "on_select": "pv-edit",
+          "on_edit": null
+        }
+      }
+    },
+    {
+      "widget": {
+        "form": {
+          "bind": "/summary",
+          "fields": [
+            {
+              "key": "schema_version",
+              "label": "Schema 版本",
+              "kind": "number",
+              "choices": [],
+              "on_change": null
+            },
+            {
+              "key": "data_revision",
+              "label": "数据修订",
+              "kind": "number",
+              "choices": [],
+              "on_change": null
+            },
+            {
+              "key": "main_count",
+              "label": "主构件",
+              "kind": "number",
+              "choices": [],
+              "on_change": null
+            },
+            {
+              "key": "attach_count",
+              "label": "附属件",
+              "kind": "number",
+              "choices": [],
+              "on_change": null
+            },
+            {
+              "key": "weld_count",
+              "label": "焊缝",
+              "kind": "number",
+              "choices": [],
+              "on_change": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "widget": {
+        "text": "标准件库 22 族将在 v0.9.0 接入；0.8.0-alpha 骨架仅含筒节与串联重排。"
+      }
+    },
+    {
+      "widget": {
+        "form": {
+          "bind": "/status",
+          "fields": [
+            {
+              "key": "message",
+              "label": "状态",
+              "kind": "text",
+              "choices": [],
+              "on_change": null
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

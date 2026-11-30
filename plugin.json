@@ -1,0 +1,272 @@
+{
+  "id": "so-pv",
+  "name": "湖阳 PV 压力容器",
+  "version": "0.8.0-alpha.1",
+  "min_host_version": "0.51.0",
+  "description": "压力容器参数化建模（重写版 0.8.0-alpha 骨架）：装配点串联、设备结构树、Schema v2 存储；筒节已跑通，管口/支座/导出随后续增量交付。",
+  "capabilities": [
+    "commands@0.2",
+    "design@0.1",
+    "storage@0.1",
+    "ui@0.1",
+    "forms@0.1",
+    "dialog@0.1",
+    "user-storage@0.1"
+  ],
+  "runtime": {
+    "module": "plugin.wasm",
+    "limits": {
+      "fuel": 50000000000,
+      "memory_mib": 64,
+      "deadline_ms": 30000
+    },
+    "permissions": {
+      "files": [],
+      "clock": false,
+      "net": false,
+      "command_groups": []
+    },
+    "commands": [
+      "component.create",
+      "component.rename",
+      "component.delete",
+      "component.list",
+      "document.inspect",
+      "parameters.add",
+      "parameters.change",
+      "parameters.list",
+      "parameters.delete",
+      "solid.cylinder",
+      "solid.move",
+      "material.assign",
+      "storage.get",
+      "storage.set",
+      "plugin.preview"
+    ],
+    "listeners": [
+      {
+        "entry": "pv-refresh",
+        "on": [
+          "design.changed"
+        ]
+      }
+    ],
+    "entries": [
+      {
+        "name": "pv-init",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "properties": {}
+        }
+      },
+      {
+        "name": "pv-selfcheck",
+        "effect": "read",
+        "input_schema": {
+          "type": "object",
+          "properties": {}
+        }
+      },
+      {
+        "name": "pv-refresh",
+        "effect": "read",
+        "input_schema": {
+          "type": "object",
+          "properties": {}
+        }
+      },
+      {
+        "name": "pv-edit",
+        "effect": "read",
+        "input_schema": {
+          "type": "object",
+          "required": [
+            "row"
+          ],
+          "properties": {
+            "row": {
+              "type": "string",
+              "title": "行 ID"
+            }
+          }
+        }
+      },
+      {
+        "name": "pv-ws-enter",
+        "effect": "read",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "workspace": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      {
+        "name": "pv-ws-exit",
+        "effect": "read",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "workspace": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      {
+        "name": "insert-shell",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "required": [
+            "diameter_mm",
+            "nominal_thickness_mm",
+            "length_mm"
+          ],
+          "properties": {
+            "diameter_basis": {
+              "type": "string",
+              "title": "直径基准",
+              "enum": [
+                "ID",
+                "OD"
+              ],
+              "default": "ID"
+            },
+            "diameter_mm": {
+              "type": "number",
+              "title": "直径 (mm)",
+              "description": "按直径基准填写；ID 基准时为内径 Di",
+              "default": 2400
+            },
+            "nominal_thickness_mm": {
+              "type": "number",
+              "title": "名义壁厚 δn (mm)",
+              "default": 14
+            },
+            "negative_tolerance_mm": {
+              "type": "number",
+              "title": "钢板负偏差 C1 (mm)",
+              "default": 0.3
+            },
+            "corrosion_allowance_mm": {
+              "type": "number",
+              "title": "腐蚀裕量 C2 (mm)",
+              "default": 2.0
+            },
+            "length_mm": {
+              "type": "number",
+              "title": "筒节长度 L (mm)",
+              "default": 4000
+            },
+            "longitudinal_seam_angle_deg": {
+              "type": "number",
+              "title": "纵焊缝方位角 (°)",
+              "description": "自 0° 基准顺时针；写入 welds[]，不存于筒节参数",
+              "default": 0
+            },
+            "material": {
+              "type": "string",
+              "title": "材质牌号",
+              "enum": [
+                "Q345R",
+                "Q235B",
+                "S30408",
+                "TA2"
+              ],
+              "default": "Q345R"
+            },
+            "if_revision": {
+              "type": "integer",
+              "title": "数据修订号",
+              "description": "并发保护：与当前 data_revision 不一致时拒绝写入"
+            }
+          }
+        }
+      },
+      {
+        "name": "pv-sync",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "properties": {}
+        }
+      }
+    ],
+    "ui": {
+      "ui_version": 1,
+      "panels": [
+        {
+          "id": "vessel",
+          "title": "压力容器",
+          "zones": [
+            "right",
+            "bottom"
+          ],
+          "layout": {
+            "file": "layouts/vessel_panel.json"
+          }
+        }
+      ],
+      "workspaces": [
+        {
+          "id": "vessel",
+          "name": "压力容器",
+          "icon": "ws_design",
+          "applies_to": [
+            "part",
+            "assembly"
+          ],
+          "ribbon": [
+            {
+              "name": "开始",
+              "groups": [
+                {
+                  "name": "设备",
+                  "entries": [
+                    "pv-init",
+                    "pv-selfcheck"
+                  ]
+                },
+                {
+                  "name": "串联",
+                  "entries": [
+                    "pv-sync"
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "主构件",
+              "groups": [
+                {
+                  "name": "筒体",
+                  "entries": [
+                    "insert-shell"
+                  ]
+                }
+              ]
+            }
+          ],
+          "panels": [
+            [
+              "right",
+              [
+                "vessel"
+              ]
+            ]
+          ],
+          "builtin_panels": [
+            "browser"
+          ],
+          "on_enter": "pv-ws-enter",
+          "on_exit": "pv-ws-exit"
+        }
+      ]
+    },
+    "data_format": 2
+  }
+}

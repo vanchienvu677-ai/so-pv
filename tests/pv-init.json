@@ -1,0 +1,14 @@
+{
+  "entry": "pv-init",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "created": true,
+        "schema_version": 2,
+        "data_revision": 1
+      }
+    }
+  }
+}
