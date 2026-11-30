@@ -15,15 +15,18 @@
         "toolbar": [
           {
             "label": "初始化",
-            "entry": "pv-init"
+            "entry": "pv-init",
+            "icon": "icons/pv-init.svg"
           },
           {
             "label": "重排",
-            "entry": "pv-sync"
+            "entry": "pv-sync",
+            "icon": "icons/pv-sync.svg"
           },
           {
             "label": "校验",
-            "entry": "pv-selfcheck"
+            "entry": "pv-selfcheck",
+            "icon": "icons/pv-selfcheck.svg"
           }
         ]
       }

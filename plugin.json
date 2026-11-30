@@ -63,7 +63,8 @@
         "effect": "edit",
         "input_schema": {
           "type": "object",
-          "properties": {}
+          "properties": {},
+          "x-solidcraft-icon": "icons/pv-init.svg"
         }
       },
       {
@@ -71,7 +72,8 @@
         "effect": "read",
         "input_schema": {
           "type": "object",
-          "properties": {}
+          "properties": {},
+          "x-solidcraft-icon": "icons/pv-selfcheck.svg"
         }
       },
       {
@@ -190,7 +192,8 @@
               "title": "数据修订号",
               "description": "并发保护：与当前 data_revision 不一致时拒绝写入"
             }
-          }
+          },
+          "x-solidcraft-icon": "icons/insert-shell.svg"
         }
       },
       {
@@ -259,7 +262,8 @@
               "type": "integer",
               "title": "数据修订号"
             }
-          }
+          },
+          "x-solidcraft-icon": "icons/insert-head.svg"
         }
       },
       {
@@ -388,7 +392,8 @@
               "type": "integer",
               "title": "数据修订号"
             }
-          }
+          },
+          "x-solidcraft-icon": "icons/insert-nozzle.svg"
         }
       },
       {
@@ -501,7 +506,8 @@
               "type": "integer",
               "title": "数据修订号"
             }
-          }
+          },
+          "x-solidcraft-icon": "icons/insert-support.svg"
         }
       },
       {
@@ -577,7 +583,8 @@
               "type": "integer",
               "title": "数据修订号"
             }
-          }
+          },
+          "x-solidcraft-icon": "icons/insert-repad.svg"
         }
       },
       {
@@ -585,7 +592,8 @@
         "effect": "edit",
         "input_schema": {
           "type": "object",
-          "properties": {}
+          "properties": {},
+          "x-solidcraft-icon": "icons/pv-sync.svg"
         }
       }
     ],

@@ -23,7 +23,7 @@ echo "=== 3/4 暂存并校验（临时目录，插件文件夹名必须是 id）
 mkdir -p "$STAGE"
 cp "$ROOT/plugin.json" "$STAGE/"
 cp "$ROOT/plugin.wasm" "$STAGE/"
-cp -R "$ROOT/layouts" "$ROOT/tests" "$STAGE/"
+cp -R "$ROOT/layouts" "$ROOT/tests" "$ROOT/icons" "$STAGE/"
 "$CLI" plugin check "$STAGE"
 "$CLI" plugin test "$STAGE"
 
