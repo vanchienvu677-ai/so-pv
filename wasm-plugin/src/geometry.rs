@@ -61,7 +61,7 @@ struct ShellInput {
     if_revision: Option<u64>,
 }
 
-fn create_component(tag: &str) -> Result<(u64, String, String), PluginError> {
+pub(crate) fn create_component(tag: &str) -> Result<(u64, String, String), PluginError> {
     let created = cmd("component.create", json!({ "parent": 0, "activate": true }))?;
     let id = created
         .get("component")
@@ -77,7 +77,7 @@ fn create_component(tag: &str) -> Result<(u64, String, String), PluginError> {
     Ok((id, name, body))
 }
 
-fn add_param(name: &str, value_mm: f64) -> Result<(), PluginError> {
+pub(crate) fn add_param(name: &str, value_mm: f64) -> Result<(), PluginError> {
     cmd(
         "parameters.add",
         json!({ "name": name, "expression": format!("{value_mm} mm") }),
