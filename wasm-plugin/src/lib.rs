@@ -103,6 +103,23 @@ impl Guest for SoPv {
         log::log(Level::Debug, &format!("so-pv entry={entry}"));
         store::begin_run();
         let p = parse_params(&params)?;
+        // 朝向闸门：立式装配的建模几何通道尚未开放（构件按 X 轴建模）。
+        // 立式设计的正确路径：pv-adopt 收编（零写入）+ pv-sync 重排（沿 Z）。
+        if entry.starts_with("insert-") {
+            let snap = store::load()?;
+            if let Some(doc) = snap.document {
+                if doc
+                    .assembly()
+                    .map(|a| a.orientation.eq_ignore_ascii_case("vertical"))
+                    .unwrap_or(false)
+                {
+                    return Err(error::invalid(
+                        "assembly",
+                        "立式装配的建模通道尚未开放（几何入口仅支持卧式）；立式设计请用 pv-adopt 收编后用 pv-sync 重排",
+                    ));
+                }
+            }
+        }
         let reply = match entry.as_str() {
             "pv-init" => init(&p)?,
             "pv-selfcheck" => selfcheck()?,

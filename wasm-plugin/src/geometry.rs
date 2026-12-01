@@ -84,11 +84,15 @@ pub fn with_rollback<T>(f: impl FnOnce() -> Result<T, PluginError>) -> Result<T,
 }
 
 pub(crate) fn track_move(body: &str, dx: f64) {
+    track_move_vec(body, [dx, 0.0, 0.0]);
+}
+
+pub(crate) fn track_move_vec(body: &str, translate: [f64; 3]) {
     ACTIVE_RESOURCES.with(|resources| {
         resources
             .borrow_mut()
             .moves
-            .push((body.to_string(), [dx, 0.0, 0.0]));
+            .push((body.to_string(), translate));
     });
 }
 
@@ -302,25 +306,39 @@ pub fn sync_layout(raw: &Value) -> Result<Value, PluginError> {
     };
     let mut doc = store::open(input.if_revision)?;
     let assembly = doc.assembly().cloned().unwrap_or_default();
+    let vertical = assembly.orientation.eq_ignore_ascii_case("vertical");
     let slots = topology::layout(&assembly.main_components).map_err(|e| invalid("assembly", e))?;
+    let origin = assembly.origin_mm;
 
+    // 位移轴向：卧式 X，立式 Z。
     let mut moved: Vec<Value> = Vec::new();
+    let move_by = |body: &str, delta: f64, axis: usize| -> Result<(), PluginError> {
+        let mut translate = [0.0_f64; 3];
+        translate[axis] = delta;
+        cmd("solid.move", json!({ "bodies": [body], "translate": translate }))?;
+        let mut t = [0.0_f64; 3];
+        t[axis] = delta;
+        track_move_vec(body, t);
+        Ok(())
+    };
+
     for (idx, slot) in slots.iter().enumerate() {
         let (body, stored) = {
             let c = &assembly.main_components[idx];
+            let stored_key = if vertical { "start_z_mm" } else { "start_x_mm" };
             (
                 c.params
                     .get("body")
                     .and_then(|v| v.as_str())
                     .map(str::to_string),
                 c.params
-                    .get("start_x_mm")
+                    .get(stored_key)
                     .and_then(|v| v.as_f64())
                     .unwrap_or(slot.start_mm),
             )
         };
-        let dx = slot.start_mm - stored;
-        if dx.abs() < 1e-6 {
+        let delta = slot.start_mm - stored;
+        if delta.abs() < 1e-6 {
             continue;
         }
         let Some(body) = body else {
@@ -329,45 +347,55 @@ pub fn sync_layout(raw: &Value) -> Result<Value, PluginError> {
                 format!("主构件 {} 没有记录 body，无法重排（请重新插入）", slot.id),
             ));
         };
-        cmd(
-            "solid.move",
-            json!({ "bodies": [body], "translate": [dx, 0.0, 0.0] }),
-        )?;
-        track_move(&body, dx);
+        let axis = if vertical { 2usize } else { 0usize };
+        move_by(&body, delta, axis)?;
+        let stored_key = if vertical { "start_z_mm" } else { "start_x_mm" };
         doc.assembly_mut().main_components[idx]
             .params
-            .insert("start_x_mm".into(), json!(slot.start_mm));
-        moved.push(json!({ "id": slot.id, "dx_mm": dx, "x_mm": slot.start_mm }));
+            .insert(stored_key.into(), json!(slot.start_mm));
+        let axis_name = if vertical { "z_mm" } else { "x_mm" };
+        moved.push(json!({ "id": slot.id, "d_mm": delta, axis_name: slot.start_mm }));
     }
 
     // 附属件跟随父件：目标位置由拓扑重新推导，位移 = 目标 − 已记（幂等）。
+    // 卧式：axial_ref + axial_pos_mm → abs_x_mm；立式：elevation_datum + elevation_mm → abs_z_mm。
     for (idx, att) in assembly.attachments.iter().enumerate() {
-        let Some(target) = topology::attachment_x(att, &slots) else {
+        let Some(target) = topology::attachment_target(&assembly.orientation, att, &slots, &origin)
+        else {
             continue;
         };
-        let (body, stored) = (
-            att.params
-                .get("body")
-                .and_then(|v| v.as_str())
-                .map(str::to_string),
-            att.params.get("abs_x_mm").and_then(|v| v.as_f64()),
-        );
+        let (body, stored) = if vertical {
+            (
+                att.params
+                    .get("body")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string),
+                att.params.get("abs_z_mm").and_then(|v| v.as_f64()),
+            )
+        } else {
+            (
+                att.params
+                    .get("body")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string),
+                att.params.get("abs_x_mm").and_then(|v| v.as_f64()),
+            )
+        };
         let (Some(body), Some(stored)) = (body, stored) else {
             continue;
         };
-        let dx = target - stored;
-        if dx.abs() < 1e-6 {
+        let delta = target - stored;
+        if delta.abs() < 1e-6 {
             continue;
         }
-        cmd(
-            "solid.move",
-            json!({ "bodies": [body], "translate": [dx, 0.0, 0.0] }),
-        )?;
-        track_move(&body, dx);
+        let axis = if vertical { 2usize } else { 0usize };
+        move_by(&body, delta, axis)?;
+        let stored_key = if vertical { "abs_z_mm" } else { "abs_x_mm" };
         doc.assembly_mut().attachments[idx]
             .params
-            .insert("abs_x_mm".into(), json!(target));
-        moved.push(json!({ "id": att.id, "dx_mm": dx, "x_mm": target }));
+            .insert(stored_key.into(), json!(target));
+        let axis_name = if vertical { "z_mm" } else { "x_mm" };
+        moved.push(json!({ "id": att.id, "d_mm": delta, axis_name: target }));
     }
 
     let revision = if moved.is_empty() {
@@ -714,8 +742,8 @@ pub fn insert_spherical_head(raw: &Value) -> Result<Value, PluginError> {
 
     let id = doc.next_id("head");
     control::progress(0.15, &format!("创建球形封头 {id}：EHS DN{di:.0} × δ{t:.0}"));
-    let (comp_id, comp_name, body) = create_component(&format!("HEAD_EHS_DN{di:.0}"))?;
-    let sk = format!("Sk_Head_{comp_id}");
+    let (_comp_id, comp_name, body) = create_component(&format!("HEAD_EHS_DN{di:.0}"))?;
+    let sk = format!("Sk_Head_{_comp_id}");
 
     cmd("sketch.create", json!({ "plane": "XY", "name": sk }))?;
     // 端面环 → 外直边 → 外半球弧 → 球顶 → 内半球弧 → 内直边 → 闭合
@@ -896,7 +924,7 @@ pub fn insert_flat_head(raw: &Value) -> Result<Value, PluginError> {
 
     let id = doc.next_id("head");
     control::progress(0.15, &format!("创建平盖封头 {id}：DN{di:.0} × δ{thk:.0}"));
-    let (comp_id, comp_name, body) = create_component(&format!("HEAD_FLAT_DN{di:.0}"))?;
+    let (_comp_id, comp_name, body) = create_component(&format!("HEAD_FLAT_DN{di:.0}"))?;
     cmd(
         "solid.cylinder",
         json!({
@@ -1018,6 +1046,13 @@ struct NozzleInput {
 pub fn radial_dir(angle_deg: f64) -> [f64; 3] {
     let a = angle_deg.to_radians();
     [0.0, a.cos(), -a.sin()]
+}
+
+/// 立式方位角 → 径向单位向量：沿 -Z 看（俯视），0° 为 +Y，顺时针 → 90° 落 +X。
+/// 与 Schema `angle_convention.vertical`（view=-Z, zero=+Y, cw）一致。
+pub fn radial_dir_vertical(angle_deg: f64) -> [f64; 3] {
+    let a = angle_deg.to_radians();
+    [a.sin(), a.cos(), 0.0]
 }
 
 /// 管口贴合标记的几何位置：父件外表面点、接管起点、总长。

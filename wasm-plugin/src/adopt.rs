@@ -787,13 +787,7 @@ pub fn confirm(raw: &Value) -> Result<Value, crate::craft::plugin::types::Plugin
 
     let mut doc = store::open(input.if_revision)?;
     if let Some(orientation) = &input.orientation {
-        if orientation == "vertical" {
-            return Err(invalid(
-                "orientation",
-                "立式收编（标高体系）尚未开放，本版本仅支持 horizontal",
-            ));
-        }
-        if orientation != "horizontal" {
+        if orientation != "horizontal" && orientation != "vertical" {
             return Err(invalid("orientation", "orientation 只能是 horizontal 或 vertical"));
         }
         doc.assembly_mut().orientation = orientation.clone();
@@ -875,12 +869,17 @@ pub fn confirm(raw: &Value) -> Result<Value, crate::craft::plugin::types::Plugin
         });
     }
 
-    // 主构件按包络最小 X 排序，先落库，再对「全部受管主构件」统一算串联槽位
-    // （与 sync_layout 同一口径，已收编的旧主构件一并参与定位）。
+    // 主构件按串联轴排序（卧式按 X，立式按 Z），先落库，再对「全部受管主构件」
+    // 统一算串联槽位（与 sync_layout 同一口径，已收编的旧主构件一并参与定位）。
+    let vertical = doc
+        .assembly()
+        .map(|a| a.orientation.eq_ignore_ascii_case("vertical"))
+        .unwrap_or(false);
+    let axis_idx = if vertical { 2usize } else { 0usize };
     let mut mains: Vec<&Resolved> = resolved.iter().filter(|r| r.kind != "nozzle").collect();
     mains.sort_by(|a, b| {
-        a.center[0]
-            .partial_cmp(&b.center[0])
+        a.center[axis_idx]
+            .partial_cmp(&b.center[axis_idx])
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     let mut adopted: Vec<Value> = Vec::new();
@@ -914,7 +913,9 @@ pub fn confirm(raw: &Value) -> Result<Value, crate::craft::plugin::types::Plugin
             .collect()
     };
 
-    // 管口：按轴向包含关系归属父件；方位角用插件自己的 radial_dir 反查，保证口径一致。
+    // 管口：按串联轴包含关系归属父件；方位角按朝向用插件自己的径向函数反查。
+    // 卧式：axial_ref + axial_pos_mm（自切线）→ abs_x_mm；
+    // 立式：elevation_datum(vessel_base) + elevation_mm（自底部基准量到中心线）→ abs_z_mm。
     for r in resolved.iter().filter(|r| r.kind == "nozzle") {
         let parent = doc
             .assembly()
@@ -922,7 +923,9 @@ pub fn confirm(raw: &Value) -> Result<Value, crate::craft::plugin::types::Plugin
                 a.main_components.iter().find(|c| {
                     slot_map
                         .get(&c.id)
-                        .map(|(s, e)| r.center[0] >= *s - 1.0 && r.center[0] <= *e + 1.0)
+                        .map(|(s, e)| {
+                            r.center[axis_idx] >= *s - 1.0 && r.center[axis_idx] <= *e + 1.0
+                        })
                         .unwrap_or(false)
                 })
             })
@@ -931,25 +934,40 @@ pub fn confirm(raw: &Value) -> Result<Value, crate::craft::plugin::types::Plugin
             errors.push(json!({
                 "component": r.comp_name,
                 "reason": format!(
-                    "管口轴向位置 {:.0} 不在任何受管主构件范围内，未收编",
-                    r.center[0]
+                    "管口{}位置 {:.0} 不在任何受管主构件范围内，未收编",
+                    if vertical { "标高" } else { "轴向" },
+                    r.center[axis_idx]
                 )
             }));
             continue;
         };
-        let (start, _end) = slot_map.get(&parent.id).copied().unwrap_or((0.0, 0.0));
         let axis_guess = nozzle_axis_of(&r.body)?;
-        let angle = nearest_angle(&axis_guess);
+        let angle = if vertical {
+            nearest_angle_vertical(&axis_guess)
+        } else {
+            nearest_angle(&axis_guess)
+        };
         let tag = tag_from_name(&r.comp_name).unwrap_or_else(|| auto_tag(doc.assembly()));
         let mut params = r.params.clone();
         params.insert("tag".into(), json!(tag));
         params.insert("parent_id".into(), json!(parent.id));
-        params.insert("axial_ref".into(), json!("left_tl"));
-        params.insert(
-            "axial_pos_mm".into(),
-            json!(((r.center[0] - start) * 10.0).round() / 10.0),
-        );
-        params.insert("abs_x_mm".into(), json!(r.center[0]));
+        if vertical {
+            let origin_z = doc.assembly().map(|a| a.origin_mm[2]).unwrap_or(0.0);
+            params.insert("elevation_datum".into(), json!("vessel_base"));
+            params.insert(
+                "elevation_mm".into(),
+                json!(((r.center[2] - origin_z) * 10.0).round() / 10.0),
+            );
+            params.insert("abs_z_mm".into(), json!(r.center[2]));
+        } else {
+            let (start, _end) = slot_map.get(&parent.id).copied().unwrap_or((0.0, 0.0));
+            params.insert("axial_ref".into(), json!("left_tl"));
+            params.insert(
+                "axial_pos_mm".into(),
+                json!(((r.center[0] - start) * 10.0).round() / 10.0),
+            );
+            params.insert("abs_x_mm".into(), json!(r.center[0]));
+        }
         params.insert("angle_deg".into(), json!(angle));
         let id = doc.next_id("nozzle");
         doc.assembly_mut().attachments.push(Attachment {
@@ -1004,11 +1022,20 @@ fn nozzle_axis_of(body: &str) -> Result<[f64; 3], crate::craft::plugin::types::P
 
 /// 方位角反查：与 angle_convention（0°=+Y，顺时针）一致，用插件自己的 radial_dir。
 fn nearest_angle(axis: &[f64; 3]) -> f64 {
+    nearest_angle_with(axis, crate::geometry::radial_dir)
+}
+
+/// 立式方位角反查：沿 -Z 俯视，0°=+Y，顺时针（90°=+X）。
+fn nearest_angle_vertical(axis: &[f64; 3]) -> f64 {
+    nearest_angle_with(axis, crate::geometry::radial_dir_vertical)
+}
+
+fn nearest_angle_with(axis: &[f64; 3], dir_of: fn(f64) -> [f64; 3]) -> f64 {
     let axis = unit(axis).unwrap_or([0.0, 1.0, 0.0]);
     let mut best = 0.0_f64;
     let mut best_dot = -2.0_f64;
     for deg in 0..360u32 {
-        let rd = crate::geometry::radial_dir(deg as f64);
+        let rd = dir_of(deg as f64);
         let d = dot(&rd, &axis);
         if d > best_dot {
             best_dot = d;

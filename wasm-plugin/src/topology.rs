@@ -114,6 +114,37 @@ pub fn attachment_x(a: &Attachment, slots: &[Slot]) -> Option<f64> {
     })
 }
 
+/// 立式（orientation = vertical）：附属件目标世界 Z = 装配点 origin_z + elevation_mm。
+/// 标高体系（v1.6 §4.2）：elevation_datum 必为 vessel_base（底部基准 = 装配点原点），
+/// elevation_mm 自底部基准量到管口中心线；不依赖父件槽位，槽位仅用于归属判定。
+pub fn attachment_z(a: &Attachment, origin_z: f64) -> Option<f64> {
+    let datum = a
+        .params
+        .get("elevation_datum")
+        .and_then(|v| v.as_str())
+        .unwrap_or("vessel_base");
+    if datum != "vessel_base" {
+        return None;
+    }
+    let el = num(&a.params, "elevation_mm")?;
+    Some(origin_z + el)
+}
+
+/// 按装配朝向给出附属件目标坐标：卧式取 X，立式取 Z。
+/// 立式缺 elevation_datum/elevation_mm 时返回 None（由调用方跳过并报告）。
+pub fn attachment_target(
+    orientation: &str,
+    a: &Attachment,
+    slots: &[Slot],
+    origin: &[f64; 3],
+) -> Option<f64> {
+    if orientation.eq_ignore_ascii_case("vertical") {
+        attachment_z(a, origin[2])
+    } else {
+        attachment_x(a, slots)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -219,5 +250,72 @@ mod tests {
     fn unknown_component_type_is_an_error_not_a_guess() {
         let comps = vec![comp("x", "mystery", json!({}))];
         assert!(layout(&comps).is_err());
+    }
+}
+
+#[cfg(test)]
+mod vertical_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn att(params: Value) -> Attachment {
+        Attachment {
+            id: "nozzle_n2".into(),
+            kind: "nozzle_manhole".into(),
+            parent_id: Some("shell_1".into()),
+            component: None,
+            params: params.as_object().cloned().unwrap(),
+            extra: Map::new(),
+        }
+    }
+
+    /// v1.6 §4.2 立式示例：elevation_datum=vessel_base，标高量到管口中心线。
+    #[test]
+    fn vertical_nozzle_uses_elevation_from_base() {
+        let a = att(json!({ "elevation_datum": "vessel_base", "elevation_mm": 2800.0 }));
+        let origin = [0.0, 0.0, 100.0];
+        assert_eq!(
+            attachment_target("vertical", &a, &[], &origin),
+            Some(2900.0)
+        );
+    }
+
+    #[test]
+    fn vertical_without_elevation_is_none_not_guess() {
+        let a = att(json!({ "axial_pos_mm": 1200.0 }));
+        assert_eq!(attachment_target("vertical", &a, &[], &[0.0; 3]), None);
+    }
+
+    #[test]
+    fn horizontal_still_uses_axial_path() {
+        let a = att(json!({ "axial_pos_mm": 1200.0, "axial_ref": "left_tl" }));
+        let comps = vec![MainComponent {
+            id: "shell_1".into(),
+            kind: "shell".into(),
+            component: "C_shell_1".into(),
+            params: json!({ "length_mm": 4000.0 }).as_object().cloned().unwrap(),
+            extra: Map::new(),
+        }];
+        let slots = layout(&comps).unwrap();
+        assert_eq!(
+            attachment_target("horizontal", &a, &slots, &[0.0; 3]),
+            Some(1200.0)
+        );
+    }
+
+    #[test]
+    fn spherical_head_occupies_half_inner_radius_plus_flange() {
+        let comps = vec![MainComponent {
+            id: "head_1".into(),
+            kind: "spherical_head".into(),
+            component: "C_head_1".into(),
+            params: json!({ "diameter_basis": "ID", "diameter_mm": 2400.0, "straight_flange_mm": 25.0 })
+                .as_object()
+                .cloned()
+                .unwrap(),
+            extra: Map::new(),
+        }];
+        let slots = layout(&comps).unwrap();
+        assert_eq!(slots[0].length_mm, 1225.0);
     }
 }
