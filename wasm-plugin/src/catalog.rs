@@ -575,3 +575,102 @@ mod tests {
         assert_eq!(d.bolt_hole_mm, 18.0);
     }
 }
+
+/// 密封面尺寸（HG/T 20592-2009 表 3.2.5-1，本机原件 p14 Vision OCR 重建）。
+/// 返回 (密封面直径 d_mm, 凹凸面深度 f2, 榫槽面深度 f3)。
+/// - 突面 RF：f1 = 2.0（不随 DN 变）
+/// - 凹凸面 FM/M：f2；榫槽面 T/TG：f3
+/// d 列随 PN 分档（PN2.5/6/10/16/25/≥40）；榫/槽的 d 采用同 PN 的 d 列（简化表示），
+/// 表 3.2.5-1 中 W/X/Y/Z 列的语义未定案前不采用，留 TODO 待图 3.2.5-1 核对。
+pub fn facing_dims(rating: &str, dn: f64) -> Option<(f64, f64, f64)> {
+    let rat_u = rating.to_ascii_uppercase().replace(' ', "");
+    // 列顺序：PN2.5, PN6, PN10, PN16, PN25, ≥40
+    const D: &[(f64, [f64; 6])] = &[
+        (10.0, [35.0, 35.0, 40.0, 40.0, 40.0, 40.0]),
+        (15.0, [40.0, 40.0, 45.0, 45.0, 45.0, 45.0]),
+        (20.0, [50.0, 50.0, 58.0, 58.0, 58.0, 58.0]),
+        (25.0, [60.0, 60.0, 68.0, 68.0, 68.0, 68.0]),
+        (32.0, [70.0, 70.0, 78.0, 78.0, 78.0, 78.0]),
+        (40.0, [80.0, 80.0, 88.0, 88.0, 88.0, 88.0]),
+        (50.0, [90.0, 90.0, 102.0, 102.0, 102.0, 102.0]),
+        (65.0, [110.0, 110.0, 122.0, 122.0, 122.0, 122.0]),
+        (80.0, [128.0, 128.0, 138.0, 138.0, 138.0, 138.0]),
+        (100.0, [148.0, 148.0, 158.0, 158.0, 162.0, 162.0]),
+        (125.0, [178.0, 178.0, 188.0, 188.0, 188.0, 188.0]),
+        (150.0, [202.0, 202.0, 212.0, 212.0, 218.0, 218.0]),
+        (200.0, [258.0, 258.0, 268.0, 268.0, 278.0, 285.0]),
+        (250.0, [312.0, 312.0, 320.0, 320.0, 335.0, 345.0]),
+        (300.0, [365.0, 365.0, 370.0, 378.0, 395.0, 410.0]),
+        (350.0, [415.0, 415.0, 430.0, 428.0, 450.0, 465.0]),
+        (400.0, [465.0, 465.0, 482.0, 490.0, 505.0, 535.0]),
+        (450.0, [520.0, 520.0, 532.0, 550.0, 555.0, 560.0]),
+        (500.0, [570.0, 570.0, 585.0, 610.0, 615.0, 615.0]),
+        (600.0, [670.0, 670.0, 685.0, 725.0, 720.0, 735.0]),
+    ];
+    let col = if rat_u.contains("63") || rat_u.contains("100") || rat_u.contains("160") {
+        5usize // ≥40（PN40/63/100/160 同列）
+    } else if rat_u.contains("40") {
+        5usize
+    } else if rat_u.contains("25") {
+        4usize
+    } else if rat_u.contains("16") {
+        3usize
+    } else if rat_u.contains("10") {
+        2usize
+    } else if rat_u.contains("2.5") {
+        0usize
+    } else {
+        1usize // PN6
+    };
+    let row = D.iter().find(|(k, _)| (k - dn).abs() < 1e-6)?;
+    let d = row.1[col];
+    let (f2, f3) = if dn <= 80.0 {
+        (4.5, 4.0)
+    } else if dn <= 300.0 {
+        (5.0, 4.5)
+    } else {
+        (5.5, 5.0)
+    };
+    Some((d, f2, f3))
+}
+
+#[cfg(test)]
+mod facing_tests {
+    use super::*;
+
+    /// 黄金锚点：表 3.2.5-1（原件 p14）。
+    #[test]
+    fn facing_depths_split_f2_f3() {
+        let (d, f2, f3) = facing_dims("PN16", 100.0).expect("PN16 DN100");
+        assert_eq!(d, 158.0);
+        assert_eq!(f2, 5.0); // 凹凸
+        assert_eq!(f3, 4.5); // 榫槽
+    }
+
+    #[test]
+    fn facing_column_follows_rating() {
+        let (d10, _, _) = facing_dims("PN10", 100.0).expect("PN10");
+        let (d25, _, _) = facing_dims("PN25", 100.0).expect("PN25");
+        let (d40, _, _) = facing_dims("PN40", 100.0).expect("PN40");
+        assert_eq!(d10, 158.0);
+        assert_eq!(d25, 162.0);
+        assert_eq!(d40, 162.0);
+        let (d63, _, _) = facing_dims("PN63", 100.0).expect("PN63");
+        assert_eq!(d63, 162.0);
+    }
+
+    #[test]
+    fn facing_depth_steps_by_dn() {
+        assert_eq!(facing_dims("PN16", 50.0).unwrap().1, 4.5);
+        assert_eq!(facing_dims("PN16", 50.0).unwrap().2, 4.0);
+        assert_eq!(facing_dims("PN16", 350.0).unwrap().1, 5.5);
+        assert_eq!(facing_dims("PN16", 350.0).unwrap().2, 5.0);
+    }
+
+    #[test]
+    fn dn350_keeps_original_pn_irregularity() {
+        // 原件 DN350: PN10=430 > PN16=428（标准原文如此，非笔误）
+        assert_eq!(facing_dims("PN10", 350.0).unwrap().0, 430.0);
+        assert_eq!(facing_dims("PN16", 350.0).unwrap().0, 428.0);
+    }
+}

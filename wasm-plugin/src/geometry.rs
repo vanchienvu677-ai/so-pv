@@ -1017,28 +1017,64 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
                     "body_name": flg_body,
                 }),
             )?;
-            if facing.eq_ignore_ascii_case("RF") && !with_blind {
-                let rf_body = format!("{body}_rf");
-                cmd(
-                    "solid.cylinder",
-                    json!({
-                        "radius": flg.rf_od_mm / 2.0,
-                        "height": flg.rf_height_mm,
-                        "base": pt_from_start(neck_len + flg.thickness_mm - 0.5),
-                        "axis": d,
-                        "operation": "new",
-                        "body_name": rf_body,
-                    }),
-                )?;
-                cmd(
-                    "solid.combine",
-                    json!({
-                        "target": flg_body,
-                        "tools": [rf_body],
-                        "operation": "join",
-                        "keep_tools": false,
-                    }),
-                )?;
+            // 密封面几何（HG/T 20592-2009 表 3.2.5-1）：
+            // RF 突面凸台 / M 凸面凸台 / T 榫面凸台 → join；FM 凹面 / TG 槽面 → 在法兰面切凹坑。
+            // FF 全平面不加工。f1=2.0（RF）；M/FM 用 f2、T/TG 用 f3（catalog::facing_dims）。
+            let face_u = facing.to_ascii_uppercase();
+            if !with_blind && face_u != "FF" {
+                let (face_d, face_f) = if face_u == "RF" {
+                    (flg.rf_od_mm, flg.rf_height_mm)
+                } else if matches!(face_u.as_str(), "M" | "FM" | "T" | "TG") {
+                    let (std_d, f2, f3) = catalog::facing_dims(&facing, input.dn).ok_or_else(|| {
+                        invalid(
+                            "facing",
+                            format!("DN{:.0} 的 {facing} 密封面尺寸不在 HG/T 20592 表 3.2.5-1 覆盖范围", input.dn),
+                        )
+                    })?;
+                    let f = if face_u == "M" || face_u == "FM" { f2 } else { f3 };
+                    (std_d, f)
+                } else {
+                    return Err(invalid(
+                        "facing",
+                        format!("密封面 {facing} 不支持；可选 RF/FF/M/FM/T/TG"),
+                    ));
+                };
+                if face_u == "M" || face_u == "T" {
+                    let boss_body = format!("{body}_face");
+                    cmd(
+                        "solid.cylinder",
+                        json!({
+                            "radius": face_d / 2.0,
+                            "height": face_f,
+                            "base": pt_from_start(neck_len + flg.thickness_mm - 0.5),
+                            "axis": d,
+                            "operation": "new",
+                            "body_name": boss_body,
+                        }),
+                    )?;
+                    cmd(
+                        "solid.combine",
+                        json!({
+                            "target": flg_body,
+                            "tools": [boss_body],
+                            "operation": "join",
+                            "keep_tools": false,
+                        }),
+                    )?;
+                } else if face_u == "FM" || face_u == "TG" {
+                    // 凹坑：在法兰面往内挖 face_f 深的圆盘（[face−f, face]）
+                    cmd(
+                        "solid.cylinder",
+                        json!({
+                            "radius": face_d / 2.0,
+                            "height": face_f,
+                            "base": pt_from_start(neck_len + flg.thickness_mm - face_f),
+                            "axis": d,
+                            "operation": "cut",
+                            "targets": [flg_body],
+                        }),
+                    )?;
+                }
             }
             if !with_blind {
                 cmd(
@@ -1183,6 +1219,12 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
     params.insert("pressure_rating".into(), json!(rating));
     params.insert("flange_type".into(), json!(flg_type));
     params.insert("facing".into(), json!(facing));
+    // 密封面加工尺寸（表 3.2.5-1）：M/FM/T/TG 有标准 d 与深度；RF/FF 只记录既有推导值
+    if matches!(facing.to_ascii_uppercase().as_str(), "M" | "FM" | "T" | "TG") {
+        if let Some((d_std, _, _)) = catalog::facing_dims(&facing, input.dn) {
+            params.insert("facing_d_mm".into(), json!(d_std));
+        }
+    }
     params.insert("flange_od_mm".into(), json!(flg.od_mm));
     params.insert("flange_thickness_mm".into(), json!(flg.thickness_mm));
     params.insert("flange_rf_od_mm".into(), json!(flg.rf_od_mm));
