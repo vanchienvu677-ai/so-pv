@@ -1,0 +1,17 @@
+{
+  "entry": "pv-sync",
+  "description": "已对齐的基线装配重复同步不产生移动或修订",
+  "design": "base_shell.sc",
+  "params": {
+    "if_revision": 1
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "moved": [],
+        "data_revision": 1
+      }
+    }
+  }
+}

@@ -7,7 +7,8 @@
     "min_formed_thickness_mm": 12.2,
     "straight_flange_mm": 40,
     "direction": "-X",
-    "material": "Q345R"
+    "material": "Q345R",
+    "if_revision": 0
   },
   "expect": {
     "reply": {

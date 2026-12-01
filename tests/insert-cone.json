@@ -1,0 +1,26 @@
+{
+  "entry": "insert-cone",
+  "description": "创建 GB/T 25198 30° 折边变径锥段（DN2500→DN1500）",
+  "params": {
+    "diameter_basis": "ID",
+    "large_diameter_mm": 2500,
+    "small_diameter_mm": 1500,
+    "nominal_thickness_mm": 14,
+    "half_apex_angle_deg": 30,
+    "straight_flange_large_mm": 40,
+    "straight_flange_small_mm": 25,
+    "cone_type": "CHB",
+    "direction": "+X",
+    "material": "Q345R",
+    "if_revision": 0
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "kind": "cone",
+        "half_apex_angle_deg": 30
+      }
+    }
+  }
+}

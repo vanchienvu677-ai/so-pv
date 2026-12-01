@@ -1,16 +1,15 @@
 {
   "id": "so-pv",
   "name": "湖阳 PV 压力容器",
-  "version": "0.8.0-alpha.1",
+  "version": "0.8.0-alpha.2",
   "min_host_version": "0.51.0",
-  "description": "压力容器参数化建模（重写版 0.8.0-alpha 骨架）：装配点串联、设备结构树、Schema v2 存储；筒节已跑通，管口/支座/导出随后续增量交付。",
+  "description": "压力容器参数化建模（0.8.0-alpha.2）：筒节、EHA 椭圆封头（DN200~5000）、锥段/锥封头、DN15~800 欧标/美标法兰管口（含封头接管/盲板/小管口筋板）、标准人孔、补强圈、外压加强圈、鞍座、立式支座（耳座/裙座/支腿）与通用附件（吊耳/铭牌/接地板）。",
   "capabilities": [
     "commands@0.2",
     "design@0.1",
     "storage@0.1",
     "ui@0.1",
     "forms@0.1",
-    "dialog@0.1",
     "user-storage@0.1"
   ],
   "runtime": {
@@ -63,7 +62,13 @@
         "effect": "edit",
         "input_schema": {
           "type": "object",
-          "properties": {},
+          "properties": {
+            "if_revision": {
+              "type": "integer",
+              "title": "数据修订号",
+              "description": "可选并发保护：传入时必须与当前 data_revision 一致，桌面端留空自动读取"
+            }
+          },
           "x-solidcraft-icon": "icons/pv-init.svg"
         }
       },
@@ -181,8 +186,15 @@
               "title": "材质牌号",
               "enum": [
                 "Q345R",
+                "Q245R",
                 "Q235B",
+                "20",
+                "Q355D",
+                "16MnDR",
                 "S30408",
+                "S31603",
+                "Q345R+S30408",
+                "Q245R+S30408",
                 "TA2"
               ],
               "default": "Q345R"
@@ -218,7 +230,7 @@
             "diameter_mm": {
               "type": "number",
               "title": "直径 (mm)",
-              "description": "GB/T 25198 EHA 2:1，内径 300~3000",
+              "description": "GB/T 25198 EHA 2:1，内径 200~5000 mm",
               "default": 2400
             },
             "nominal_thickness_mm": {
@@ -241,6 +253,115 @@
               "type": "string",
               "title": "朝向",
               "description": "-X 为左封头，只能作为第一个主构件",
+              "oneOf": [
+                {
+                  "const": "+X",
+                  "title": "+X 右封头",
+                  "x-solidcraft-image": "images/head-right.png"
+                },
+                {
+                  "const": "-X",
+                  "title": "-X 左封头（首件）",
+                  "x-solidcraft-image": "images/head-left.png"
+                }
+              ],
+              "default": "+X"
+            },
+            "material": {
+              "type": "string",
+              "title": "材质牌号",
+              "enum": [
+                "Q345R",
+                "Q245R",
+                "Q235B",
+                "20",
+                "Q355D",
+                "16MnDR",
+                "S30408",
+                "S31603",
+                "Q345R+S30408",
+                "Q245R+S30408",
+                "TA2"
+              ],
+              "default": "Q345R"
+            },
+            "if_revision": {
+              "type": "integer",
+              "title": "数据修订号"
+            }
+          },
+          "x-solidcraft-icon": "icons/insert-head.svg"
+        }
+      },
+      {
+        "name": "insert-cone",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "required": [
+            "large_diameter_mm",
+            "small_diameter_mm",
+            "nominal_thickness_mm"
+          ],
+          "properties": {
+            "diameter_basis": {
+              "type": "string",
+              "title": "直径基准",
+              "enum": [
+                "ID",
+                "OD"
+              ],
+              "default": "ID"
+            },
+            "large_diameter_mm": {
+              "type": "number",
+              "title": "大端直径 (mm)",
+              "default": 2500
+            },
+            "small_diameter_mm": {
+              "type": "number",
+              "title": "小端直径 (mm)",
+              "default": 1500
+            },
+            "nominal_thickness_mm": {
+              "type": "number",
+              "title": "名义壁厚 δn (mm)",
+              "default": 14
+            },
+            "half_apex_angle_deg": {
+              "type": "number",
+              "title": "锥体半顶角 α (°)",
+              "description": "常用 30°；若填写总长 length_mm 则按总长反算",
+              "default": 30
+            },
+            "length_mm": {
+              "type": "number",
+              "title": "总长 (mm)",
+              "description": "留空按半顶角自动计算"
+            },
+            "straight_flange_large_mm": {
+              "type": "number",
+              "title": "大端直边 (mm)",
+              "default": 40
+            },
+            "straight_flange_small_mm": {
+              "type": "number",
+              "title": "小端直边 (mm)",
+              "default": 25
+            },
+            "cone_type": {
+              "type": "string",
+              "title": "锥壳型式",
+              "enum": [
+                "CHA",
+                "CHB",
+                "CHC"
+              ],
+              "default": "CHB"
+            },
+            "direction": {
+              "type": "string",
+              "title": "朝向",
               "enum": [
                 "+X",
                 "-X"
@@ -252,8 +373,15 @@
               "title": "材质牌号",
               "enum": [
                 "Q345R",
+                "Q245R",
                 "Q235B",
+                "20",
+                "Q355D",
+                "16MnDR",
                 "S30408",
+                "S31603",
+                "Q345R+S30408",
+                "Q245R+S30408",
                 "TA2"
               ],
               "default": "Q345R"
@@ -273,17 +401,18 @@
           "type": "object",
           "required": [
             "parent_id",
-            "dn",
-            "axial_pos_mm"
+            "dn"
           ],
           "properties": {
             "parent_id": {
               "type": "string",
-              "title": "父主构件 ID"
+              "title": "父主构件 ID",
+              "description": "支持筒节（shell）或椭圆封头（elliptical_head）"
             },
             "dn": {
               "type": "number",
               "title": "公称直径 DN (mm)",
+              "description": "支持 DN15 ~ DN800",
               "default": 100
             },
             "tag": {
@@ -300,7 +429,7 @@
             "axial_pos_mm": {
               "type": "number",
               "title": "轴向位置 (mm)",
-              "description": "自父件切线量起"
+              "description": "筒节管口自父件切线量起；封头管口可留空"
             },
             "axial_ref": {
               "type": "string",
@@ -310,6 +439,12 @@
                 "right_tl"
               ],
               "default": "left_tl"
+            },
+            "radial_offset_mm": {
+              "type": "number",
+              "title": "封头偏心距 (mm)",
+              "description": "挂在封头时使用，0 为中心管口",
+              "default": 0
             },
             "pipe_series": {
               "type": "string",
@@ -352,38 +487,103 @@
             "flange_standard": {
               "type": "string",
               "title": "法兰标准",
+              "enum": [
+                "HG/T 20592-2009",
+                "HG/T 20615-2009"
+              ],
               "default": "HG/T 20592-2009"
             },
             "pressure_rating": {
               "type": "string",
               "title": "压力等级",
+              "enum": [
+                "PN6",
+                "PN10",
+                "PN16",
+                "PN25",
+                "PN40",
+                "Class 150",
+                "Class 300",
+                "Class 600",
+                "Class 1500"
+              ],
               "default": "PN16"
             },
             "flange_type": {
               "type": "string",
               "title": "法兰型式",
+              "enum": [
+                "WN",
+                "SO",
+                "PL",
+                "BL"
+              ],
               "default": "WN"
             },
             "facing": {
               "type": "string",
               "title": "密封面",
-              "enum": [
-                "RF",
-                "FF",
-                "M",
-                "FM",
-                "T",
-                "TG"
+              "oneOf": [
+                {
+                  "const": "RF",
+                  "title": "RF 突面",
+                  "x-solidcraft-image": "images/facing-rf.png"
+                },
+                {
+                  "const": "FF",
+                  "title": "FF 全平面",
+                  "x-solidcraft-image": "images/facing-ff.png"
+                },
+                {
+                  "const": "M",
+                  "title": "M 凸面",
+                  "x-solidcraft-image": "images/facing-m.png"
+                },
+                {
+                  "const": "FM",
+                  "title": "FM 凹面",
+                  "x-solidcraft-image": "images/facing-fm.png"
+                },
+                {
+                  "const": "T",
+                  "title": "T 榫面",
+                  "x-solidcraft-image": "images/facing-t.png"
+                },
+                {
+                  "const": "TG",
+                  "title": "TG 槽面",
+                  "x-solidcraft-image": "images/facing-tg.png"
+                }
               ],
               "default": "RF"
+            },
+            "with_flange": {
+              "type": "boolean",
+              "title": "生成法兰盘实体",
+              "default": true
+            },
+            "with_blind": {
+              "type": "boolean",
+              "title": "带盲板/法兰盖 (BL)",
+              "default": false
+            },
+            "with_gusset": {
+              "type": "boolean",
+              "title": "带小管口加强筋 (DN≤40)",
+              "default": false
             },
             "material": {
               "type": "string",
               "title": "材质牌号",
               "enum": [
                 "S30408",
+                "S31603",
                 "Q345R",
+                "Q245R",
+                "20",
                 "Q235B",
+                "Q355D",
+                "16MnDR",
                 "TA2"
               ],
               "default": "S30408"
@@ -394,6 +594,208 @@
             }
           },
           "x-solidcraft-icon": "icons/insert-nozzle.svg"
+        }
+      },
+      {
+        "name": "insert-manhole",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "required": [
+            "parent_id"
+          ],
+          "properties": {
+            "parent_id": {
+              "type": "string",
+              "title": "父主构件 ID",
+              "description": "支持筒节（shell）或椭圆封头（elliptical_head）"
+            },
+            "standard": {
+              "type": "string",
+              "title": "人孔标准",
+              "enum": [
+                "HG/T 21518-2014",
+                "HG/T 21519-2014",
+                "HG/T 21520-2014",
+                "HG/T 21521-2014",
+                "HG/T 21523-2014",
+                "NB/T 47021-2012"
+              ],
+              "default": "HG/T 21518-2014"
+            },
+            "dn": {
+              "type": "number",
+              "title": "公称直径 DN (mm)",
+              "enum": [
+                450,
+                500,
+                600
+              ],
+              "default": 500
+            },
+            "pressure_rating": {
+              "type": "string",
+              "title": "压力等级",
+              "enum": [
+                "PN6",
+                "PN10",
+                "PN16",
+                "PN25",
+                "Class 150",
+                "Class 300"
+              ],
+              "default": "PN16"
+            },
+            "tag": {
+              "type": "string",
+              "title": "人孔位号",
+              "description": "如 M1 / m1；留空自动编号"
+            },
+            "angle_deg": {
+              "type": "number",
+              "title": "方位角 (°)",
+              "default": 0
+            },
+            "axial_pos_mm": {
+              "type": "number",
+              "title": "轴向位置 (mm)",
+              "description": "挂在筒节时自切线量起；留空取中点"
+            },
+            "axial_ref": {
+              "type": "string",
+              "title": "轴向基准",
+              "enum": [
+                "left_tl",
+                "right_tl"
+              ],
+              "default": "left_tl"
+            },
+            "radial_offset_mm": {
+              "type": "number",
+              "title": "封头偏心距 (mm)",
+              "default": 0
+            },
+            "projection_mm": {
+              "type": "number",
+              "title": "外伸总高 (mm)",
+              "default": 250
+            },
+            "neck_thickness_mm": {
+              "type": "number",
+              "title": "短节壁厚 (mm)",
+              "default": 10
+            },
+            "with_davit": {
+              "type": "boolean",
+              "title": "带回转吊柱",
+              "default": true
+            },
+            "material": {
+              "type": "string",
+              "title": "材质牌号",
+              "enum": [
+                "Q345R",
+                "Q245R",
+                "S30408",
+                "S31603",
+                "Q235B",
+                "16MnDR",
+                "TA2"
+              ],
+              "default": "Q345R"
+            },
+            "if_revision": {
+              "type": "integer",
+              "title": "数据修订号"
+            }
+          },
+          "x-solidcraft-icon": "icons/insert-nozzle.svg"
+        }
+      },
+      {
+        "name": "insert-stiffener",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "required": [
+            "parent_id",
+            "axial_pos_mm"
+          ],
+          "properties": {
+            "parent_id": {
+              "type": "string",
+              "title": "父筒节 ID"
+            },
+            "profile_type": {
+              "type": "string",
+              "title": "截面型式",
+              "enum": [
+                "tee",
+                "flat"
+              ],
+              "default": "tee"
+            },
+            "side": {
+              "type": "string",
+              "title": "布置位置",
+              "enum": [
+                "external",
+                "internal"
+              ],
+              "default": "external"
+            },
+            "axial_pos_mm": {
+              "type": "number",
+              "title": "轴向位置 (mm)"
+            },
+            "axial_ref": {
+              "type": "string",
+              "title": "轴向基准",
+              "enum": [
+                "left_tl",
+                "right_tl"
+              ],
+              "default": "left_tl"
+            },
+            "web_height_mm": {
+              "type": "number",
+              "title": "腹板高度 (mm)",
+              "default": 100
+            },
+            "web_thickness_mm": {
+              "type": "number",
+              "title": "腹板厚度 (mm)",
+              "default": 10
+            },
+            "flange_width_mm": {
+              "type": "number",
+              "title": "T 型翼缘宽度 (mm)",
+              "default": 100
+            },
+            "flange_thickness_mm": {
+              "type": "number",
+              "title": "T 型翼缘厚度 (mm)",
+              "default": 10
+            },
+            "material": {
+              "type": "string",
+              "title": "材质牌号",
+              "enum": [
+                "Q345R",
+                "Q245R",
+                "Q235B",
+                "Q355D",
+                "S30408",
+                "S31603"
+              ],
+              "default": "Q345R"
+            },
+            "if_revision": {
+              "type": "integer",
+              "title": "数据修订号"
+            }
+          },
+          "x-solidcraft-icon": "icons/insert-repad.svg"
         }
       },
       {
@@ -414,10 +816,22 @@
               "type": "string",
               "title": "支座型式",
               "description": "A / BI / BII；仅记录选型，几何为简化表示",
-              "enum": [
-                "A",
-                "BI",
-                "BII"
+              "oneOf": [
+                {
+                  "const": "A",
+                  "title": "A 型（轻型）",
+                  "x-solidcraft-image": "images/saddle-a.png"
+                },
+                {
+                  "const": "BI",
+                  "title": "BI 型（带垫板重型）",
+                  "x-solidcraft-image": "images/saddle-bi.png"
+                },
+                {
+                  "const": "BII",
+                  "title": "BII 型（加强重型）",
+                  "x-solidcraft-image": "images/saddle-bii.png"
+                }
               ],
               "default": "BI"
             },
@@ -447,9 +861,17 @@
             "wrap_angle_deg": {
               "type": "number",
               "title": "弧板包角 (°)",
-              "enum": [
-                120,
-                150
+              "oneOf": [
+                {
+                  "const": 120,
+                  "title": "120° 包角",
+                  "x-solidcraft-image": "images/wrap-120.png"
+                },
+                {
+                  "const": 150,
+                  "title": "150° 包角",
+                  "x-solidcraft-image": "images/wrap-150.png"
+                }
               ],
               "default": 120
             },
@@ -488,7 +910,11 @@
             "wear_plate_thickness_mm": {
               "type": "number",
               "title": "耐磨板厚度 (mm)",
-              "description": "留空取筒体名义壁厚 δn"
+              "description": "留空取筒体名义壁厚 δn",
+              "x-solidcraft-visible-when": {
+                "field": "with_wear_plate",
+                "eq": true
+              }
             },
             "material": {
               "type": "string",
@@ -497,7 +923,9 @@
                 "Q235B",
                 "Q345R",
                 "Q245R",
+                "Q355D",
                 "S30408",
+                "S31603",
                 "TA2"
               ],
               "default": "Q235B"
@@ -508,6 +936,204 @@
             }
           },
           "x-solidcraft-icon": "icons/insert-support.svg"
+        }
+      },
+      {
+        "name": "insert-vertical-support",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "required": [
+            "parent_id",
+            "support_type"
+          ],
+          "properties": {
+            "parent_id": {
+              "type": "string",
+              "title": "父筒节 ID"
+            },
+            "support_type": {
+              "type": "string",
+              "title": "立式支座型式",
+              "enum": [
+                "ear_lug",
+                "skirt",
+                "leg"
+              ],
+              "default": "ear_lug"
+            },
+            "ear_model": {
+              "type": "string",
+              "title": "耳座型号 (NB/T 47065.3)",
+              "default": "B6"
+            },
+            "count": {
+              "type": "integer",
+              "title": "耳座/支腿数量",
+              "default": 4
+            },
+            "start_angle_deg": {
+              "type": "number",
+              "title": "起始方位角 (°)",
+              "default": 45
+            },
+            "axial_pos_mm": {
+              "type": "number",
+              "title": "轴向位置 (mm)"
+            },
+            "axial_ref": {
+              "type": "string",
+              "title": "轴向基准",
+              "enum": [
+                "left_tl",
+                "right_tl"
+              ],
+              "default": "left_tl"
+            },
+            "skirt_length_mm": {
+              "type": "number",
+              "title": "裙座高度 (mm)",
+              "default": 2000
+            },
+            "skirt_thickness_mm": {
+              "type": "number",
+              "title": "裙座壁厚 (mm)",
+              "default": 12
+            },
+            "base_ring_width_mm": {
+              "type": "number",
+              "title": "裙座底环宽 (mm)",
+              "default": 180
+            },
+            "base_ring_thickness_mm": {
+              "type": "number",
+              "title": "裙座底环厚 (mm)",
+              "default": 28
+            },
+            "direction": {
+              "type": "string",
+              "title": "裙座/支腿延伸方向",
+              "enum": [
+                "-X",
+                "+X"
+              ],
+              "default": "-X"
+            },
+            "with_access_hole": {
+              "type": "boolean",
+              "title": "裙座带检查孔 SM",
+              "default": true
+            },
+            "leg_od_mm": {
+              "type": "number",
+              "title": "支腿钢管外径 (mm)",
+              "default": 114.3
+            },
+            "leg_length_mm": {
+              "type": "number",
+              "title": "支腿长度 (mm)",
+              "default": 1200
+            },
+            "material": {
+              "type": "string",
+              "title": "材质牌号",
+              "enum": [
+                "Q235B",
+                "Q345R",
+                "Q245R",
+                "Q355D",
+                "S30408",
+                "S31603"
+              ],
+              "default": "Q235B"
+            },
+            "if_revision": {
+              "type": "integer",
+              "title": "数据修订号"
+            }
+          },
+          "x-solidcraft-icon": "icons/insert-support.svg"
+        }
+      },
+      {
+        "name": "insert-accessory",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "required": [
+            "parent_id",
+            "accessory_type"
+          ],
+          "properties": {
+            "parent_id": {
+              "type": "string",
+              "title": "父筒节 ID"
+            },
+            "accessory_type": {
+              "type": "string",
+              "title": "附件类型",
+              "enum": [
+                "lifting_lug",
+                "nameplate",
+                "earthing_lug"
+              ],
+              "default": "lifting_lug"
+            },
+            "lug_style": {
+              "type": "string",
+              "title": "吊耳型式 (HG/T 21574)",
+              "enum": [
+                "SP",
+                "TPB"
+              ],
+              "default": "SP"
+            },
+            "load_ton": {
+              "type": "number",
+              "title": "吊耳额定起重量 (t)",
+              "default": 5
+            },
+            "angle_deg": {
+              "type": "number",
+              "title": "方位角 (°)",
+              "default": 0
+            },
+            "axial_pos_mm": {
+              "type": "number",
+              "title": "轴向位置 (mm)"
+            },
+            "axial_ref": {
+              "type": "string",
+              "title": "轴向基准",
+              "enum": [
+                "left_tl",
+                "right_tl"
+              ],
+              "default": "left_tl"
+            },
+            "standoff_mm": {
+              "type": "number",
+              "title": "铭牌支架伸出高度 (mm)",
+              "default": 100
+            },
+            "material": {
+              "type": "string",
+              "title": "材质牌号",
+              "enum": [
+                "Q345R",
+                "Q235B",
+                "S30408",
+                "S31603",
+                "Q245R"
+              ],
+              "default": "Q345R"
+            },
+            "if_revision": {
+              "type": "integer",
+              "title": "数据修订号"
+            }
+          },
+          "x-solidcraft-icon": "icons/insert-shell.svg"
         }
       },
       {
@@ -592,7 +1218,13 @@
         "effect": "edit",
         "input_schema": {
           "type": "object",
-          "properties": {},
+          "properties": {
+            "if_revision": {
+              "type": "integer",
+              "title": "数据修订号",
+              "description": "可选并发保护：传入时必须与当前 data_revision 一致，桌面端留空自动读取"
+            }
+          },
           "x-solidcraft-icon": "icons/pv-sync.svg"
         }
       }
@@ -647,7 +1279,8 @@
                   "name": "主构件",
                   "entries": [
                     "insert-shell",
-                    "insert-head"
+                    "insert-head",
+                    "insert-cone"
                   ]
                 }
               ]
@@ -656,21 +1289,30 @@
               "name": "附属件",
               "groups": [
                 {
-                  "name": "管口",
+                  "name": "管口与人孔",
                   "entries": [
-                    "insert-nozzle"
+                    "insert-nozzle",
+                    "insert-manhole"
                   ]
                 },
                 {
-                  "name": "补强圈",
+                  "name": "补强与加强",
                   "entries": [
-                    "insert-repad"
+                    "insert-repad",
+                    "insert-stiffener"
                   ]
                 },
                 {
                   "name": "支座",
                   "entries": [
-                    "insert-support"
+                    "insert-support",
+                    "insert-vertical-support"
+                  ]
+                },
+                {
+                  "name": "通用附件",
+                  "entries": [
+                    "insert-accessory"
                   ]
                 }
               ]

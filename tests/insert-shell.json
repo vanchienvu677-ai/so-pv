@@ -6,7 +6,8 @@
     "nominal_thickness_mm": 14,
     "length_mm": 4000,
     "longitudinal_seam_angle_deg": 45,
-    "material": "Q345R"
+    "material": "Q345R",
+    "if_revision": 0
   },
   "expect": {
     "reply": {

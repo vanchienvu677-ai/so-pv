@@ -186,7 +186,10 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             ));
         }
         let di = inner_diameter(&comp.params).ok_or_else(|| {
-            invalid("parent_id", "父件缺少 diameter_mm / nominal_thickness_mm，无法定位补强圈")
+            invalid(
+                "parent_id",
+                "父件缺少 diameter_mm / nominal_thickness_mm，无法定位补强圈",
+            )
         })?;
         let t_shell = comp
             .params
@@ -218,12 +221,8 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             let att = assembly
                 .attachments
                 .iter()
-                .find(|a| {
-                    a.kind == "nozzle_manhole" && param_str(&a.params, "tag") == tag
-                })
-                .ok_or_else(|| {
-                    invalid("nozzle_tag", format!("找不到位号为 {tag} 的管口"))
-                })?;
+                .find(|a| a.kind == "nozzle_manhole" && param_str(&a.params, "tag") == tag)
+                .ok_or_else(|| invalid("nozzle_tag", format!("找不到位号为 {tag} 的管口")))?;
             if att.parent_id.as_deref() != Some(input.parent_id.as_str()) {
                 return Err(invalid(
                     "nozzle_tag",
@@ -242,7 +241,11 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     .ok_or_else(|| invalid("nozzle_tag", "管口缺少轴向位置，无法定位补强圈"))?,
                 axial_ref: {
                     let r = param_str(&att.params, "axial_ref");
-                    if r.is_empty() { "left_tl".to_string() } else { r }
+                    if r.is_empty() {
+                        "left_tl".to_string()
+                    } else {
+                        r
+                    }
                 },
                 pipe_od_mm: num("pipe_od_mm"),
             })
@@ -314,7 +317,10 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         return Err(invalid("repad_od_mm", "补强圈外径需在 20 ~ 5000 mm 之间"));
     }
     if !(10.0..=5000.0).contains(&pad_width_mm) {
-        return Err(invalid("pad_width_mm", "补强圈轴向长度需在 10 ~ 5000 mm 之间"));
+        return Err(invalid(
+            "pad_width_mm",
+            "补强圈轴向长度需在 10 ~ 5000 mm 之间",
+        ));
     }
     if !(2.0..=200.0).contains(&thickness_mm) {
         return Err(invalid("thickness_mm", "补强圈厚度需在 2 ~ 200 mm 之间"));
@@ -387,7 +393,10 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
 
     // ---- 几何：同轴环带 ∩ 管口同轴圆盘 − 管孔 ----
     let id = doc.next_id("repad");
-    control::progress(0.15, &format!("创建补强圈 {id}：Ø{repad_od_mm:.0} × δ{thickness_mm:.0}"));
+    control::progress(
+        0.15,
+        &format!("创建补强圈 {id}：Ø{repad_od_mm:.0} × δ{thickness_mm:.0}"),
+    );
     let (_, comp_name, body) = create_component(&format!("REPAD_{id}"))?;
 
     let r_shell = di / 2.0 + t_shell; // 父筒节外半径：补强圈贴在此外壁上
@@ -405,71 +414,87 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     };
 
     // 环带外筒（母线沿 +X，与筒节同轴）
-    cmd(
-        "solid.cylinder",
-        json!({
-            "radius": r_out,
-            "height": pad_width_mm,
-            "base": [x0, 0.0, 0.0],
-            "axis": [1.0, 0.0, 0.0],
-            "operation": "new",
-            "body_name": body,
-        }),
-    )?;
-    // 内腔切除 → 得到内半径 = 父件外半径的环带
-    cmd(
-        "solid.cylinder",
-        json!({
-            "radius": r_shell,
-            "height": pad_width_mm + 20.0,
-            "base": [x0 - 10.0, 0.0, 0.0],
-            "axis": [1.0, 0.0, 0.0],
-            "operation": "cut",
-            "targets": [body],
-        }),
-    )?;
-    // 与管口同轴的圆盘（工具体），足够厚以横穿壳体
-    let disc = format!("{body}_disc");
-    cmd(
-        "solid.cylinder",
-        json!({
-            "radius": repad_od_mm / 2.0,
-            "height": disc_h,
-            "base": at(disc_h / 2.0),
-            "axis": d,
-            "operation": "new",
-            "body_name": disc,
-        }),
-    )?;
-    // 求交：环带 ∩ 圆盘 = 贴合曲面的补强板（宿主支持 intersect，不做切除近似）
-    control::progress(0.6, "环带 ∩ 管口圆盘");
-    cmd(
-        "solid.combine",
-        json!({
-            "target": body,
-            "tools": [disc],
-            "operation": "intersect",
-            "keep_tools": false,
-        }),
-    )?;
-    // 切管孔：半径取联动管口的外半径，得到环形补强板
-    if let Some(od_pipe) = pipe_od {
+    let preview = store::is_preview();
+    if preview {
+        // 实时预览模式：仅绘制包络圆盘并跳过切孔/赋材/落盘，300ms 拖参不阻塞
         cmd(
             "solid.cylinder",
             json!({
-                "radius": od_pipe / 2.0,
-                "height": disc_h + 100.0,
-                "base": at((disc_h + 100.0) / 2.0),
+                "radius": repad_od_mm / 2.0,
+                "height": thickness_mm + 2.0,
+                "base": at(1.0),
                 "axis": d,
+                "operation": "new",
+                "body_name": body,
+            }),
+        )?;
+    } else {
+        cmd(
+            "solid.cylinder",
+            json!({
+                "radius": r_out,
+                "height": pad_width_mm,
+                "base": [x0, 0.0, 0.0],
+                "axis": [1.0, 0.0, 0.0],
+                "operation": "new",
+                "body_name": body,
+            }),
+        )?;
+        // 内腔切除 → 得到内半径 = 父件外半径的环带
+        cmd(
+            "solid.cylinder",
+            json!({
+                "radius": r_shell,
+                "height": pad_width_mm + 20.0,
+                "base": [x0 - 10.0, 0.0, 0.0],
+                "axis": [1.0, 0.0, 0.0],
                 "operation": "cut",
                 "targets": [body],
             }),
         )?;
+        // 与管口同轴的圆盘（工具体），足够厚以横穿壳体
+        let disc = format!("{body}_disc");
+        cmd(
+            "solid.cylinder",
+            json!({
+                "radius": repad_od_mm / 2.0,
+                "height": disc_h,
+                "base": at(disc_h / 2.0),
+                "axis": d,
+                "operation": "new",
+                "body_name": disc,
+            }),
+        )?;
+        // 求交：环带 ∩ 圆盘 = 贴合曲面的补强板（宿主支持 intersect，不做切除近似）
+        control::progress(0.6, "环带 ∩ 管口圆盘");
+        cmd(
+            "solid.combine",
+            json!({
+                "target": body,
+                "tools": [disc],
+                "operation": "intersect",
+                "keep_tools": false,
+            }),
+        )?;
+        // 切管孔：半径取联动管口的外半径，得到环形补强板
+        if let Some(od_pipe) = pipe_od {
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": od_pipe / 2.0,
+                    "height": disc_h + 100.0,
+                    "base": at((disc_h + 100.0) / 2.0),
+                    "axis": d,
+                    "operation": "cut",
+                    "targets": [body],
+                }),
+            )?;
+        }
+        cmd(
+            "material.assign",
+            json!({ "bodies": [body], "material": host_material }),
+        )?;
     }
-    cmd(
-        "material.assign",
-        json!({ "bodies": [body], "material": host_material }),
-    )?;
 
     let representation = {
         let mut s = format!(
@@ -488,7 +513,10 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     };
 
     let mut params = Map::new();
-    params.insert("nozzle_tag".into(), json!(link.as_ref().map(|l| l.tag.clone())));
+    params.insert(
+        "nozzle_tag".into(),
+        json!(link.as_ref().map(|l| l.tag.clone())),
+    );
     params.insert("angle_deg".into(), json!(angle_deg));
     params.insert("axial_pos_mm".into(), json!(axial_pos_mm));
     params.insert("axial_ref".into(), json!(axial_ref));
@@ -530,9 +558,10 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     }
     let note = notes.join("；");
 
-    let revision = store::save(&mut doc)?;
+    let (revision, _) = store::commit_or_preview(&mut doc)?;
     Ok(json!({
         "ok": true,
+        "preview": preview,
         "kind": "repad",
         "id": id,
         "parent_id": input.parent_id,

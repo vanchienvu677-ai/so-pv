@@ -12,13 +12,13 @@
 //! `saddle_type` 只记录用户选型，不据此查表。
 
 use crate::catalog;
+use crate::craft::plugin::control;
+use crate::craft::plugin::types::PluginError;
 use crate::error::invalid;
-use crate::geometry::{add_param, create_component};
+use crate::geometry::{add_param, create_component, track_move};
 use crate::schema::Attachment;
 use crate::store::{self, cmd};
 use crate::topology;
-use crate::craft::plugin::control;
-use crate::craft::plugin::types::PluginError;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
@@ -168,9 +168,16 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     if !matches!(saddle_type.as_str(), "A" | "BI" | "BII") {
         return Err(invalid("saddle_type", "支座型式只能是 A / BI / BII"));
     }
-    let end_kind = input.end_kind.as_deref().unwrap_or("fixed").to_ascii_lowercase();
+    let end_kind = input
+        .end_kind
+        .as_deref()
+        .unwrap_or("fixed")
+        .to_ascii_lowercase();
     if end_kind != "fixed" && end_kind != "sliding" {
-        return Err(invalid("end_kind", "端部型式只能是 fixed（固定）或 sliding（滑动）"));
+        return Err(invalid(
+            "end_kind",
+            "端部型式只能是 fixed（固定）或 sliding（滑动）",
+        ));
     }
     let ref_end = input.ref_end.as_deref().unwrap_or("left_tl").to_string();
     if ref_end != "left_tl" && ref_end != "right_tl" {
@@ -191,13 +198,19 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     let host_material = catalog::host_material(grade)?;
 
     if !(100.0..=4000.0).contains(&width) {
-        return Err(invalid("saddle_width_mm", "支座轴向宽度需在 100 ~ 4000 mm 之间"));
+        return Err(invalid(
+            "saddle_width_mm",
+            "支座轴向宽度需在 100 ~ 4000 mm 之间",
+        ));
     }
     if !(4.0..=80.0).contains(&web_t) {
         return Err(invalid("web_thickness_mm", "腹板厚度需在 4 ~ 80 mm 之间"));
     }
     if !(6.0..=150.0).contains(&base_t) {
-        return Err(invalid("base_plate_thickness_mm", "底板厚度需在 6 ~ 150 mm 之间"));
+        return Err(invalid(
+            "base_plate_thickness_mm",
+            "底板厚度需在 6 ~ 150 mm 之间",
+        ));
     }
     if !(300.0..=8000.0).contains(&base_w) {
         return Err(invalid("base_width_mm", "底板宽度需在 300 ~ 8000 mm 之间"));
@@ -205,7 +218,10 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     if width < 3.0 * web_t {
         return Err(invalid(
             "saddle_width_mm",
-            format!("支座宽度需至少容纳两块腹板（≥ 3 × 腹板厚 = {:.1} mm）", 3.0 * web_t),
+            format!(
+                "支座宽度需至少容纳两块腹板（≥ 3 × 腹板厚 = {:.1} mm）",
+                3.0 * web_t
+            ),
         ));
     }
 
@@ -245,7 +261,11 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             .get("diameter_basis")
             .and_then(|v| v.as_str())
             .unwrap_or("ID");
-        let di = if basis.eq_ignore_ascii_case("OD") { d - 2.0 * t } else { d };
+        let di = if basis.eq_ignore_ascii_case("OD") {
+            d - 2.0 * t
+        } else {
+            d
+        };
         let span = match (slots.first(), slots.last()) {
             (Some(first), Some(last)) => last.end_mm() - first.start_mm,
             _ => 0.0,
@@ -256,7 +276,10 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     let r_od = ri + shell_t;
     let wear_t = input.wear_plate_thickness_mm.unwrap_or(shell_t);
     if with_wear && !(2.0..=60.0).contains(&wear_t) {
-        return Err(invalid("wear_plate_thickness_mm", "耐磨板厚度需在 2 ~ 60 mm 之间"));
+        return Err(invalid(
+            "wear_plate_thickness_mm",
+            "耐磨板厚度需在 2 ~ 60 mm 之间",
+        ));
     }
 
     if input.a_mm > slot.length_mm + 1e-9 {
@@ -300,7 +323,10 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     let id = doc.next_id("saddle");
     control::progress(
         0.15,
-        &format!("创建鞍座 {id}：{} {} A={:.0}", saddle_type, end_kind, input.a_mm),
+        &format!(
+            "创建鞍座 {id}：{} {} A={:.0}",
+            saddle_type, end_kind, input.a_mm
+        ),
     );
 
     let (comp_id, comp_name, body) = create_component(&format!("SADDLE_{saddle_type}"))?;
@@ -348,10 +374,14 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         "solid.move",
         json!({ "bodies": [body], "translate": [dx, 0.0, 0.0] }),
     )?;
-    cmd(
-        "material.assign",
-        json!({ "bodies": [body], "material": host_material }),
-    )?;
+    track_move(&body, dx);
+    let preview = store::is_preview();
+    if !preview {
+        cmd(
+            "material.assign",
+            json!({ "bodies": [body], "material": host_material }),
+        )?;
+    }
 
     let mut params = Map::new();
     params.insert("saddle_type".into(), json!(saddle_type));
@@ -375,7 +405,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     params.insert("with_wear_plate".into(), json!(with_wear));
     params.insert("wear_plate".into(), json!(with_wear));
     params.insert("wear_plate_thickness_mm".into(), json!(wear_t));
-    params.insert("shell_od_mm".into(), json!(r_od));
+    params.insert("shell_od_mm".into(), json!(2.0 * r_od));
     params.insert("material".into(), json!(grade));
     params.insert("body".into(), json!(body));
     params.insert("component_name".into(), json!(comp_name));
@@ -398,9 +428,10 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         });
     }
 
-    let revision = store::save(&mut doc)?;
+    let (revision, _) = store::commit_or_preview(&mut doc)?;
     Ok(json!({
         "ok": true,
+        "preview": preview,
         "kind": "saddle",
         "id": id,
         "parent_id": input.parent_id,

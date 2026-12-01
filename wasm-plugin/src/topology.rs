@@ -99,11 +99,6 @@ pub fn attachment_x(a: &Attachment, slots: &[Slot]) -> Option<f64> {
     })
 }
 
-/// 立式：底部基准到管口中心线的绝对标高。
-pub fn vertical_z(a: &Attachment) -> Option<f64> {
-    num(&a.params, "elevation_mm")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -140,19 +135,29 @@ mod tests {
     fn eha_depth_is_quarter_diameter_plus_straight_flange() {
         let p = json!({ "diameter_basis": "ID", "diameter_mm": 2400, "straight_flange_mm": 40 });
         // 2400/4 + 40 = 640
-        assert_eq!(axial_length_mm("elliptical_head", p.as_object().unwrap()), Some(640.0));
+        assert_eq!(
+            axial_length_mm("elliptical_head", p.as_object().unwrap()),
+            Some(640.0)
+        );
     }
 
     #[test]
     fn od_basis_head_uses_inner_diameter() {
         let p = json!({ "diameter_basis": "OD", "diameter_mm": 2428, "nominal_thickness_mm": 14, "straight_flange_mm": 40 });
-        assert_eq!(axial_length_mm("elliptical_head", p.as_object().unwrap()), Some(640.0));
+        assert_eq!(
+            axial_length_mm("elliptical_head", p.as_object().unwrap()),
+            Some(640.0)
+        );
     }
 
     #[test]
     fn head_plus_shell_layout() {
         let comps = vec![
-            comp("head_left", "elliptical_head", json!({ "diameter_basis": "ID", "diameter_mm": 2400, "straight_flange_mm": 40 })),
+            comp(
+                "head_left",
+                "elliptical_head",
+                json!({ "diameter_basis": "ID", "diameter_mm": 2400, "straight_flange_mm": 40 }),
+            ),
             comp("shell_1", "shell", shell_params(4000.0)),
         ];
         let slots = layout(&comps).unwrap();

@@ -7,39 +7,89 @@
 //! - 任一步失败都回滚已建组件，不留半成品（见 `with_rollback`）。
 
 use crate::catalog;
+use crate::craft::plugin::control;
+use crate::craft::plugin::types::PluginError;
 use crate::error::{failed, invalid};
 use crate::schema::{MainComponent, Weld};
 use crate::store::{self, cmd};
 use crate::topology;
-use crate::craft::plugin::control;
-use crate::craft::plugin::types::PluginError;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::cell::RefCell;
 
 thread_local! {
     /// 本次调用已创建、尚未提交的组件；失败时据此回滚。
-    static ACTIVE_COMPONENT: RefCell<Option<u64>> = const { RefCell::new(None) };
+    static ACTIVE_RESOURCES: RefCell<RollbackResources> = const { RefCell::new(RollbackResources::new()) };
+}
+
+#[derive(Default)]
+struct RollbackResources {
+    component: Option<u64>,
+    parameters: Vec<String>,
+    moves: Vec<(String, [f64; 3])>,
+}
+
+impl RollbackResources {
+    const fn new() -> Self {
+        Self {
+            component: None,
+            parameters: Vec::new(),
+            moves: Vec::new(),
+        }
+    }
 }
 
 fn set_active(id: u64) {
-    ACTIVE_COMPONENT.with(|c| *c.borrow_mut() = Some(id));
+    ACTIVE_RESOURCES.with(|resources| resources.borrow_mut().component = Some(id));
 }
 
 pub fn with_rollback<T>(f: impl FnOnce() -> Result<T, PluginError>) -> Result<T, PluginError> {
     match f() {
         Ok(v) => {
-            ACTIVE_COMPONENT.with(|c| *c.borrow_mut() = None);
+            ACTIVE_RESOURCES.with(|resources| *resources.borrow_mut() = RollbackResources::new());
             Ok(v)
         }
         Err(e) => {
-            let id = ACTIVE_COMPONENT.with(|c| c.borrow_mut().take());
-            if let Some(id) = id {
-                let _ = cmd("component.delete", json!({ "component": id }));
+            let resources =
+                ACTIVE_RESOURCES.with(|resources| std::mem::take(&mut *resources.borrow_mut()));
+            let mut failures = Vec::new();
+            for (body, translate) in resources.moves.iter().rev() {
+                let inverse = [-translate[0], -translate[1], -translate[2]];
+                if let Err(error) = cmd(
+                    "solid.move",
+                    json!({ "bodies": [body], "translate": inverse }),
+                ) {
+                    failures.push(format!("恢复实体 {body} 的位置失败：{error:?}"));
+                }
             }
-            Err(e)
+            if let Some(id) = resources.component {
+                if let Err(error) = cmd("component.delete", json!({ "component": id })) {
+                    failures.push(format!("删除组件 {id} 失败：{error:?}"));
+                }
+            }
+            for name in resources.parameters.iter().rev() {
+                if let Err(error) = cmd("parameters.delete", json!({ "name": name })) {
+                    failures.push(format!("删除参数 {name} 失败：{error:?}"));
+                }
+            }
+            if failures.is_empty() {
+                return Err(e);
+            }
+            Err(failed(
+                "rollback",
+                format!("原始错误：{e:?}；清理未完成：{}", failures.join("；")),
+            ))
         }
     }
+}
+
+pub(crate) fn track_move(body: &str, dx: f64) {
+    ACTIVE_RESOURCES.with(|resources| {
+        resources
+            .borrow_mut()
+            .moves
+            .push((body.to_string(), [dx, 0.0, 0.0]));
+    });
 }
 
 #[derive(Debug, Deserialize)]
@@ -70,10 +120,7 @@ pub(crate) fn create_component(tag: &str) -> Result<(u64, String, String), Plugi
     set_active(id);
     let name = format!("{tag}_c{id}");
     let body = format!("{tag}_Body_{id}");
-    cmd(
-        "component.rename",
-        json!({ "component": id, "name": name }),
-    )?;
+    cmd("component.rename", json!({ "component": id, "name": name }))?;
     Ok((id, name, body))
 }
 
@@ -82,6 +129,7 @@ pub(crate) fn add_param(name: &str, value_mm: f64) -> Result<(), PluginError> {
         "parameters.add",
         json!({ "name": name, "expression": format!("{value_mm} mm") }),
     )?;
+    ACTIVE_RESOURCES.with(|resources| resources.borrow_mut().parameters.push(name.to_string()));
     Ok(())
 }
 
@@ -100,11 +148,7 @@ pub fn insert_shell(raw: &Value) -> Result<Value, PluginError> {
     }
     let t = input.nominal_thickness_mm;
     let d = input.diameter_mm;
-    let di = if basis == "OD" {
-        d - 2.0 * t
-    } else {
-        d
-    };
+    let di = if basis == "OD" { d - 2.0 * t } else { d };
     if !(100.0..=10000.0).contains(&di) {
         return Err(invalid(
             "diameter_mm",
@@ -136,7 +180,10 @@ pub fn insert_shell(raw: &Value) -> Result<Value, PluginError> {
     };
 
     let id = doc.next_id("shell");
-    control::progress(0.15, &format!("创建筒节 {id}：DN{di:.0} × {t:.0} × {}", input.length_mm));
+    control::progress(
+        0.15,
+        &format!("创建筒节 {id}：DN{di:.0} × {t:.0} × {}", input.length_mm),
+    );
 
     let (comp_id, comp_name, body) = create_component(&format!("SHELL_DN{di:.0}"))?;
     let p_id = format!("PV_S{comp_id}_ID");
@@ -172,16 +219,22 @@ pub fn insert_shell(raw: &Value) -> Result<Value, PluginError> {
         }),
     )?;
 
-    cmd(
-        "material.assign",
-        json!({ "bodies": [body], "material": host_material }),
-    )?;
+    let preview = store::is_preview();
+    if !preview {
+        cmd(
+            "material.assign",
+            json!({ "bodies": [body], "material": host_material }),
+        )?;
+    }
 
     let mut params = Map::new();
     params.insert("diameter_basis".into(), json!(basis));
     params.insert("diameter_mm".into(), json!(d));
     params.insert("nominal_thickness_mm".into(), json!(t));
-    params.insert("negative_tolerance_mm".into(), json!(input.negative_tolerance_mm.unwrap_or(0.3)));
+    params.insert(
+        "negative_tolerance_mm".into(),
+        json!(input.negative_tolerance_mm.unwrap_or(0.3)),
+    );
     params.insert(
         "corrosion_allowance_mm".into(),
         json!(input.corrosion_allowance_mm.unwrap_or(2.0)),
@@ -219,9 +272,10 @@ pub fn insert_shell(raw: &Value) -> Result<Value, PluginError> {
         });
     }
 
-    let revision = store::save(&mut doc)?;
+    let (revision, _) = store::commit_or_preview(&mut doc)?;
     Ok(json!({
         "ok": true,
+        "preview": preview,
         "kind": "shell",
         "id": id,
         "component": comp_name,
@@ -233,8 +287,20 @@ pub fn insert_shell(raw: &Value) -> Result<Value, PluginError> {
 }
 
 /// 按串联拓扑重排主构件：只做刚体平移，位移量 = 目标起点 − 已记起点，天然幂等。
-pub fn sync_layout() -> Result<Value, PluginError> {
-    let mut doc = store::open(None)?;
+#[derive(Deserialize, Default)]
+struct RevisionInput {
+    #[serde(default)]
+    if_revision: Option<u64>,
+}
+
+pub fn sync_layout(raw: &Value) -> Result<Value, PluginError> {
+    let input: RevisionInput = if raw.is_null() {
+        RevisionInput::default()
+    } else {
+        serde_json::from_value(raw.clone())
+            .map_err(|e| invalid("if_revision", format!("数据修订号格式错误：{e}")))?
+    };
+    let mut doc = store::open(input.if_revision)?;
     let assembly = doc.assembly().cloned().unwrap_or_default();
     let slots = topology::layout(&assembly.main_components).map_err(|e| invalid("assembly", e))?;
 
@@ -243,8 +309,14 @@ pub fn sync_layout() -> Result<Value, PluginError> {
         let (body, stored) = {
             let c = &assembly.main_components[idx];
             (
-                c.params.get("body").and_then(|v| v.as_str()).map(str::to_string),
-                c.params.get("start_x_mm").and_then(|v| v.as_f64()).unwrap_or(slot.start_mm),
+                c.params
+                    .get("body")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string),
+                c.params
+                    .get("start_x_mm")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(slot.start_mm),
             )
         };
         let dx = slot.start_mm - stored;
@@ -261,6 +333,7 @@ pub fn sync_layout() -> Result<Value, PluginError> {
             "solid.move",
             json!({ "bodies": [body], "translate": [dx, 0.0, 0.0] }),
         )?;
+        track_move(&body, dx);
         doc.assembly_mut().main_components[idx]
             .params
             .insert("start_x_mm".into(), json!(slot.start_mm));
@@ -268,13 +341,15 @@ pub fn sync_layout() -> Result<Value, PluginError> {
     }
 
     // 附属件跟随父件：目标位置由拓扑重新推导，位移 = 目标 − 已记（幂等）。
-    for idx in 0..assembly.attachments.len() {
-        let att = &assembly.attachments[idx];
+    for (idx, att) in assembly.attachments.iter().enumerate() {
         let Some(target) = topology::attachment_x(att, &slots) else {
             continue;
         };
         let (body, stored) = (
-            att.params.get("body").and_then(|v| v.as_str()).map(str::to_string),
+            att.params
+                .get("body")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
             att.params.get("abs_x_mm").and_then(|v| v.as_f64()),
         );
         let (Some(body), Some(stored)) = (body, stored) else {
@@ -288,6 +363,7 @@ pub fn sync_layout() -> Result<Value, PluginError> {
             "solid.move",
             json!({ "bodies": [body], "translate": [dx, 0.0, 0.0] }),
         )?;
+        track_move(&body, dx);
         doc.assembly_mut().attachments[idx]
             .params
             .insert("abs_x_mm".into(), json!(target));
@@ -354,10 +430,10 @@ pub fn insert_head(raw: &Value) -> Result<Value, PluginError> {
     } else {
         input.diameter_mm
     };
-    if !(300.0..=3000.0).contains(&di) {
+    if !(200.0..=5000.0).contains(&di) {
         return Err(invalid(
             "diameter_mm",
-            format!("折算内径 {di:.1} mm 超出 GB/T 25198 EHA 系列 300 ~ 3000 mm"),
+            format!("折算内径 {di:.1} mm 超出 200 ~ 5000 mm 范围"),
         ));
     }
     if !(2.0..=200.0).contains(&t) {
@@ -372,10 +448,17 @@ pub fn insert_head(raw: &Value) -> Result<Value, PluginError> {
         }
     }
     let h2 = input.straight_flange_mm.unwrap_or(40.0);
-    if !(20.0..=100.0).contains(&h2) {
-        return Err(invalid("straight_flange_mm", "直边高度 h2 需在 20 ~ 100 mm 之间"));
+    if !(15.0..=150.0).contains(&h2) {
+        return Err(invalid(
+            "straight_flange_mm",
+            "直边高度 h2 需在 15 ~ 150 mm 之间",
+        ));
     }
-    let dir = input.direction.as_deref().unwrap_or("+X").to_ascii_uppercase();
+    let dir = input
+        .direction
+        .as_deref()
+        .unwrap_or("+X")
+        .to_ascii_uppercase();
     if dir != "+X" && dir != "-X" {
         return Err(invalid("direction", "朝向只能是 +X 或 -X"));
     }
@@ -403,8 +486,16 @@ pub fn insert_head(raw: &Value) -> Result<Value, PluginError> {
     // EHA 2:1：椭圆深度 = Di/4，总深度 H = Di/4 + 直边 h2。
     let depth = di / 4.0;
     let h_total = depth + h2;
-    let start_mm = if dir == "-X" { cursor - h_total } else { cursor };
-    let end_mm = if dir == "-X" { cursor } else { cursor + h_total };
+    let start_mm = if dir == "-X" {
+        cursor - h_total
+    } else {
+        cursor
+    };
+    let end_mm = if dir == "-X" {
+        cursor
+    } else {
+        cursor + h_total
+    };
     let tangent_x = if dir == "-X" { end_mm } else { start_mm };
 
     let id = doc.next_id("head");
@@ -461,11 +552,15 @@ pub fn insert_head(raw: &Value) -> Result<Value, PluginError> {
             "solid.move",
             json!({ "bodies": [body], "translate": [tangent_x, 0.0, 0.0] }),
         )?;
+        track_move(&body, tangent_x);
     }
-    cmd(
-        "material.assign",
-        json!({ "bodies": [body], "material": host_material }),
-    )?;
+    let preview = store::is_preview();
+    if !preview {
+        cmd(
+            "material.assign",
+            json!({ "bodies": [body], "material": host_material }),
+        )?;
+    }
 
     let mut params = Map::new();
     params.insert("standard".into(), json!("GB/T 25198-2023"));
@@ -510,9 +605,10 @@ pub fn insert_head(raw: &Value) -> Result<Value, PluginError> {
         }
     }
 
-    let revision = store::save(&mut doc)?;
+    let (revision, _) = store::commit_or_preview(&mut doc)?;
     Ok(json!({
         "ok": true,
+        "preview": preview,
         "kind": "elliptical_head",
         "id": id,
         "component": comp_name,
@@ -532,9 +628,12 @@ struct NozzleInput {
     tag: Option<String>,
     #[serde(default)]
     angle_deg: f64,
-    axial_pos_mm: f64,
+    #[serde(default)]
+    axial_pos_mm: Option<f64>,
     #[serde(default)]
     axial_ref: Option<String>,
+    #[serde(default)]
+    radial_offset_mm: Option<f64>,
     #[serde(default)]
     pipe_series: Option<String>,
     #[serde(default)]
@@ -555,6 +654,12 @@ struct NozzleInput {
     flange_type: Option<String>,
     #[serde(default)]
     facing: Option<String>,
+    #[serde(default)]
+    with_flange: Option<bool>,
+    #[serde(default)]
+    with_blind: Option<bool>,
+    #[serde(default)]
+    with_gusset: Option<bool>,
     #[serde(default)]
     material: Option<String>,
     #[serde(default)]
@@ -589,49 +694,46 @@ pub fn nozzle_geometry(
     (surface, start, projection + inner)
 }
 
-/// 接管外径：GB/T 17395 / HG/T 20592 的 A（英制）与 B（公制）系列常用档。
-fn pipe_od(dn: f64, series: &str) -> Option<f64> {
-    const A: &[(f64, f64)] = &[
-        (15.0, 21.3), (20.0, 26.9), (25.0, 33.7), (32.0, 42.4), (40.0, 48.3),
-        (50.0, 60.3), (65.0, 76.1), (80.0, 88.9), (100.0, 114.3), (125.0, 139.7),
-        (150.0, 168.3), (200.0, 219.1), (250.0, 273.0), (300.0, 323.9),
-    ];
-    const B: &[(f64, f64)] = &[
-        (15.0, 18.0), (20.0, 25.0), (25.0, 32.0), (32.0, 38.0), (40.0, 45.0),
-        (50.0, 57.0), (65.0, 76.0), (80.0, 89.0), (100.0, 108.0), (125.0, 133.0),
-        (150.0, 159.0), (200.0, 219.0), (250.0, 273.0), (300.0, 325.0),
-    ];
-    let table = if series.eq_ignore_ascii_case("B") { B } else { A };
-    table.iter().find(|(d, _)| (*d - dn).abs() < 1e-9).map(|(_, od)| *od)
-}
-
-/// 新增一个管口（骨架期：接管颈贴合标记，**不切除筒体材料**）。
+/// 新增一个管口（支持 DN15~800、筒节径向或封头轴向/偏心、欧标 HG/T 20592 与美标 HG/T 20615 法兰、盲板与小管口筋板）。
 pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
     let input: NozzleInput = serde_json::from_value(raw.clone())
         .map_err(|e| invalid("input", format!("参数解析失败：{e}")))?;
 
-    if !(15.0..=300.0).contains(&input.dn) {
-        return Err(invalid("dn", "骨架期管口 DN 支持 15 ~ 300"));
+    if !(15.0..=800.0).contains(&input.dn) {
+        return Err(invalid("dn", "管口 DN 支持 15 ~ 800"));
     }
     if !(0.0..360.0).contains(&input.angle_deg) {
         return Err(invalid("angle_deg", "方位角需在 0° ~ 360° 之间"));
     }
-    let series = input.pipe_series.as_deref().unwrap_or("A").to_ascii_uppercase();
+    let series = input
+        .pipe_series
+        .as_deref()
+        .unwrap_or("A")
+        .to_ascii_uppercase();
     if series != "A" && series != "B" {
-        return Err(invalid("pipe_series", "接管系列只能是 A（英制）或 B（公制）"));
+        return Err(invalid(
+            "pipe_series",
+            "接管系列只能是 A（英制）或 B（公制）",
+        ));
     }
     let od = match input.pipe_od_mm {
         Some(v) => v,
-        None => pipe_od(input.dn, &series).ok_or_else(|| {
+        None => catalog::pipe_od(input.dn, &series).ok_or_else(|| {
             invalid(
                 "pipe_od_mm",
-                format!("DN{} 不在骨架期的 {series} 系列表中，请显式填写接管外径", input.dn),
+                format!(
+                    "DN{} 不在 {series} 系列标准表中，请显式填写接管外径",
+                    input.dn
+                ),
             )
         })?,
     };
     let wall = input.pipe_thickness_mm.unwrap_or(6.0);
     if !(1.0..od / 2.0).contains(&wall) {
-        return Err(invalid("pipe_thickness_mm", "接管壁厚需大于 1 mm 且小于外半径"));
+        return Err(invalid(
+            "pipe_thickness_mm",
+            "接管壁厚需大于 1 mm 且小于外半径",
+        ));
     }
     let projection = input.projection_mm.unwrap_or(200.0);
     if !(50.0..=2000.0).contains(&projection) {
@@ -639,7 +741,10 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
     }
     let inner = input.inner_protrusion_mm.unwrap_or(0.0);
     if !(0.0..=500.0).contains(&inner) {
-        return Err(invalid("inner_protrusion_mm", "内伸长度需在 0 ~ 500 mm 之间"));
+        return Err(invalid(
+            "inner_protrusion_mm",
+            "内伸长度需在 0 ~ 500 mm 之间",
+        ));
     }
     let projection_from = input
         .projection_from
@@ -647,13 +752,31 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
         .unwrap_or("shell_od")
         .to_ascii_lowercase();
     if projection_from != "shell_od" && projection_from != "flange_face" {
-        return Err(invalid("projection_from", "外伸基准只能是 shell_od 或 flange_face"));
+        return Err(invalid(
+            "projection_from",
+            "外伸基准只能是 shell_od 或 flange_face",
+        ));
     }
     let grade = input.material.as_deref().unwrap_or("S30408");
     let host_material = catalog::host_material(grade)?;
 
+    let flg_std = input
+        .flange_standard
+        .clone()
+        .unwrap_or_else(|| "HG/T 20592-2009".into());
+    let rating = input
+        .pressure_rating
+        .clone()
+        .unwrap_or_else(|| "PN16".into());
+    let flg_type = input.flange_type.clone().unwrap_or_else(|| "WN".into());
+    let facing = input.facing.clone().unwrap_or_else(|| "RF".into());
+    let with_flange = input.with_flange.unwrap_or(true);
+    let with_blind = input.with_blind.unwrap_or(false) || flg_type.eq_ignore_ascii_case("BL");
+    let with_gusset = input.with_gusset.unwrap_or(false);
+    let flg = catalog::flange_dims(&flg_std, &rating, input.dn, od);
+
     let mut doc = store::open(input.if_revision)?;
-    let (slot, di, t) = {
+    let (parent_kind, slot, di, t, head_dir) = {
         let assembly = doc.assembly().cloned().unwrap_or_default();
         let slots =
             topology::layout(&assembly.main_components).map_err(|e| invalid("assembly", e))?;
@@ -662,10 +785,10 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
             .iter()
             .find(|c| c.id == input.parent_id)
             .ok_or_else(|| invalid("parent_id", format!("找不到父主构件 {}", input.parent_id)))?;
-        if comp.kind != "shell" {
+        if comp.kind != "shell" && comp.kind != "elliptical_head" {
             return Err(invalid(
                 "parent_id",
-                "骨架期管口只支持挂在筒节上；封头接管随后续增量交付",
+                "管口支持挂在筒节（shell）或椭圆封头（elliptical_head）上",
             ));
         }
         let slot = slots
@@ -673,7 +796,7 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
             .find(|s| s.id == comp.id)
             .cloned()
             .ok_or_else(|| invalid("parent_id", "父件缺少串联槽位"))?;
-        let di = comp
+        let d = comp
             .params
             .get("diameter_mm")
             .and_then(|v| v.as_f64())
@@ -683,68 +806,284 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
             .get("nominal_thickness_mm")
             .and_then(|v| v.as_f64())
             .ok_or_else(|| invalid("parent_id", "父件缺少壁厚参数"))?;
-        (slot, di, t)
+        let basis = comp
+            .params
+            .get("diameter_basis")
+            .and_then(|v| v.as_str())
+            .unwrap_or("ID");
+        let di = if basis.eq_ignore_ascii_case("OD") {
+            d - 2.0 * t
+        } else {
+            d
+        };
+        let dir = comp
+            .params
+            .get("direction")
+            .and_then(|v| v.as_str())
+            .unwrap_or("+X")
+            .to_string();
+        (comp.kind.clone(), slot, di, t, dir)
     };
 
     let axial_ref = input.axial_ref.as_deref().unwrap_or("left_tl").to_string();
     if axial_ref != "left_tl" && axial_ref != "right_tl" {
         return Err(invalid("axial_ref", "轴向基准只能是 left_tl 或 right_tl"));
     }
-    if input.axial_pos_mm < 0.0 || input.axial_pos_mm > slot.length_mm {
-        return Err(invalid(
-            "axial_pos_mm",
-            format!(
-                "轴向位置需在父筒节 0 ~ {:.1} mm 范围内",
-                slot.length_mm
-            ),
-        ));
-    }
-    let x_abs = if axial_ref == "right_tl" {
-        slot.end_mm() - input.axial_pos_mm
+
+    let (surface, start, length, d, x_abs, axial_pos_stored) = if parent_kind == "shell" {
+        let pos = input
+            .axial_pos_mm
+            .ok_or_else(|| invalid("axial_pos_mm", "筒节管口必须填写轴向位置 axial_pos_mm"))?;
+        if pos < 0.0 || pos > slot.length_mm {
+            return Err(invalid(
+                "axial_pos_mm",
+                format!("轴向位置需在父筒节 0 ~ {:.1} mm 范围内", slot.length_mm),
+            ));
+        }
+        let x_abs = if axial_ref == "right_tl" {
+            slot.end_mm() - pos
+        } else {
+            slot.start_mm + pos
+        };
+        let (surface, start, length) =
+            nozzle_geometry(x_abs, di, t, input.angle_deg, inner, projection);
+        (
+            surface,
+            start,
+            length,
+            radial_dir(input.angle_deg),
+            x_abs,
+            pos,
+        )
     } else {
-        slot.start_mm + input.axial_pos_mm
+        let offset = input.radial_offset_mm.unwrap_or(0.0);
+        let r_max = (di / 2.0 - od / 2.0 - 15.0).max(0.0);
+        if offset < 0.0 || offset > r_max {
+            return Err(invalid(
+                "radial_offset_mm",
+                format!("封头偏心距需在 0 ~ {r_max:.1} mm 之间"),
+            ));
+        }
+        let sign = if head_dir.eq_ignore_ascii_case("-X") {
+            -1.0
+        } else {
+            1.0
+        };
+        let d_rad = radial_dir(input.angle_deg);
+        let a = di / 2.0 + t;
+        let b = di / 4.0 + t;
+        let h2 = slot.length_mm - di / 4.0;
+        let ell_x = b * (1.0 - (offset / a).powi(2)).max(0.0).sqrt();
+        let tangent_x = if sign < 0.0 {
+            slot.end_mm()
+        } else {
+            slot.start_mm
+        };
+        let x_surf = tangent_x + sign * (h2 + ell_x);
+        let surface = [x_surf, d_rad[1] * offset, d_rad[2] * offset];
+        let axis = [sign, 0.0, 0.0];
+        let start = [surface[0] - axis[0] * inner, surface[1], surface[2]];
+        (surface, start, projection + inner, axis, x_surf, 0.0)
     };
 
-    // 贴合标记：从父筒体外表面起，沿径向伸出；内伸段向里，但不切材料。
-    let (surface, start, length) =
-        nozzle_geometry(x_abs, di, t, input.angle_deg, inner, projection);
-    let d = radial_dir(input.angle_deg);
-    let _ = surface;
-
     let id = doc.next_id("nozzle");
-    let tag = input
-        .tag
-        .clone()
-        .unwrap_or_else(|| format!("N{}", doc.assembly().map(|a| a.attachments.len() + 1).unwrap_or(1)));
-    control::progress(0.2, &format!("创建管口 {tag}：DN{} ∠{:.0}°", input.dn, input.angle_deg));
+    let tag = input.tag.clone().unwrap_or_else(|| {
+        format!(
+            "N{}",
+            doc.assembly().map(|a| a.attachments.len() + 1).unwrap_or(1)
+        )
+    });
+    control::progress(
+        0.2,
+        &format!("创建管口 {tag}：DN{} ∠{:.0}°", input.dn, input.angle_deg),
+    );
 
-    let (comp_id, comp_name, body) = create_component(&format!("NOZZLE_{tag}_DN{:.0}", input.dn))?;
+    let preview = store::is_preview();
+    let (_comp_id, comp_name, body) = create_component(&format!("NOZZLE_{tag}_DN{:.0}", input.dn))?;
+    let neck_len = if with_flange {
+        (length - flg.thickness_mm).max(30.0)
+    } else {
+        length
+    };
+    let pt_from_start = |dist: f64| {
+        [
+            start[0] + d[0] * dist,
+            start[1] + d[1] * dist,
+            start[2] + d[2] * dist,
+        ]
+    };
+
     cmd(
         "solid.cylinder",
         json!({
             "radius": od / 2.0,
-            "height": length,
+            "height": neck_len + if with_flange { 1.0 } else { 0.0 },
             "base": start,
             "axis": d,
             "operation": "new",
             "body_name": body,
         }),
     )?;
-    cmd(
-        "solid.cylinder",
-        json!({
-            "radius": od / 2.0 - wall,
-            "height": length + 20.0,
-            "base": [start[0] - d[0] * 10.0, start[1] - d[1] * 10.0, start[2] - d[2] * 10.0],
-            "axis": d,
-            "operation": "cut",
-            "targets": [body],
-        }),
-    )?;
-    cmd(
-        "material.assign",
-        json!({ "bodies": [body], "material": host_material }),
-    )?;
+    if !preview {
+        cmd(
+            "solid.cylinder",
+            json!({
+                "radius": od / 2.0 - wall,
+                "height": neck_len + 20.0,
+                "base": pt_from_start(-10.0),
+                "axis": d,
+                "operation": "cut",
+                "targets": [body],
+            }),
+        )?;
+
+        if with_flange {
+            let flg_body = format!("{body}_flg");
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": flg.od_mm / 2.0,
+                    "height": flg.thickness_mm,
+                    "base": pt_from_start(neck_len),
+                    "axis": d,
+                    "operation": "new",
+                    "body_name": flg_body,
+                }),
+            )?;
+            if !with_blind {
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": od / 2.0 - wall,
+                        "height": flg.thickness_mm + 20.0,
+                        "base": pt_from_start(neck_len - 10.0),
+                        "axis": d,
+                        "operation": "cut",
+                        "targets": [flg_body],
+                    }),
+                )?;
+            }
+            if facing.eq_ignore_ascii_case("RF") {
+                let raised_face = format!("{flg_body}_rf");
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": flg.rf_od_mm / 2.0,
+                        "height": 3.0,
+                        "base": pt_from_start(neck_len + flg.thickness_mm - 1.0),
+                        "axis": d,
+                        "operation": "new",
+                        "body_name": raised_face,
+                    }),
+                )?;
+                if !with_blind {
+                    cmd(
+                        "solid.cylinder",
+                        json!({
+                            "radius": od / 2.0 - wall,
+                            "height": 5.0,
+                            "base": pt_from_start(neck_len + flg.thickness_mm - 1.0),
+                            "axis": d,
+                            "operation": "cut",
+                            "targets": [raised_face],
+                        }),
+                    )?;
+                }
+                cmd(
+                    "solid.combine",
+                    json!({
+                        "target": flg_body,
+                        "tools": [raised_face],
+                        "operation": "join",
+                        "keep_tools": false,
+                    }),
+                )?;
+            }
+            cmd(
+                "solid.combine",
+                json!({
+                    "target": body,
+                    "tools": [flg_body],
+                    "operation": "join",
+                    "keep_tools": false,
+                }),
+            )?;
+        }
+
+        if with_blind {
+            let bl_body = format!("{body}_bl");
+            let bl_thk = (flg.thickness_mm * 0.9).max(14.0).round();
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": flg.od_mm / 2.0,
+                    "height": bl_thk,
+                    "base": pt_from_start(neck_len + flg.thickness_mm - 1.0),
+                    "axis": d,
+                    "operation": "new",
+                    "body_name": bl_body,
+                }),
+            )?;
+            cmd(
+                "solid.combine",
+                json!({
+                    "target": body,
+                    "tools": [bl_body],
+                    "operation": "join",
+                    "keep_tools": false,
+                }),
+            )?;
+        }
+
+        if with_gusset {
+            let gus_body = format!("{body}_gusset");
+            let gus_h = (projection * 0.45).clamp(40.0, 100.0);
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": od / 2.0 + 35.0,
+                    "height": 10.0,
+                    "base": [
+                        surface[0] + d[0] * (gus_h * 0.35),
+                        surface[1] + d[1] * (gus_h * 0.35),
+                        surface[2] + d[2] * (gus_h * 0.35),
+                    ],
+                    "axis": d,
+                    "operation": "new",
+                    "body_name": gus_body,
+                }),
+            )?;
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": od / 2.0 - wall,
+                    "height": 30.0,
+                    "base": [
+                        surface[0] + d[0] * (gus_h * 0.35 - 10.0),
+                        surface[1] + d[1] * (gus_h * 0.35 - 10.0),
+                        surface[2] + d[2] * (gus_h * 0.35 - 10.0),
+                    ],
+                    "axis": d,
+                    "operation": "cut",
+                    "targets": [gus_body],
+                }),
+            )?;
+            cmd(
+                "solid.combine",
+                json!({
+                    "target": body,
+                    "tools": [gus_body],
+                    "operation": "join",
+                    "keep_tools": false,
+                }),
+            )?;
+        }
+
+        cmd(
+            "material.assign",
+            json!({ "bodies": [body], "material": host_material }),
+        )?;
+    }
 
     let mut params = Map::new();
     params.insert("tag".into(), json!(tag));
@@ -752,12 +1091,18 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
     params.insert("pipe_series".into(), json!(series));
     params.insert("pipe_od_mm".into(), json!(od));
     params.insert("pipe_thickness_mm".into(), json!(wall));
-    params.insert("flange_standard".into(), json!(input.flange_standard.unwrap_or_else(|| "HG/T 20592-2009".into())));
-    params.insert("pressure_rating".into(), json!(input.pressure_rating.unwrap_or_else(|| "PN16".into())));
-    params.insert("flange_type".into(), json!(input.flange_type.unwrap_or_else(|| "WN".into())));
-    params.insert("facing".into(), json!(input.facing.unwrap_or_else(|| "RF".into())));
+    params.insert("flange_standard".into(), json!(flg_std));
+    params.insert("pressure_rating".into(), json!(rating));
+    params.insert("flange_type".into(), json!(flg_type));
+    params.insert("facing".into(), json!(facing));
+    params.insert("flange_od_mm".into(), json!(flg.od_mm));
+    params.insert("flange_thickness_mm".into(), json!(flg.thickness_mm));
+    params.insert("flange_rf_od_mm".into(), json!(flg.rf_od_mm));
+    params.insert("with_flange".into(), json!(with_flange));
+    params.insert("with_blind".into(), json!(with_blind));
+    params.insert("with_gusset".into(), json!(with_gusset));
     params.insert("axial_ref".into(), json!(axial_ref));
-    params.insert("axial_pos_mm".into(), json!(input.axial_pos_mm));
+    params.insert("axial_pos_mm".into(), json!(axial_pos_stored));
     params.insert("angle_deg".into(), json!(input.angle_deg));
     params.insert("projection_from".into(), json!(projection_from));
     params.insert("projection_mm".into(), json!(projection));
@@ -766,7 +1111,6 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
     params.insert("body".into(), json!(body));
     params.insert("component_name".into(), json!(comp_name));
     params.insert("abs_x_mm".into(), json!(x_abs));
-    // 骨架期硬标注：贴合标记，筒体未开孔。
     params.insert("opening".into(), json!("not_cut"));
 
     {
@@ -793,9 +1137,10 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
         });
     }
 
-    let revision = store::save(&mut doc)?;
+    let (revision, _) = store::commit_or_preview(&mut doc)?;
     Ok(json!({
         "ok": true,
+        "preview": preview,
         "kind": "nozzle",
         "id": id,
         "tag": tag,
@@ -804,8 +1149,9 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
         "body": body,
         "angle_deg": input.angle_deg,
         "x_mm": x_abs,
+        "flange_od_mm": flg.od_mm,
         "opening": "not_cut",
-        "note": "骨架期管口为贴合标记，未切除筒体材料",
+        "note": "管口已按标准法兰尺寸建模（未切除壳体开孔）",
         "data_revision": revision,
     }))
 }

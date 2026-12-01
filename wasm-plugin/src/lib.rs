@@ -1,31 +1,37 @@
-//! so-pv（湖阳 PV 压力容器）重写版骨架 —— SolidCraft Wasm 插件入口。
+//! so-pv（湖阳 PV 压力容器）—— SolidCraft Wasm 插件入口。
 //!
-//! 本增量只打通「架构 + 一条垂直切片」：
-//! - `storage@0.1` Schema v2 的读写与 revision 校验；
+//! 已打通的核心链路：
+//! - `storage@0.1` Schema v2 的读写、乐观锁校验与失败回滚；
 //! - 「装配点 → 主构件串联」拓扑（纯函数 + 单元测试）；
-//! - `insert-shell` 真实建模（参数表达式绑定、+X 主轴、失败回滚）；
-//! - `pv-sync` 刚体平移重排（位移 = 目标 − 已记，幂等）；
-//! - 停靠面板三层树 + 工作空间 + 表单回改入口。
-//! 管口/支座/导出等入口先以 `unsupported` 占位，不假装成功。
+//! - 主构件：`insert-shell`、`insert-head`（DN200~5000）、`insert-cone`（GB/T 25198 锥段/锥封头）；
+//! - 附属件：`insert-nozzle`（DN15~800、封头接管、欧标/美标法兰/盲板/小管口筋板）、
+//!   `insert-manhole`（HG/T 21518~21524 / NB/T 47021 标准人孔）、`insert-repad`（NB/T 11025 补强圈）、
+//!   `insert-stiffener`（外压扁钢/T型钢加强圈）、`insert-support`（NB/T 47065.1 鞍座）、
+//!   `insert-vertical-support`（耳座/裙座/支腿）、`insert-accessory`（吊耳/铭牌/接地板）；
+//! - `pv-sync` 刚体平移重排与停靠面板三层树。
 
 wit_bindgen::generate!({
     path: "wit/craft-plugin.wit",
-    world: "panel-dialog-plugin",
+    world: "panel-plugin",
 });
 
+mod accessory;
 mod catalog;
+mod cone;
 mod error;
 mod geometry;
+mod manhole;
 mod panel;
 mod repad;
 mod saddle;
 mod schema;
+mod stiffener;
 mod store;
 mod topology;
+mod vertical_support;
 
 use craft::plugin::log::{self, Level};
 use craft::plugin::types::PluginError;
-use exports::craft::plugin::dialog_provider;
 use exports::craft::plugin::entry::Guest;
 use exports::craft::plugin::ui_provider;
 use serde_json::{json, Value};
@@ -45,8 +51,11 @@ fn selfcheck() -> Result<Value, PluginError> {
         json!({ "bodies": false, "timeline": false, "sketch_counts": false }),
     )
     .unwrap_or(Value::Null);
-    let components = store::cmd("component.list", json!({ "compact": true, "bodies": false }))
-        .unwrap_or(Value::Null);
+    let components = store::cmd(
+        "component.list",
+        json!({ "compact": true, "bodies": false }),
+    )
+    .unwrap_or(Value::Null);
     let snap = store::load()?;
 
     let count = components
@@ -68,13 +77,19 @@ fn selfcheck() -> Result<Value, PluginError> {
     }))
 }
 
-fn init() -> Result<Value, PluginError> {
+fn init(params: &Value) -> Result<Value, PluginError> {
+    let if_revision = match params.get("if_revision") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(
+            v.as_u64()
+                .ok_or_else(|| error::invalid("if_revision", "数据修订号必须是非负整数"))?,
+        ),
+    };
     let existing = store::load()?.document;
     let created = existing.is_none();
-    let mut doc = existing.unwrap_or_default();
+    let mut doc = store::open(if_revision)?;
     doc.schema_version = schema::SCHEMA_VERSION;
     let revision = store::save(&mut doc)?;
-    panel::refresh()?;
     Ok(json!({
         "ok": true,
         "created": created,
@@ -86,9 +101,10 @@ fn init() -> Result<Value, PluginError> {
 impl Guest for SoPv {
     fn execute(entry: String, params: String) -> Result<String, PluginError> {
         log::log(Level::Debug, &format!("so-pv entry={entry}"));
+        store::begin_run();
         let p = parse_params(&params)?;
         let reply = match entry.as_str() {
-            "pv-init" => init()?,
+            "pv-init" => init(&p)?,
             "pv-selfcheck" => selfcheck()?,
             "pv-refresh" => {
                 panel::refresh()?;
@@ -110,26 +126,36 @@ impl Guest for SoPv {
             "pv-ws-exit" => json!({ "ok": true }),
             "insert-shell" => geometry::with_rollback(|| geometry::insert_shell(&p))?,
             "insert-head" => geometry::with_rollback(|| geometry::insert_head(&p))?,
+            "insert-cone" => geometry::with_rollback(|| cone::insert(&p))?,
             "insert-nozzle" => geometry::with_rollback(|| geometry::insert_nozzle(&p))?,
+            "insert-manhole" => geometry::with_rollback(|| manhole::insert(&p))?,
             "insert-repad" => geometry::with_rollback(|| repad::insert(&p))?,
+            "insert-stiffener" => geometry::with_rollback(|| stiffener::insert(&p))?,
             "insert-support" => geometry::with_rollback(|| saddle::insert(&p))?,
-            "pv-sync" => geometry::sync_layout()?,
+            "insert-vertical-support" => geometry::with_rollback(|| vertical_support::insert(&p))?,
+            "insert-accessory" => geometry::with_rollback(|| accessory::insert(&p))?,
+            "pv-sync" => geometry::with_rollback(|| geometry::sync_layout(&p))?,
             other => {
                 return Err(error::invalid("entry", format!("未知入口 {other}")));
             }
         };
-        // 建模/存储类入口成功后主动刷新面板。
-        // 实测 0.52.0：仅靠 design.changed 监听，插入完成后结构树会停留在旧快照。
-        if matches!(
-            entry.as_str(),
-            "pv-init"
-                | "insert-shell"
-                | "insert-head"
-                | "insert-nozzle"
-                | "insert-repad"
-                | "insert-support"
-                | "pv-sync"
-        ) {
+        if !store::is_preview()
+            && matches!(
+                entry.as_str(),
+                "pv-init"
+                    | "insert-shell"
+                    | "insert-head"
+                    | "insert-cone"
+                    | "insert-nozzle"
+                    | "insert-manhole"
+                    | "insert-repad"
+                    | "insert-stiffener"
+                    | "insert-support"
+                    | "insert-vertical-support"
+                    | "insert-accessory"
+                    | "pv-sync"
+            )
+        {
             if let Err(e) = panel::refresh() {
                 log::log(Level::Warn, &format!("面板刷新失败：{e:?}"));
             }
@@ -148,18 +174,11 @@ impl ui_provider::Guest for SoPv {
     }
 
     fn on_enter(_workspace: String) -> Result<(), PluginError> {
-        panel::refresh()
+        Ok(())
     }
 
     fn on_exit(_workspace: String) -> Result<(), PluginError> {
         Ok(())
-    }
-}
-
-impl dialog_provider::Guest for SoPv {
-    fn update_fields(_entry: String, _values: String) -> Result<String, PluginError> {
-        // 骨架阶段不做动态字段修补；保持空补丁，避免拖慢打开表单。
-        Ok("{}".to_string())
     }
 }
 

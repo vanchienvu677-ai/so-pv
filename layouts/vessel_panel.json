@@ -6,7 +6,7 @@
         "group": [
           1,
           2,
-          6
+          9
         ]
       }
     },
@@ -22,6 +22,11 @@
             "label": "重排",
             "entry": "pv-sync",
             "icon": "icons/pv-sync.svg"
+          },
+          {
+            "label": "刷新",
+            "entry": "pv-refresh",
+            "icon": null
           },
           {
             "label": "校验",
@@ -43,7 +48,7 @@
             "child": 4
           },
           {
-            "label": "标准件库",
+            "label": "管口与焊缝",
             "child": 5
           }
         ]
@@ -77,7 +82,7 @@
             }
           ],
           "select": "single",
-          "on_select": "pv-edit",
+          "on_select": null,
           "on_edit": null
         }
       }
@@ -88,15 +93,43 @@
           "bind": "/summary",
           "fields": [
             {
-              "key": "schema_version",
-              "label": "Schema 版本",
+              "key": "vessel_tag",
+              "label": "设备位号",
+              "kind": "text",
+              "choices": [],
+              "on_change": null
+            },
+            {
+              "key": "design_code",
+              "label": "设计规范",
+              "kind": "text",
+              "choices": [],
+              "on_change": null
+            },
+            {
+              "key": "total_length_mm",
+              "label": "串联总长",
+              "kind": "length",
+              "choices": [],
+              "on_change": null
+            },
+            {
+              "key": "approx_volume_m3",
+              "label": "理论内容积 (m³)",
               "kind": "number",
               "choices": [],
               "on_change": null
             },
             {
-              "key": "data_revision",
-              "label": "数据修订",
+              "key": "approx_inner_area_m2",
+              "label": "内表面积 (m²)",
+              "kind": "number",
+              "choices": [],
+              "on_change": null
+            },
+            {
+              "key": "approx_metal_kg",
+              "label": "估算金属重 (kg)",
               "kind": "number",
               "choices": [],
               "on_change": null
@@ -121,6 +154,13 @@
               "kind": "number",
               "choices": [],
               "on_change": null
+            },
+            {
+              "key": "data_revision",
+              "label": "数据修订",
+              "kind": "number",
+              "choices": [],
+              "on_change": null
             }
           ]
         }
@@ -128,7 +168,87 @@
     },
     {
       "widget": {
-        "text": "标准件库 22 族将在 v0.9.0 接入；0.8.0-alpha 骨架仅含筒节与串联重排。"
+        "group": [
+          6,
+          7,
+          8
+        ]
+      }
+    },
+    {
+      "widget": {
+        "table": {
+          "bind": "/nozzles",
+          "row_id": "id",
+          "columns": [
+            {
+              "key": "tag",
+              "label": "管口位号",
+              "unit": null
+            },
+            {
+              "key": "dn",
+              "label": "DN",
+              "unit": null
+            },
+            {
+              "key": "angle",
+              "label": "方位",
+              "unit": "angle"
+            },
+            {
+              "key": "axial",
+              "label": "X 坐标",
+              "unit": "length"
+            },
+            {
+              "key": "status",
+              "label": "开孔状态",
+              "unit": null
+            }
+          ],
+          "select": "none",
+          "on_select": null,
+          "on_edit": null
+        }
+      }
+    },
+    {
+      "widget": {
+        "table": {
+          "bind": "/welds",
+          "row_id": "id",
+          "columns": [
+            {
+              "key": "id",
+              "label": "焊缝编号",
+              "unit": null
+            },
+            {
+              "key": "kind",
+              "label": "类别",
+              "unit": null
+            },
+            {
+              "key": "target",
+              "label": "关联位置",
+              "unit": null
+            },
+            {
+              "key": "angle",
+              "label": "方位",
+              "unit": null
+            }
+          ],
+          "select": "none",
+          "on_select": null,
+          "on_edit": null
+        }
+      }
+    },
+    {
+      "widget": {
+        "text": "注：工程属性为理论几何概算；22 族国标标准件由 Toolbox 面板联动选型。"
       }
     },
     {

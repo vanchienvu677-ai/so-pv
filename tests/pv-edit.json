@@ -1,0 +1,10 @@
+{
+  "entry": "pv-edit",
+  "description": "原地编辑尚未实现时，明确返回 unsupported，避免误开新增表单造成重复建件",
+  "params": {
+    "row": "shell_1"
+  },
+  "expect": {
+    "error": "unsupported"
+  }
+}

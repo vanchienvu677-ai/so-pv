@@ -1,6 +1,8 @@
 {
   "entry": "pv-init",
-  "params": {},
+  "params": {
+    "if_revision": 0
+  },
   "expect": {
     "reply": {
       "result": {
