@@ -1,9 +1,9 @@
 {
   "id": "so-pv",
   "name": "湖阳 PV 压力容器",
-  "version": "0.8.0-alpha.2",
+  "version": "0.9.0",
   "min_host_version": "0.51.0",
-  "description": "压力容器参数化建模（0.8.0-alpha.2）：筒节、EHA 椭圆封头（DN200~5000）、锥段/锥封头、DN15~800 欧标/美标法兰管口（含封头接管/盲板/小管口筋板）、标准人孔、补强圈、外压加强圈、鞍座、立式支座（耳座/裙座/支腿）与通用附件（吊耳/铭牌/接地板）。",
+  "description": "压力容器全标准件参数化建模（v0.9.0）：筒节、EHA 封头（DN200~5000）、锥段、DN15~800 欧标/美标法兰管口（焊颈/RF突面/螺栓孔/盲板/四向筋板/可选布尔开孔）、HG/T 21518 & NB/T 47021 专用人孔、NB/T 11025 补强圈、外压加强圈、NB/T 47065 鞍座/耳座/裙座/支腿、加热盘管、工艺内件（除沫器/防冲板/防涡板/填料格栅/保温圈）与吊耳/铭牌/接地板。",
   "capabilities": [
     "commands@0.2",
     "design@0.1",
@@ -46,7 +46,8 @@
       "material.assign",
       "storage.get",
       "storage.set",
-      "plugin.preview"
+      "plugin.preview",
+      "solid.coil"
     ],
     "listeners": [
       {
@@ -90,7 +91,7 @@
         }
       },
       {
-        "name": "pv-edit",
+        "name": "pv-inspect",
         "effect": "read",
         "input_schema": {
           "type": "object",
@@ -591,6 +592,16 @@
             "if_revision": {
               "type": "integer",
               "title": "数据修订号"
+            },
+            "with_bolt_holes": {
+              "type": "boolean",
+              "title": "生成标准螺栓孔",
+              "default": true
+            },
+            "cut_opening": {
+              "type": "boolean",
+              "title": "切除父壳体开孔",
+              "default": false
             }
           },
           "x-solidcraft-icon": "icons/insert-nozzle.svg"
@@ -707,6 +718,16 @@
             "if_revision": {
               "type": "integer",
               "title": "数据修订号"
+            },
+            "with_bolt_holes": {
+              "type": "boolean",
+              "title": "生成标准螺栓孔",
+              "default": true
+            },
+            "cut_opening": {
+              "type": "boolean",
+              "title": "切除父壳体开孔",
+              "default": false
             }
           },
           "x-solidcraft-icon": "icons/insert-nozzle.svg"
@@ -933,6 +954,11 @@
             "if_revision": {
               "type": "integer",
               "title": "数据修订号"
+            },
+            "use_standard_table": {
+              "type": "boolean",
+              "title": "按 NB/T 47065.1 查表取值",
+              "default": false
             }
           },
           "x-solidcraft-icon": "icons/insert-support.svg"
@@ -1050,6 +1076,11 @@
             "if_revision": {
               "type": "integer",
               "title": "数据修订号"
+            },
+            "anchor_bolt_count": {
+              "type": "integer",
+              "title": "裙座地脚螺栓数量",
+              "default": 12
             }
           },
           "x-solidcraft-icon": "icons/insert-support.svg"
@@ -1227,6 +1258,153 @@
           },
           "x-solidcraft-icon": "icons/pv-sync.svg"
         }
+      },
+      {
+        "name": "insert-coil",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "required": [
+            "parent_id"
+          ],
+          "properties": {
+            "parent_id": {
+              "type": "string",
+              "title": "父筒节 ID"
+            },
+            "placement": {
+              "type": "string",
+              "title": "盘管位置",
+              "enum": [
+                "internal",
+                "external"
+              ],
+              "default": "internal"
+            },
+            "coil_diameter_mm": {
+              "type": "number",
+              "title": "盘管中心圆直径 (mm)",
+              "description": "留空按筒体内/外径自动推算"
+            },
+            "tube_od_mm": {
+              "type": "number",
+              "title": "盘管管外径 (mm)",
+              "default": 57
+            },
+            "turns": {
+              "type": "number",
+              "title": "螺旋圈数",
+              "default": 8
+            },
+            "pitch_mm": {
+              "type": "number",
+              "title": "螺距 (mm)",
+              "default": 150
+            },
+            "axial_start_mm": {
+              "type": "number",
+              "title": "轴向起始位置 (mm)"
+            },
+            "material": {
+              "type": "string",
+              "title": "材质牌号",
+              "enum": [
+                "S30408",
+                "S31603",
+                "20",
+                "Q345R",
+                "TA2"
+              ],
+              "default": "S30408"
+            },
+            "if_revision": {
+              "type": "integer",
+              "title": "数据修订号"
+            }
+          },
+          "x-solidcraft-icon": "icons/insert-shell.svg"
+        }
+      },
+      {
+        "name": "insert-internal",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "required": [
+            "parent_id",
+            "internal_type",
+            "axial_pos_mm"
+          ],
+          "properties": {
+            "parent_id": {
+              "type": "string",
+              "title": "父筒节 ID"
+            },
+            "internal_type": {
+              "type": "string",
+              "title": "内件/保温圈类型",
+              "enum": [
+                "demister",
+                "impingement_plate",
+                "vortex_breaker",
+                "packing_support",
+                "insulation_ring"
+              ],
+              "default": "demister"
+            },
+            "axial_pos_mm": {
+              "type": "number",
+              "title": "轴向位置 (mm)"
+            },
+            "axial_ref": {
+              "type": "string",
+              "title": "轴向基准",
+              "enum": [
+                "left_tl",
+                "right_tl"
+              ],
+              "default": "left_tl"
+            },
+            "angle_deg": {
+              "type": "number",
+              "title": "方位角 (°)",
+              "default": 0
+            },
+            "diameter_mm": {
+              "type": "number",
+              "title": "外径/跨度 (mm)"
+            },
+            "height_mm": {
+              "type": "number",
+              "title": "高度/厚度 (mm)"
+            },
+            "thickness_mm": {
+              "type": "number",
+              "title": "板厚 (mm)"
+            },
+            "insulation_thickness_mm": {
+              "type": "number",
+              "title": "保温层厚度 (mm)",
+              "default": 80
+            },
+            "material": {
+              "type": "string",
+              "title": "材质牌号",
+              "enum": [
+                "S30408",
+                "S31603",
+                "Q235B",
+                "Q345R"
+              ],
+              "default": "S30408"
+            },
+            "if_revision": {
+              "type": "integer",
+              "title": "数据修订号"
+            }
+          },
+          "x-solidcraft-icon": "icons/insert-repad.svg"
+        }
       }
     ],
     "ui": {
@@ -1310,8 +1488,10 @@
                   ]
                 },
                 {
-                  "name": "通用附件",
+                  "name": "工艺件与附件",
                   "entries": [
+                    "insert-coil",
+                    "insert-internal",
                     "insert-accessory"
                   ]
                 }

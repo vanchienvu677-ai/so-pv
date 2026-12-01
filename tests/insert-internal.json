@@ -1,0 +1,23 @@
+{
+  "entry": "insert-internal",
+  "description": "在夹具筒节 shell_1 内插入 HG/T 21618 丝网除沫器",
+  "design": "base_shell.sc",
+  "params": {
+    "parent_id": "shell_1",
+    "internal_type": "demister",
+    "axial_pos_mm": 2200,
+    "height_mm": 100,
+    "material": "S30408",
+    "if_revision": 1
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "kind": "demister",
+        "parent_id": "shell_1",
+        "x_mm": 2200
+      }
+    }
+  }
+}

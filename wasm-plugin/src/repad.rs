@@ -159,6 +159,7 @@ struct NozzleLink {
     axial_pos_mm: f64,
     axial_ref: String,
     pipe_od_mm: Option<f64>,
+    dn: Option<f64>,
 }
 
 /// 开孔补强圈：在父筒节指定管口处生成曲面补强环板。
@@ -248,6 +249,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     }
                 },
                 pipe_od_mm: num("pipe_od_mm"),
+                dn: num("dn"),
             })
         }
         _ => None,
@@ -287,27 +289,33 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         slot.start_mm + axial_pos_mm
     };
 
-    // ---- 尺寸：标准 D1/D2 表离线不可用，缺省时给暂定值并标注 ----
+    // ---- 尺寸：优先查 NB/T 11025-2022 标准 D2 表，未命中时按公式推算 ----
     let pipe_od = link.as_ref().and_then(|l| l.pipe_od_mm);
+    let std_d2 = link.as_ref().and_then(|l| l.dn).and_then(catalog::repad_standard_od);
     let provisional_od = pipe_od.map(|p| p + 2.0 * (1.5 * t_shell).max(50.0));
-    let (repad_od_mm, od_given) = match input.repad_od_mm {
-        Some(v) => (v, true),
-        None => (
-            provisional_od.ok_or_else(|| {
-                invalid(
-                    "repad_od_mm",
-                    "未关联管口（nozzle_tag）时无法推算补强圈外径，请显式填写 repad_od_mm",
-                )
-            })?,
-            false,
-        ),
+    let (repad_od_mm, od_source) = match input.repad_od_mm {
+        Some(v) => (v, "user"),
+        None => match std_d2 {
+            Some(d2) => (d2, "nb_t_11025_2022"),
+            None => (
+                provisional_od.ok_or_else(|| {
+                    invalid(
+                        "repad_od_mm",
+                        "未关联管口（nozzle_tag）时无法推算补强圈外径，请显式填写 repad_od_mm",
+                    )
+                })?,
+                "provisional",
+            ),
+        },
     };
     let (pad_width_mm, width_given) = match input.pad_width_mm {
         Some(v) => (v, true),
         None => (repad_od_mm, false),
     };
-    let size_basis = if od_given && width_given {
+    let size_basis = if od_source == "user" && width_given {
         "user"
+    } else if od_source == "nb_t_11025_2022" {
+        "nb_t_11025_2022"
     } else {
         "provisional"
     };

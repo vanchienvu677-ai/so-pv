@@ -260,8 +260,12 @@ pub fn declarations() -> Declarations {
                             ],
                         },
                         ui::RibbonGroup {
-                            name: "通用附件".into(),
-                            entries: vec!["insert-accessory".into()],
+                            name: "工艺件与附件".into(),
+                            entries: vec![
+                                "insert-coil".into(),
+                                "insert-internal".into(),
+                                "insert-accessory".into(),
+                            ],
                         },
                     ],
                 },
@@ -313,6 +317,12 @@ fn kind_label(kind: &str) -> &'static str {
         "stiffener_ring" => "加强圈",
         "saddle" => "鞍座",
         "vertical_support" => "立式支座",
+        "heating_coil" => "加热盘管",
+        "demister" => "丝网除沫器",
+        "impingement_plate" => "防冲板",
+        "vortex_breaker" => "防涡板",
+        "packing_support" => "填料格栅",
+        "insulation_ring" => "保温支撑圈",
         "lifting_lug" => "吊耳",
         "nameplate" => "铭牌支架",
         "earthing_lug" => "接地板",
@@ -415,6 +425,17 @@ fn spec_of(kind: &str, params: &serde_json::Map<String, serde_json::Value>) -> S
             g("standoff_mm").unwrap_or(100.0),
             g("angle_deg").unwrap_or(0.0)
         ),
+        "heating_coil" => format!(
+            "{} Ø{:.0} × {:.0}圈",
+            params.get("placement").and_then(|v| v.as_str()).unwrap_or("internal"),
+            g("coil_diameter_mm").unwrap_or(0.0),
+            g("turns").unwrap_or(0.0)
+        ),
+        "demister" => format!("HG/T 21618 Ø{:.0}×{:.0}", g("diameter_mm").unwrap_or(0.0), g("height_mm").unwrap_or(100.0)),
+        "impingement_plate" => format!("Ø{:.0}×δ{:.0}", g("diameter_mm").unwrap_or(0.0), g("thickness_mm").unwrap_or(10.0)),
+        "vortex_breaker" => format!("{:.0}×{:.0}", g("diameter_mm").unwrap_or(0.0), g("height_mm").unwrap_or(120.0)),
+        "packing_support" => format!("Ø{:.0}×{:.0}", g("diameter_mm").unwrap_or(0.0), g("height_mm").unwrap_or(50.0)),
+        "insulation_ring" => format!("宽{:.0}×δ{:.0}", g("ring_width_mm").unwrap_or(65.0), g("thickness_mm").unwrap_or(6.0)),
         "earthing_lug" => format!("50×50×8 ∠{:.0}°", g("angle_deg").unwrap_or(0.0)),
         _ => String::new(),
     }
@@ -871,11 +892,120 @@ fn project(doc: &Document, live: Option<&HashSet<String>>) -> Vec<Datum> {
     data
 }
 
-/// 原地编辑入口尚未实现，拒绝把已有参数送入“新增构件”表单，避免重复建模。
-pub fn open_row_form(row_id: &str) -> Result<(), PluginError> {
-    Err(PluginError::Unsupported(format!(
-        "构件 {row_id} 的原地编辑尚未实现。为避免重复创建几何，当前不打开新增构件表单"
-    )))
+/// 结构树选中一行后，把该构件的只读详情写进面板；不改几何、不写存储。
+/// 返回是否找到了对应的装配点/主构件/附属件。
+pub fn inspect(row_id: &str) -> Result<bool, PluginError> {
+    let snap = store::load()?;
+    let live = live_component_names();
+    let mut data: Vec<Datum> = Vec::with_capacity(8);
+    let mut found = false;
+
+    if let Some(a) = snap.document.as_ref().and_then(|d| d.assembly()) {
+        if row_id == a.id {
+            found = true;
+            push_detail(
+                &mut data,
+                if a.name.is_empty() { "装配点" } else { a.name.as_str() },
+                "装配点",
+                &format!("{} 件主构件 · {} 件附属件", a.main_components.len(), a.attachments.len()),
+                "—",
+                "",
+                "装配点",
+            );
+        } else if let Some(c) = a.main_components.iter().find(|c| c.id == row_id) {
+            found = true;
+            push_detail(
+                &mut data,
+                if c.component.is_empty() { c.id.as_str() } else { c.component.as_str() },
+                kind_label(&c.kind),
+                &spec_of(&c.kind, &c.params),
+                if a.name.is_empty() { "装配点" } else { a.name.as_str() },
+                &params_summary(&c.params),
+                main_status(c, live.as_ref()),
+            );
+        } else if let Some(t) = a.attachments.iter().find(|t| t.id == row_id) {
+            found = true;
+            let parent = t
+                .parent_id
+                .as_deref()
+                .unwrap_or("整机级（不挂靠主构件）");
+            push_detail(
+                &mut data,
+                &t.id,
+                kind_label(&t.kind),
+                &spec_of(&t.kind, &t.params),
+                parent,
+                &params_summary(&t.params),
+                attach_status(t, &a.main_components, live.as_ref()),
+            );
+        }
+    }
+
+    if !found {
+        push_detail(
+            &mut data,
+            "未选中构件",
+            "—",
+            "—",
+            "—",
+            "",
+            "点结构树中的一行查看详情",
+        );
+    }
+    ui::set_data(PANEL_ID, &data)?;
+    Ok(found)
+}
+
+fn push_detail(
+    data: &mut Vec<Datum>,
+    name: &str,
+    kind: &str,
+    spec: &str,
+    parent: &str,
+    params: &str,
+    status: &str,
+) {
+    data.push(text("/detail/name".into(), name));
+    data.push(text("/detail/kind".into(), kind));
+    data.push(text("/detail/spec".into(), spec));
+    data.push(text("/detail/parent".into(), parent));
+    data.push(text("/detail/params".into(), params));
+    data.push(text("/detail/status".into(), status));
+}
+
+/// 参数一栏的紧凑摘要：`k=v` 用顿号连接，最多 12 项、240 字。
+fn params_summary(params: &serde_json::Map<String, serde_json::Value>) -> String {
+    let mut parts = Vec::new();
+    for (key, value) in params {
+        if value.is_null() {
+            continue;
+        }
+        let rendered = match value {
+            serde_json::Value::String(s) => s.clone(),
+            serde_json::Value::Bool(true) => "是".to_string(),
+            serde_json::Value::Bool(false) => "否".to_string(),
+            serde_json::Value::Number(n) => n
+                .as_f64()
+                .map(|v| {
+                    let s = format!("{v:.3}");
+                    s.trim_end_matches('0').trim_end_matches('.').to_string()
+                })
+                .unwrap_or_else(|| n.to_string()),
+            other => other.to_string(),
+        };
+        parts.push(format!("{key}={rendered}"));
+        if parts.len() >= 12 {
+            break;
+        }
+    }
+    let joined = parts.join("、");
+    if joined.chars().count() > 240 {
+        let mut cut: String = joined.chars().take(240).collect();
+        cut.push('…');
+        cut
+    } else {
+        joined
+    }
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 //! 标准人孔（HG/T 21518~21524-2014 / NB/T 47021-2012）—— `insert-manhole`。
 //!
-//! 支持挂在筒节（径向）或椭圆封头（轴向中心/偏心）上，
-//! 自动按标准尺寸生成筒节颈 + 法兰盘 + 人孔盖板 + 可选回转吊柱（davit）。
+//! 按标准查表生成：人孔短节 + 专用法兰盘（带标准螺栓孔）+ 人孔盖板 +
+//! 可选回转吊柱与铰链横臂 + 可选壳体真实布尔开孔（`cut_opening: true`）。
 
 use crate::catalog;
 use crate::craft::plugin::control;
@@ -13,6 +13,7 @@ use crate::store::{self, cmd};
 use crate::topology;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
+use std::f64::consts::PI;
 
 #[derive(Debug, Deserialize)]
 struct ManholeInput {
@@ -40,9 +41,35 @@ struct ManholeInput {
     #[serde(default)]
     with_davit: Option<bool>,
     #[serde(default)]
+    with_bolt_holes: Option<bool>,
+    #[serde(default)]
+    cut_opening: Option<bool>,
+    #[serde(default)]
     material: Option<String>,
     #[serde(default)]
     if_revision: Option<u64>,
+}
+
+/// 生成垂直于 axis 的正交基 (u, v)。
+fn ortho_basis(axis: [f64; 3]) -> ([f64; 3], [f64; 3]) {
+    let ref_v = if axis[0].abs() < 0.9 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 1.0, 0.0]
+    };
+    let u = [
+        axis[1] * ref_v[2] - axis[2] * ref_v[1],
+        axis[2] * ref_v[0] - axis[0] * ref_v[2],
+        axis[0] * ref_v[1] - axis[1] * ref_v[0],
+    ];
+    let ul = (u[0] * u[0] + u[1] * u[1] + u[2] * u[2]).sqrt().max(1e-9);
+    let u = [u[0] / ul, u[1] / ul, u[2] / ul];
+    let v = [
+        axis[1] * u[2] - axis[2] * u[1],
+        axis[2] * u[0] - axis[0] * u[2],
+        axis[0] * u[1] - axis[1] * u[0],
+    ];
+    (u, v)
 }
 
 pub fn insert(raw: &Value) -> Result<Value, PluginError> {
@@ -51,10 +78,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
 
     let dn = input.dn.unwrap_or(500.0);
     if !(350.0..=800.0).contains(&dn) {
-        return Err(invalid(
-            "dn",
-            "人孔公称直径 DN 需在 350 ~ 800 mm 之间（常用 450/500/600）",
-        ));
+        return Err(invalid("dn", "人孔公称直径 DN 需在 350 ~ 800 mm 之间（常用 450/500/600）"));
     }
     if !(0.0..360.0).contains(&input.angle_deg) {
         return Err(invalid("angle_deg", "方位角需在 0° ~ 360° 之间"));
@@ -69,27 +93,22 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         .as_deref()
         .unwrap_or("PN16")
         .to_string();
-    let od = catalog::pipe_od(dn, "B").unwrap_or(dn + 20.0);
+    let mdims = catalog::manhole_dims(&std_name, dn, &rating);
+    let od = mdims.pipe_od_mm;
     let wall = input.neck_thickness_mm.unwrap_or(10.0);
     if !(4.0..=40.0).contains(&wall) {
-        return Err(invalid(
-            "neck_thickness_mm",
-            "人孔筒节壁厚需在 4 ~ 40 mm 之间",
-        ));
+        return Err(invalid("neck_thickness_mm", "人孔筒节壁厚需在 4 ~ 40 mm 之间"));
     }
     let projection = input.projection_mm.unwrap_or(250.0);
     if !(120.0..=1200.0).contains(&projection) {
-        return Err(invalid(
-            "projection_mm",
-            "人孔外伸高度需在 120 ~ 1200 mm 之间",
-        ));
+        return Err(invalid("projection_mm", "人孔外伸高度需在 120 ~ 1200 mm 之间"));
     }
     let with_davit = input.with_davit.unwrap_or(true);
-    let flg = catalog::flange_dims(&std_name, &rating, dn, od);
-    let cover_thk = (flg.thickness_mm * 0.85).max(16.0).round();
+    let with_bolt_holes = input.with_bolt_holes.unwrap_or(true);
+    let cut_opening = input.cut_opening.unwrap_or(false);
 
     let mut doc = store::open(input.if_revision)?;
-    let (parent_kind, slot, di, t_parent, head_dir, parent_grade) = {
+    let (parent_kind, parent_body, slot, di, t_parent, head_dir, parent_grade) = {
         let assembly = doc.assembly().cloned().unwrap_or_default();
         let slots =
             topology::layout(&assembly.main_components).map_err(|e| invalid("assembly", e))?;
@@ -141,7 +160,12 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             .and_then(|v| v.as_str())
             .unwrap_or("Q345R")
             .to_string();
-        (comp.kind.clone(), slot, di, t, dir, pg)
+        let pbody = comp
+            .params
+            .get("body")
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+        (comp.kind.clone(), pbody, slot, di, t, dir, pg)
     };
 
     let grade = input
@@ -170,7 +194,6 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         let r_out = di / 2.0 + t_parent;
         ([x, d[1] * r_out, d[2] * r_out], d, x, pos)
     } else {
-        // 封头轴向人孔（中心或偏心）
         let offset = input.radial_offset_mm.unwrap_or(0.0);
         let r_max = (di / 2.0 - od / 2.0 - 20.0).max(0.0);
         if offset < 0.0 || offset > r_max {
@@ -189,11 +212,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         let b = di / 4.0 + t_parent;
         let h2 = slot.length_mm - di / 4.0;
         let ell_x = b * (1.0 - (offset / a).powi(2)).max(0.0).sqrt();
-        let tangent_x = if sign < 0.0 {
-            slot.end_mm()
-        } else {
-            slot.start_mm
-        };
+        let tangent_x = if sign < 0.0 { slot.end_mm() } else { slot.start_mm };
         let x_surf = tangent_x + sign * (h2 + ell_x);
         (
             [x_surf, d_rad[1] * offset, d_rad[2] * offset],
@@ -222,7 +241,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     let (_comp_id, comp_name, body) = create_component(&format!("MANHOLE_{tag}_DN{dn:.0}"))?;
     let preview = store::is_preview();
 
-    let neck_h = (projection - flg.thickness_mm - cover_thk).max(60.0);
+    let neck_h = (projection - mdims.flange_thk_mm - mdims.cover_thk_mm).max(60.0);
     let pt_along = |dist: f64| {
         [
             base_pt[0] + axis[0] * dist,
@@ -245,7 +264,6 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     )?;
 
     if !preview {
-        // 切除短节内孔
         cmd(
             "solid.cylinder",
             json!({
@@ -258,13 +276,13 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             }),
         )?;
 
-        // 2) 法兰盘（贴短节外端）
+        // 2) 人孔专用法兰盘
         let flg_body = format!("{body}_flg");
         cmd(
             "solid.cylinder",
             json!({
-                "radius": flg.od_mm / 2.0,
-                "height": flg.thickness_mm,
+                "radius": mdims.flange_od_mm / 2.0,
+                "height": mdims.flange_thk_mm,
                 "base": pt_along(neck_h),
                 "axis": axis,
                 "operation": "new",
@@ -275,7 +293,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             "solid.cylinder",
             json!({
                 "radius": od / 2.0 - wall,
-                "height": flg.thickness_mm + 20.0,
+                "height": mdims.flange_thk_mm + 20.0,
                 "base": pt_along(neck_h - 10.0),
                 "axis": axis,
                 "operation": "cut",
@@ -297,33 +315,12 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         cmd(
             "solid.cylinder",
             json!({
-                "radius": flg.od_mm / 2.0,
-                "height": cover_thk,
-                "base": pt_along(neck_h + flg.thickness_mm - 1.0),
+                "radius": mdims.flange_od_mm / 2.0,
+                "height": mdims.cover_thk_mm,
+                "base": pt_along(neck_h + mdims.flange_thk_mm - 1.0),
                 "axis": axis,
                 "operation": "new",
                 "body_name": cover_body,
-            }),
-        )?;
-        let raised_face = format!("{cover_body}_rf");
-        cmd(
-            "solid.cylinder",
-            json!({
-                "radius": flg.rf_od_mm / 2.0,
-                "height": 3.0,
-                "base": pt_along(neck_h + flg.thickness_mm - 1.0 + cover_thk - 3.0),
-                "axis": axis,
-                "operation": "new",
-                "body_name": raised_face,
-            }),
-        )?;
-        cmd(
-            "solid.combine",
-            json!({
-                "target": cover_body,
-                "tools": [raised_face],
-                "operation": "join",
-                "keep_tools": false,
             }),
         )?;
         cmd(
@@ -336,41 +333,101 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             }),
         )?;
 
-        // 4) 回转吊柱（可选）
+        // 4) 标准均布螺栓孔（穿通法兰盘与人孔盖）
+        let (u, v) = ortho_basis(axis);
+        if with_bolt_holes && mdims.bolt_count > 0 {
+            let r_bc = mdims.bolt_circle_mm / 2.0;
+            let hole_h = mdims.flange_thk_mm + mdims.cover_thk_mm + 20.0;
+            let z0 = pt_along(neck_h - 10.0);
+            for i in 0..mdims.bolt_count {
+                let th = 2.0 * PI * (i as f64) / (mdims.bolt_count as f64);
+                let hb = [
+                    z0[0] + r_bc * (th.cos() * u[0] + th.sin() * v[0]),
+                    z0[1] + r_bc * (th.cos() * u[1] + th.sin() * v[1]),
+                    z0[2] + r_bc * (th.cos() * u[2] + th.sin() * v[2]),
+                ];
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": mdims.bolt_hole_mm / 2.0,
+                        "height": hole_h,
+                        "base": hb,
+                        "axis": axis,
+                        "operation": "cut",
+                        "targets": [body],
+                    }),
+                )?;
+            }
+        }
+
+        // 5) 回转吊柱 + 铰链横臂（可选）
         if with_davit {
-            let perp = if axis[0].abs() < 0.9 {
-                [1.0, 0.0, 0.0]
-            } else {
-                [0.0, 1.0, 0.0]
-            };
-            let r_davit = flg.od_mm / 2.0 + 35.0;
+            let r_davit = mdims.flange_od_mm / 2.0 + 35.0;
+            let davit_start = neck_h * 0.35;
+            let davit_h = projection - davit_start + 55.0;
             let davit_base = [
-                base_pt[0] + axis[0] * (neck_h * 0.4) + perp[0] * r_davit,
-                base_pt[1] + axis[1] * (neck_h * 0.4) + perp[1] * r_davit,
-                base_pt[2] + axis[2] * (neck_h * 0.4) + perp[2] * r_davit,
+                base_pt[0] + axis[0] * davit_start + u[0] * r_davit,
+                base_pt[1] + axis[1] * davit_start + u[1] * r_davit,
+                base_pt[2] + axis[2] * davit_start + u[2] * r_davit,
             ];
             let davit_body = format!("{body}_davit");
             cmd(
                 "solid.cylinder",
                 json!({
                     "radius": 18.0,
-                    "height": projection * 0.75 + 60.0,
+                    "height": davit_h,
                     "base": davit_base,
                     "axis": axis,
                     "operation": "new",
                     "body_name": davit_body,
                 }),
             )?;
+            // 顶部铰链横臂连接吊柱顶与盖板中心
+            let arm_top = neck_h + mdims.flange_thk_mm + mdims.cover_thk_mm + 20.0;
+            let arm_base = [
+                base_pt[0] + axis[0] * arm_top,
+                base_pt[1] + axis[1] * arm_top,
+                base_pt[2] + axis[2] * arm_top,
+            ];
+            let arm_body = format!("{body}_arm");
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": 15.0,
+                    "height": r_davit + 15.0,
+                    "base": arm_base,
+                    "axis": u,
+                    "operation": "new",
+                    "body_name": arm_body,
+                }),
+            )?;
             cmd(
                 "solid.combine",
                 json!({
                     "target": body,
-                    "tools": [davit_body],
+                    "tools": [davit_body, arm_body],
                     "operation": "join",
                     "touching": "one_body",
                     "keep_tools": false,
                 }),
             )?;
+        }
+
+        // 6) 可选壳体真实布尔开孔
+        if cut_opening {
+            if let Some(ref pbody) = parent_body {
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": od / 2.0 - wall,
+                        "height": t_parent * 4.0 + 120.0,
+                        "base": pt_along(-(t_parent * 2.0 + 60.0)),
+                        "axis": axis,
+                        "operation": "cut",
+                        "targets": [pbody],
+                    }),
+                )?;
+            }
         }
 
         cmd(
@@ -379,6 +436,12 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         )?;
     }
 
+    let opening_state = if cut_opening && !preview && parent_body.is_some() {
+        "cut"
+    } else {
+        "not_cut"
+    };
+
     let mut params = Map::new();
     params.insert("is_manhole".into(), json!(true));
     params.insert("tag".into(), json!(tag));
@@ -386,10 +449,11 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     params.insert("dn".into(), json!(dn));
     params.insert("pipe_od_mm".into(), json!(od));
     params.insert("pipe_thickness_mm".into(), json!(wall));
-    params.insert("flange_od_mm".into(), json!(flg.od_mm));
-    params.insert("flange_thickness_mm".into(), json!(flg.thickness_mm));
-    params.insert("flange_rf_od_mm".into(), json!(flg.rf_od_mm));
-    params.insert("cover_thickness_mm".into(), json!(cover_thk));
+    params.insert("flange_od_mm".into(), json!(mdims.flange_od_mm));
+    params.insert("flange_thickness_mm".into(), json!(mdims.flange_thk_mm));
+    params.insert("cover_thickness_mm".into(), json!(mdims.cover_thk_mm));
+    params.insert("bolt_circle_mm".into(), json!(mdims.bolt_circle_mm));
+    params.insert("bolt_count".into(), json!(mdims.bolt_count));
     params.insert("pressure_rating".into(), json!(rating));
     params.insert("with_davit".into(), json!(with_davit));
     params.insert("axial_ref".into(), json!(axial_ref));
@@ -401,7 +465,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     params.insert("body".into(), json!(body));
     params.insert("component_name".into(), json!(comp_name));
     params.insert("abs_x_mm".into(), json!(x_abs));
-    params.insert("opening".into(), json!("not_cut"));
+    params.insert("opening".into(), json!(opening_state));
 
     {
         let assembly = doc.assembly_mut();
@@ -440,7 +504,9 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         "component": comp_name,
         "body": body,
         "x_mm": x_abs,
-        "flange_od_mm": flg.od_mm,
+        "flange_od_mm": mdims.flange_od_mm,
+        "bolt_count": mdims.bolt_count,
+        "opening": opening_state,
         "data_revision": revision,
     }))
 }

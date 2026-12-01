@@ -1,0 +1,24 @@
+{
+  "entry": "insert-coil",
+  "description": "在夹具筒节 shell_1 内插入 Ø57×8圈内加热盘管",
+  "design": "base_shell.sc",
+  "params": {
+    "parent_id": "shell_1",
+    "placement": "internal",
+    "tube_od_mm": 57,
+    "turns": 8,
+    "pitch_mm": 150,
+    "material": "S30408",
+    "if_revision": 1
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "kind": "heating_coil",
+        "placement": "internal",
+        "parent_id": "shell_1"
+      }
+    }
+  }
+}

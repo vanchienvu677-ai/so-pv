@@ -49,6 +49,8 @@ struct SaddleInput {
     #[serde(default)]
     wear_plate_thickness_mm: Option<f64>,
     #[serde(default)]
+    use_standard_table: Option<bool>,
+    #[serde(default)]
     material: Option<String>,
     #[serde(default)]
     if_revision: Option<u64>,
@@ -188,42 +190,10 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     if (wrap - 120.0).abs() > 1e-9 && (wrap - 150.0).abs() > 1e-9 {
         return Err(invalid("wrap_angle_deg", "包角只能是 120° 或 150°"));
     }
-    let center_h = input.center_height_mm.unwrap_or(1500.0);
-    let width = input.saddle_width_mm.unwrap_or(300.0);
-    let web_t = input.web_thickness_mm.unwrap_or(12.0);
-    let base_t = input.base_plate_thickness_mm.unwrap_or(20.0);
-    let base_w = input.base_width_mm.unwrap_or(2000.0);
     let with_wear = input.with_wear_plate.unwrap_or(true);
+    let use_std = input.use_standard_table.unwrap_or(false);
     let grade = input.material.as_deref().unwrap_or("Q235B");
     let host_material = catalog::host_material(grade)?;
-
-    if !(100.0..=4000.0).contains(&width) {
-        return Err(invalid(
-            "saddle_width_mm",
-            "支座轴向宽度需在 100 ~ 4000 mm 之间",
-        ));
-    }
-    if !(4.0..=80.0).contains(&web_t) {
-        return Err(invalid("web_thickness_mm", "腹板厚度需在 4 ~ 80 mm 之间"));
-    }
-    if !(6.0..=150.0).contains(&base_t) {
-        return Err(invalid(
-            "base_plate_thickness_mm",
-            "底板厚度需在 6 ~ 150 mm 之间",
-        ));
-    }
-    if !(300.0..=8000.0).contains(&base_w) {
-        return Err(invalid("base_width_mm", "底板宽度需在 300 ~ 8000 mm 之间"));
-    }
-    if width < 3.0 * web_t {
-        return Err(invalid(
-            "saddle_width_mm",
-            format!(
-                "支座宽度需至少容纳两块腹板（≥ 3 × 腹板厚 = {:.1} mm）",
-                3.0 * web_t
-            ),
-        ));
-    }
 
     let mut doc = store::open(input.if_revision)?;
     let (slot, di, shell_t, l_span) = {
@@ -274,7 +244,31 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     };
     let ri = di / 2.0;
     let r_od = ri + shell_t;
-    let wear_t = input.wear_plate_thickness_mm.unwrap_or(shell_t);
+    let std_dims = catalog::saddle_standard_dims(di, &saddle_type);
+    let center_h = input.center_height_mm.unwrap_or(if use_std { std_dims.center_height_mm } else { 1500.0 });
+    let width = input.saddle_width_mm.unwrap_or(if use_std { std_dims.saddle_width_mm } else { 300.0 });
+    let web_t = input.web_thickness_mm.unwrap_or(if use_std { std_dims.web_thk_mm } else { 12.0 });
+    let base_t = input.base_plate_thickness_mm.unwrap_or(if use_std { std_dims.base_thk_mm } else { 20.0 });
+    let base_w = input.base_width_mm.unwrap_or(if use_std { std_dims.base_width_mm } else { 2000.0 });
+    let wear_t = input.wear_plate_thickness_mm.unwrap_or(if use_std { std_dims.wear_thk_mm } else { shell_t });
+    if !(100.0..=4000.0).contains(&width) {
+        return Err(invalid("saddle_width_mm", "支座轴向宽度需在 100 ~ 4000 mm 之间"));
+    }
+    if !(4.0..=80.0).contains(&web_t) {
+        return Err(invalid("web_thickness_mm", "腹板厚度需在 4 ~ 80 mm 之间"));
+    }
+    if !(6.0..=150.0).contains(&base_t) {
+        return Err(invalid("base_plate_thickness_mm", "底板厚度需在 6 ~ 150 mm 之间"));
+    }
+    if !(300.0..=8000.0).contains(&base_w) {
+        return Err(invalid("base_width_mm", "底板宽度需在 300 ~ 8000 mm 之间"));
+    }
+    if width < 3.0 * web_t {
+        return Err(invalid(
+            "saddle_width_mm",
+            format!("支座宽度需至少容纳两块腹板（≥ 3 × 腹板厚 = {:.1} mm）", 3.0 * web_t),
+        ));
+    }
     if with_wear && !(2.0..=60.0).contains(&wear_t) {
         return Err(invalid(
             "wear_plate_thickness_mm",

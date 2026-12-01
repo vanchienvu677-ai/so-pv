@@ -1,0 +1,16 @@
+{
+  "entry": "pv-inspect",
+  "description": "结构树选中一行后只把详情写进面板：找到构件时 found=true，不建件、不改几何",
+  "design": "base_shell.sc",
+  "params": {
+    "row": "shell_1"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "found": true
+      }
+    }
+  }
+}

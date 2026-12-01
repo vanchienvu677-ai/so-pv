@@ -661,6 +661,10 @@ struct NozzleInput {
     #[serde(default)]
     with_gusset: Option<bool>,
     #[serde(default)]
+    with_bolt_holes: Option<bool>,
+    #[serde(default)]
+    cut_opening: Option<bool>,
+    #[serde(default)]
     material: Option<String>,
     #[serde(default)]
     if_revision: Option<u64>,
@@ -773,10 +777,12 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
     let with_flange = input.with_flange.unwrap_or(true);
     let with_blind = input.with_blind.unwrap_or(false) || flg_type.eq_ignore_ascii_case("BL");
     let with_gusset = input.with_gusset.unwrap_or(false);
+    let with_bolt_holes = input.with_bolt_holes.unwrap_or(true);
+    let cut_opening = input.cut_opening.unwrap_or(false);
     let flg = catalog::flange_dims(&flg_std, &rating, input.dn, od);
 
     let mut doc = store::open(input.if_revision)?;
-    let (parent_kind, slot, di, t, head_dir) = {
+    let (parent_kind, parent_body, slot, di, t, head_dir) = {
         let assembly = doc.assembly().cloned().unwrap_or_default();
         let slots =
             topology::layout(&assembly.main_components).map_err(|e| invalid("assembly", e))?;
@@ -822,7 +828,12 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
             .and_then(|v| v.as_str())
             .unwrap_or("+X")
             .to_string();
-        (comp.kind.clone(), slot, di, t, dir)
+        let pbody = comp
+            .params
+            .get("body")
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+        (comp.kind.clone(), pbody, slot, di, t, dir)
     };
 
     let axial_ref = input.axial_ref.as_deref().unwrap_or("left_tl").to_string();
@@ -937,7 +948,56 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
             }),
         )?;
 
+        let ref_v = if d[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
+        let u_raw = [
+            d[1] * ref_v[2] - d[2] * ref_v[1],
+            d[2] * ref_v[0] - d[0] * ref_v[2],
+            d[0] * ref_v[1] - d[1] * ref_v[0],
+        ];
+        let u_len = (u_raw[0] * u_raw[0] + u_raw[1] * u_raw[1] + u_raw[2] * u_raw[2]).sqrt().max(1e-9);
+        let u = [u_raw[0] / u_len, u_raw[1] / u_len, u_raw[2] / u_len];
+        let v = [
+            d[1] * u[2] - d[2] * u[1],
+            d[2] * u[0] - d[0] * u[2],
+            d[0] * u[1] - d[1] * u[0],
+        ];
+
         if with_flange {
+            if flg_type.eq_ignore_ascii_case("WN") && neck_len > flg.hub_height_mm + 10.0 {
+                let hub_body = format!("{body}_hub");
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": flg.hub_od_mm / 2.0,
+                        "height": flg.hub_height_mm,
+                        "base": pt_from_start(neck_len - flg.hub_height_mm + 1.0),
+                        "axis": d,
+                        "operation": "new",
+                        "body_name": hub_body,
+                    }),
+                )?;
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": od / 2.0 - wall,
+                        "height": flg.hub_height_mm + 20.0,
+                        "base": pt_from_start(neck_len - flg.hub_height_mm - 9.0),
+                        "axis": d,
+                        "operation": "cut",
+                        "targets": [hub_body],
+                    }),
+                )?;
+                cmd(
+                    "solid.combine",
+                    json!({
+                        "target": body,
+                        "tools": [hub_body],
+                        "operation": "join",
+                        "keep_tools": false,
+                    }),
+                )?;
+            }
+
             let flg_body = format!("{body}_flg");
             cmd(
                 "solid.cylinder",
@@ -950,12 +1010,35 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
                     "body_name": flg_body,
                 }),
             )?;
+            if facing.eq_ignore_ascii_case("RF") && !with_blind {
+                let rf_body = format!("{body}_rf");
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": flg.rf_od_mm / 2.0,
+                        "height": flg.rf_height_mm,
+                        "base": pt_from_start(neck_len + flg.thickness_mm - 0.5),
+                        "axis": d,
+                        "operation": "new",
+                        "body_name": rf_body,
+                    }),
+                )?;
+                cmd(
+                    "solid.combine",
+                    json!({
+                        "target": flg_body,
+                        "tools": [rf_body],
+                        "operation": "join",
+                        "keep_tools": false,
+                    }),
+                )?;
+            }
             if !with_blind {
                 cmd(
                     "solid.cylinder",
                     json!({
                         "radius": od / 2.0 - wall,
-                        "height": flg.thickness_mm + 20.0,
+                        "height": flg.thickness_mm + flg.rf_height_mm + 20.0,
                         "base": pt_from_start(neck_len - 10.0),
                         "axis": d,
                         "operation": "cut",
@@ -963,41 +1046,28 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
                     }),
                 )?;
             }
-            if facing.eq_ignore_ascii_case("RF") {
-                let raised_face = format!("{flg_body}_rf");
-                cmd(
-                    "solid.cylinder",
-                    json!({
-                        "radius": flg.rf_od_mm / 2.0,
-                        "height": 3.0,
-                        "base": pt_from_start(neck_len + flg.thickness_mm - 1.0),
-                        "axis": d,
-                        "operation": "new",
-                        "body_name": raised_face,
-                    }),
-                )?;
-                if !with_blind {
+            if with_bolt_holes && flg.bolt_count > 0 {
+                let r_bc = flg.bolt_circle_mm / 2.0;
+                let z0 = pt_from_start(neck_len - 10.0);
+                for i in 0..flg.bolt_count {
+                    let th = 2.0 * std::f64::consts::PI * (i as f64) / (flg.bolt_count as f64);
+                    let hb = [
+                        z0[0] + r_bc * (th.cos() * u[0] + th.sin() * v[0]),
+                        z0[1] + r_bc * (th.cos() * u[1] + th.sin() * v[1]),
+                        z0[2] + r_bc * (th.cos() * u[2] + th.sin() * v[2]),
+                    ];
                     cmd(
                         "solid.cylinder",
                         json!({
-                            "radius": od / 2.0 - wall,
-                            "height": 5.0,
-                            "base": pt_from_start(neck_len + flg.thickness_mm - 1.0),
+                            "radius": flg.bolt_hole_mm / 2.0,
+                            "height": flg.thickness_mm + 25.0,
+                            "base": hb,
                             "axis": d,
                             "operation": "cut",
-                            "targets": [raised_face],
+                            "targets": [flg_body],
                         }),
                     )?;
                 }
-                cmd(
-                    "solid.combine",
-                    json!({
-                        "target": flg_body,
-                        "tools": [raised_face],
-                        "operation": "join",
-                        "keep_tools": false,
-                    }),
-                )?;
             }
             cmd(
                 "solid.combine",
@@ -1036,47 +1106,58 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
         }
 
         if with_gusset {
-            let gus_body = format!("{body}_gusset");
-            let gus_h = (projection * 0.45).clamp(40.0, 100.0);
-            cmd(
-                "solid.cylinder",
-                json!({
-                    "radius": od / 2.0 + 35.0,
-                    "height": 10.0,
-                    "base": [
-                        surface[0] + d[0] * (gus_h * 0.35),
-                        surface[1] + d[1] * (gus_h * 0.35),
-                        surface[2] + d[2] * (gus_h * 0.35),
-                    ],
-                    "axis": d,
-                    "operation": "new",
-                    "body_name": gus_body,
-                }),
-            )?;
-            cmd(
-                "solid.cylinder",
-                json!({
-                    "radius": od / 2.0 - wall,
-                    "height": 30.0,
-                    "base": [
-                        surface[0] + d[0] * (gus_h * 0.35 - 10.0),
-                        surface[1] + d[1] * (gus_h * 0.35 - 10.0),
-                        surface[2] + d[2] * (gus_h * 0.35 - 10.0),
-                    ],
-                    "axis": d,
-                    "operation": "cut",
-                    "targets": [gus_body],
-                }),
-            )?;
+            let gus_h = (projection * 0.45).clamp(45.0, 100.0);
+            let r_g = od / 2.0 + 18.0;
+            let mut gus_tools: Vec<String> = Vec::new();
+            for (idx, dir_vec) in [u, [-u[0], -u[1], -u[2]], v, [-v[0], -v[1], -v[2]]].iter().enumerate() {
+                let gb = format!("{body}_gus_{idx}");
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": 6.0,
+                        "height": gus_h,
+                        "base": [
+                            surface[0] + dir_vec[0] * r_g,
+                            surface[1] + dir_vec[1] * r_g,
+                            surface[2] + dir_vec[2] * r_g,
+                        ],
+                        "axis": d,
+                        "operation": "new",
+                        "body_name": gb,
+                    }),
+                )?;
+                gus_tools.push(gb);
+            }
             cmd(
                 "solid.combine",
                 json!({
                     "target": body,
-                    "tools": [gus_body],
+                    "tools": gus_tools,
                     "operation": "join",
+                    "touching": "one_body",
                     "keep_tools": false,
                 }),
             )?;
+        }
+
+        if cut_opening {
+            if let Some(ref pbody) = parent_body {
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": od / 2.0 - wall,
+                        "height": t * 4.0 + 120.0,
+                        "base": [
+                            surface[0] - d[0] * (t * 2.0 + 60.0),
+                            surface[1] - d[1] * (t * 2.0 + 60.0),
+                            surface[2] - d[2] * (t * 2.0 + 60.0),
+                        ],
+                        "axis": d,
+                        "operation": "cut",
+                        "targets": [pbody],
+                    }),
+                )?;
+            }
         }
 
         cmd(
@@ -1111,7 +1192,14 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
     params.insert("body".into(), json!(body));
     params.insert("component_name".into(), json!(comp_name));
     params.insert("abs_x_mm".into(), json!(x_abs));
-    params.insert("opening".into(), json!("not_cut"));
+    let opening_state = if cut_opening && !preview && parent_body.is_some() {
+        "cut"
+    } else {
+        "not_cut"
+    };
+    params.insert("bolt_circle_mm".into(), json!(flg.bolt_circle_mm));
+    params.insert("bolt_count".into(), json!(flg.bolt_count));
+    params.insert("opening".into(), json!(opening_state));
 
     {
         let assembly = doc.assembly_mut();
@@ -1150,8 +1238,9 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
         "angle_deg": input.angle_deg,
         "x_mm": x_abs,
         "flange_od_mm": flg.od_mm,
-        "opening": "not_cut",
-        "note": "管口已按标准法兰尺寸建模（未切除壳体开孔）",
+        "bolt_count": flg.bolt_count,
+        "opening": opening_state,
+        "note": if opening_state == "cut" { "管口已按标准法兰建模并完成壳体开孔" } else { "管口已按标准法兰建模（未切除壳体开孔）" },
         "data_revision": revision,
     }))
 }

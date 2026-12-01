@@ -198,6 +198,32 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             )?;
 
             if !preview {
+                // SP 板式吊耳补贴壁垫板；TPB 顶板式吊耳补水平顶板
+                if style == "TPB" {
+                    extrude_radial_plate(
+                        &format!("Sk_LugTop_{comp_id}"),
+                        r_out + dims.height_mm - dims.thickness_mm,
+                        r_out + dims.height_mm + 4.0,
+                        dims.thickness_mm * 1.8,
+                        input.angle_deg,
+                        x_abs - dims.width_mm * 0.65,
+                        dims.width_mm * 1.3,
+                        "join",
+                        &bname,
+                    )?;
+                } else {
+                    extrude_radial_plate(
+                        &format!("Sk_LugPad_{comp_id}"),
+                        r_out - 2.0,
+                        r_out + dims.pad_thk_mm,
+                        dims.thickness_mm * 2.5,
+                        input.angle_deg,
+                        x_abs - dims.pad_width_mm / 2.0,
+                        dims.pad_width_mm,
+                        "join",
+                        &bname,
+                    )?;
+                }
                 // 切吊装销孔（沿切向穿透耳板）
                 let tang = [0.0, d[2], -d[1]];
                 let r_hole = r_out + dims.height_mm * 0.62;

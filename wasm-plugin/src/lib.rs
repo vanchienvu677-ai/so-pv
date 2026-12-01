@@ -1,25 +1,26 @@
-//! so-pv（湖阳 PV 压力容器）—— SolidCraft Wasm 插件入口。
+//! so-pv（湖阳 PV 压力容器）—— SolidCraft Wasm 插件入口（v0.9.0）。
 //!
-//! 已打通的核心链路：
+//! 已打通的全套压力容器参数化建模链路：
 //! - `storage@0.1` Schema v2 的读写、乐观锁校验与失败回滚；
-//! - 「装配点 → 主构件串联」拓扑（纯函数 + 单元测试）；
 //! - 主构件：`insert-shell`、`insert-head`（DN200~5000）、`insert-cone`（GB/T 25198 锥段/锥封头）；
-//! - 附属件：`insert-nozzle`（DN15~800、封头接管、欧标/美标法兰/盲板/小管口筋板）、
-//!   `insert-manhole`（HG/T 21518~21524 / NB/T 47021 标准人孔）、`insert-repad`（NB/T 11025 补强圈）、
-//!   `insert-stiffener`（外压扁钢/T型钢加强圈）、`insert-support`（NB/T 47065.1 鞍座）、
-//!   `insert-vertical-support`（耳座/裙座/支腿）、`insert-accessory`（吊耳/铭牌/接地板）；
-//! - `pv-sync` 刚体平移重排与停靠面板三层树。
+//! - 管口与人孔：`insert-nozzle`（DN15~800、封头接管、HG/T 20592 & HG/T 20615 焊颈/RF突面/螺栓孔/盲板/四向筋板、可选真实布尔开孔）、
+//!   `insert-manhole`（HG/T 21518~21524 / NB/T 47021 专用人孔表/螺栓孔/铰链臂/可选真实开孔）；
+//! - 补强与加强：`insert-repad`（NB/T 11025-2022 标准 D2 查表）、`insert-stiffener`（扁钢/T型钢外压加强圈）；
+//! - 支座：`insert-support`（NB/T 47065.1 鞍座查表）、`insert-vertical-support`（NB/T 47065.3 耳座双筋板/螺栓孔、裙座地脚螺栓座/SM/SV、NB/T 47065.2 支腿）；
+//! - 工艺件与附件：`insert-coil`（内/外加热盘管）、`insert-internal`（丝网除沫器 HG/T 21618、防冲板、防涡板、填料格栅、保温支撑圈）、`insert-accessory`（HG/T 21574 SP/TPB 吊耳、铭牌支架、接地板）。
 
 wit_bindgen::generate!({
     path: "wit/craft-plugin.wit",
-    world: "panel-plugin",
+    world: "panel-dialog-plugin",
 });
 
 mod accessory;
 mod catalog;
+mod coil;
 mod cone;
 mod error;
 mod geometry;
+mod internal;
 mod manhole;
 mod panel;
 mod repad;
@@ -32,6 +33,7 @@ mod vertical_support;
 
 use craft::plugin::log::{self, Level};
 use craft::plugin::types::PluginError;
+use exports::craft::plugin::dialog_provider;
 use exports::craft::plugin::entry::Guest;
 use exports::craft::plugin::ui_provider;
 use serde_json::{json, Value};
@@ -51,11 +53,8 @@ fn selfcheck() -> Result<Value, PluginError> {
         json!({ "bodies": false, "timeline": false, "sketch_counts": false }),
     )
     .unwrap_or(Value::Null);
-    let components = store::cmd(
-        "component.list",
-        json!({ "compact": true, "bodies": false }),
-    )
-    .unwrap_or(Value::Null);
+    let components = store::cmd("component.list", json!({ "compact": true, "bodies": false }))
+        .unwrap_or(Value::Null);
     let snap = store::load()?;
 
     let count = components
@@ -90,6 +89,7 @@ fn init(params: &Value) -> Result<Value, PluginError> {
     let mut doc = store::open(if_revision)?;
     doc.schema_version = schema::SCHEMA_VERSION;
     let revision = store::save(&mut doc)?;
+    panel::refresh()?;
     Ok(json!({
         "ok": true,
         "created": created,
@@ -101,7 +101,6 @@ fn init(params: &Value) -> Result<Value, PluginError> {
 impl Guest for SoPv {
     fn execute(entry: String, params: String) -> Result<String, PluginError> {
         log::log(Level::Debug, &format!("so-pv entry={entry}"));
-        store::begin_run();
         let p = parse_params(&params)?;
         let reply = match entry.as_str() {
             "pv-init" => init(&p)?,
@@ -110,14 +109,14 @@ impl Guest for SoPv {
                 panel::refresh()?;
                 json!({ "ok": true })
             }
-            "pv-edit" => {
+            "pv-inspect" => {
                 let row = p
                     .get("row")
                     .or_else(|| p.get("id"))
                     .and_then(|v| v.as_str())
                     .unwrap_or_default();
-                panel::open_row_form(row)?;
-                json!({ "ok": true, "opened": row })
+                let found = panel::inspect(row)?;
+                json!({ "ok": true, "found": found })
             }
             "pv-ws-enter" => {
                 panel::refresh()?;
@@ -132,7 +131,11 @@ impl Guest for SoPv {
             "insert-repad" => geometry::with_rollback(|| repad::insert(&p))?,
             "insert-stiffener" => geometry::with_rollback(|| stiffener::insert(&p))?,
             "insert-support" => geometry::with_rollback(|| saddle::insert(&p))?,
-            "insert-vertical-support" => geometry::with_rollback(|| vertical_support::insert(&p))?,
+            "insert-vertical-support" => {
+                geometry::with_rollback(|| vertical_support::insert(&p))?
+            }
+            "insert-coil" => geometry::with_rollback(|| coil::insert(&p))?,
+            "insert-internal" => geometry::with_rollback(|| internal::insert(&p))?,
             "insert-accessory" => geometry::with_rollback(|| accessory::insert(&p))?,
             "pv-sync" => geometry::with_rollback(|| geometry::sync_layout(&p))?,
             other => {
@@ -152,6 +155,8 @@ impl Guest for SoPv {
                     | "insert-stiffener"
                     | "insert-support"
                     | "insert-vertical-support"
+                    | "insert-coil"
+                    | "insert-internal"
                     | "insert-accessory"
                     | "pv-sync"
             )
@@ -179,6 +184,12 @@ impl ui_provider::Guest for SoPv {
 
     fn on_exit(_workspace: String) -> Result<(), PluginError> {
         Ok(())
+    }
+}
+
+impl dialog_provider::Guest for SoPv {
+    fn update_fields(_entry: String, _values: String) -> Result<String, PluginError> {
+        Ok("{}".to_string())
     }
 }
 

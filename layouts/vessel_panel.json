@@ -41,7 +41,7 @@
         "tabs": [
           {
             "label": "设备结构树",
-            "child": 3
+            "child": 10
           },
           {
             "label": "工程属性",
@@ -82,7 +82,7 @@
             }
           ],
           "select": "single",
-          "on_select": null,
+          "on_select": "pv-inspect",
           "on_edit": null
         }
       }
@@ -258,6 +258,65 @@
           "fields": [
             {
               "key": "message",
+              "label": "状态",
+              "kind": "text",
+              "choices": [],
+              "on_change": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "widget": {
+        "group": [
+          3,
+          11
+        ]
+      }
+    },
+    {
+      "widget": {
+        "form": {
+          "bind": "/detail",
+          "fields": [
+            {
+              "key": "name",
+              "label": "构件",
+              "kind": "text",
+              "choices": [],
+              "on_change": null
+            },
+            {
+              "key": "kind",
+              "label": "类型",
+              "kind": "text",
+              "choices": [],
+              "on_change": null
+            },
+            {
+              "key": "spec",
+              "label": "规格",
+              "kind": "text",
+              "choices": [],
+              "on_change": null
+            },
+            {
+              "key": "parent",
+              "label": "所属",
+              "kind": "text",
+              "choices": [],
+              "on_change": null
+            },
+            {
+              "key": "params",
+              "label": "参数",
+              "kind": "text",
+              "choices": [],
+              "on_change": null
+            },
+            {
+              "key": "status",
               "label": "状态",
               "kind": "text",
               "choices": [],
