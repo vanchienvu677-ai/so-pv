@@ -1,0 +1,23 @@
+{
+  "entry": "insert-spherical-head",
+  "params": {
+    "diameter_basis": "ID",
+    "diameter_mm": 2400,
+    "nominal_thickness_mm": 14,
+    "straight_flange_mm": 25,
+    "direction": "-X",
+    "material": "Q345R",
+    "if_revision": 0
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "kind": "spherical_head",
+        "start_mm": -1225,
+        "end_mm": 0,
+        "total_depth_mm": 1225
+      }
+    }
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "entry": "insert-flat-head",
+  "params": {
+    "diameter_basis": "ID",
+    "diameter_mm": 2400,
+    "thickness_mm": 20,
+    "direction": "+X",
+    "material": "Q345R",
+    "if_revision": 0
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "kind": "flat_head",
+        "start_mm": 0,
+        "end_mm": 20
+      }
+    }
+  }
+}

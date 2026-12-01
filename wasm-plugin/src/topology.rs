@@ -45,6 +45,21 @@ pub fn axial_length_mm(kind: &str, params: &Map<String, Value>) -> Option<f64> {
             Some(di / 4.0 + h2)
         }
         "flat_head" => num(params, "thickness_mm").or(Some(0.0)),
+        // 半球形封头（EHS）：总深 = 半径 R + 直边 h2。
+        "spherical_head" => {
+            let d = num(params, "diameter_mm")?;
+            let h2 = num(params, "straight_flange_mm").unwrap_or(25.0);
+            let basis = params
+                .get("diameter_basis")
+                .and_then(|v| v.as_str())
+                .unwrap_or("ID");
+            let di = if basis.eq_ignore_ascii_case("OD") {
+                d - 2.0 * num(params, "nominal_thickness_mm").unwrap_or(0.0)
+            } else {
+                d
+            };
+            Some(di / 2.0 + h2)
+        }
         _ => None,
     }
 }

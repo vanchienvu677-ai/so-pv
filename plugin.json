@@ -122,6 +122,8 @@
                     "enum": [
                       "shell",
                       "elliptical_head",
+                      "flat_head",
+                      "spherical_head",
                       "nozzle"
                     ]
                   },
@@ -453,6 +455,140 @@
                 "TA2"
               ],
               "default": "Q345R"
+            },
+            "if_revision": {
+              "type": "integer",
+              "title": "数据修订号"
+            }
+          },
+          "x-solidcraft-icon": "icons/insert-head.svg"
+        }
+      },
+      {
+        "name": "insert-spherical-head",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "required": [
+            "diameter_mm",
+            "nominal_thickness_mm"
+          ],
+          "properties": {
+            "diameter_basis": {
+              "type": "string",
+              "title": "直径基准",
+              "enum": [
+                "ID",
+                "OD"
+              ],
+              "default": "ID"
+            },
+            "diameter_mm": {
+              "type": "number",
+              "title": "直径 (mm)",
+              "default": 2400,
+              "description": "GB/T 25198 EHS 半球形，内径 200~5000"
+            },
+            "nominal_thickness_mm": {
+              "type": "number",
+              "title": "名义壁厚 δn (mm)",
+              "default": 14
+            },
+            "straight_flange_mm": {
+              "type": "number",
+              "title": "直边高度 h2 (mm)",
+              "default": 25
+            },
+            "direction": {
+              "type": "string",
+              "title": "朝向",
+              "enum": [
+                "+X",
+                "-X"
+              ],
+              "default": "+X",
+              "description": "-X 为左封头，只能作为第一个主构件"
+            },
+            "material": {
+              "type": "string",
+              "title": "材质牌号",
+              "default": "Q345R",
+              "enum": [
+                "Q345R",
+                "Q245R",
+                "Q235B",
+                "20",
+                "Q355D",
+                "16MnDR",
+                "S30408",
+                "S31603",
+                "TA2"
+              ]
+            },
+            "if_revision": {
+              "type": "integer",
+              "title": "数据修订号"
+            }
+          },
+          "x-solidcraft-icon": "icons/insert-head.svg"
+        }
+      },
+      {
+        "name": "insert-flat-head",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "required": [
+            "diameter_mm",
+            "thickness_mm"
+          ],
+          "properties": {
+            "diameter_basis": {
+              "type": "string",
+              "title": "直径基准",
+              "enum": [
+                "ID",
+                "OD"
+              ],
+              "default": "ID"
+            },
+            "diameter_mm": {
+              "type": "number",
+              "title": "直径 (mm)",
+              "default": 2400,
+              "description": "GB/T 150.3 平盖，折算内径 300~5000"
+            },
+            "thickness_mm": {
+              "type": "number",
+              "title": "平盖厚度 δ (mm)",
+              "default": 20,
+              "description": "由设计计算给定（GB/T 150.3 平盖计算）"
+            },
+            "direction": {
+              "type": "string",
+              "title": "朝向",
+              "enum": [
+                "+X",
+                "-X"
+              ],
+              "default": "+X",
+              "description": "-X 为左封头，只能作为第一个主构件"
+            },
+            "material": {
+              "type": "string",
+              "title": "材质牌号",
+              "default": "Q345R",
+              "enum": [
+                "Q345R",
+                "Q245R",
+                "Q235B",
+                "20",
+                "Q355D",
+                "16MnDR",
+                "S30408",
+                "S31603",
+                "TA2"
+              ]
             },
             "if_revision": {
               "type": "integer",

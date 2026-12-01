@@ -129,6 +129,10 @@ impl Guest for SoPv {
             "insert-shell" => geometry::with_rollback(|| geometry::insert_shell(&p))?,
             "insert-head" => geometry::with_rollback(|| geometry::insert_head(&p))?,
             "insert-cone" => geometry::with_rollback(|| cone::insert(&p))?,
+            "insert-spherical-head" => {
+                geometry::with_rollback(|| geometry::insert_spherical_head(&p))?
+            }
+            "insert-flat-head" => geometry::with_rollback(|| geometry::insert_flat_head(&p))?,
             "insert-nozzle" => geometry::with_rollback(|| geometry::insert_nozzle(&p))?,
             "insert-manhole" => geometry::with_rollback(|| manhole::insert(&p))?,
             "insert-repad" => geometry::with_rollback(|| repad::insert(&p))?,
@@ -150,8 +154,10 @@ impl Guest for SoPv {
                 entry.as_str(),
                 "pv-init"
                     | "insert-shell"
-                    | "insert-head"
-                    | "insert-cone"
+                | "insert-head"
+                | "insert-cone"
+                | "insert-spherical-head"
+                | "insert-flat-head"
                     | "insert-nozzle"
                     | "insert-manhole"
                     | "insert-repad"

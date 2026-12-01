@@ -311,6 +311,8 @@ fn kind_label(kind: &str) -> &'static str {
     match kind {
         "shell" => "筒节",
         "elliptical_head" => "椭圆封头",
+        "spherical_head" => "球形封头",
+        "flat_head" => "平盖封头",
         "cone" => "锥段/锥封头",
         "nozzle_manhole" => "管口/人孔",
         "repad" => "补强圈",

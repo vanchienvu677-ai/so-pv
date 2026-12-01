@@ -764,7 +764,7 @@ struct ConfirmInput {
     items: Vec<ConfirmItem>,
 }
 
-const SUPPORTED_KINDS: &[&str] = &["shell", "elliptical_head", "nozzle"];
+const SUPPORTED_KINDS: &[&str] = &["shell", "elliptical_head", "nozzle", "spherical_head", "flat_head"];
 
 pub fn confirm(raw: &Value) -> Result<Value, crate::craft::plugin::types::PluginError> {
     let input: ConfirmInput = serde_json::from_value(raw.clone())
@@ -850,6 +850,8 @@ pub fn confirm(raw: &Value) -> Result<Value, crate::craft::plugin::types::Plugin
         let required: &[&str] = match item.kind.as_str() {
             "shell" => &["diameter_mm", "nominal_thickness_mm", "length_mm"],
             "elliptical_head" => &["diameter_mm", "nominal_thickness_mm"],
+            "spherical_head" => &["diameter_mm", "nominal_thickness_mm"],
+            "flat_head" => &["diameter_mm", "thickness_mm"],
             _ => &[],
         };
         for key in required {
@@ -982,7 +984,7 @@ pub fn confirm(raw: &Value) -> Result<Value, crate::craft::plugin::types::Plugin
 fn prefix_for(kind: &str) -> &'static str {
     match kind {
         "shell" => "shell",
-        "elliptical_head" => "head",
+        "elliptical_head" | "spherical_head" | "flat_head" => "head",
         _ => "comp",
     }
 }
