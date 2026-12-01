@@ -282,7 +282,7 @@
           "fields": [
             {
               "key": "name",
-              "label": "构件",
+              "label": "构件（ID · 名称）",
               "kind": "text",
               "choices": [],
               "on_change": null

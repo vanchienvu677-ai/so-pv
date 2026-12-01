@@ -903,9 +903,10 @@ pub fn inspect(row_id: &str) -> Result<bool, PluginError> {
     if let Some(a) = snap.document.as_ref().and_then(|d| d.assembly()) {
         if row_id == a.id {
             found = true;
+            let name = labelled(&a.id, &a.name);
             push_detail(
                 &mut data,
-                if a.name.is_empty() { "装配点" } else { a.name.as_str() },
+                &name,
                 "装配点",
                 &format!("{} 件主构件 · {} 件附属件", a.main_components.len(), a.attachments.len()),
                 "—",
@@ -914,9 +915,10 @@ pub fn inspect(row_id: &str) -> Result<bool, PluginError> {
             );
         } else if let Some(c) = a.main_components.iter().find(|c| c.id == row_id) {
             found = true;
+            let name = labelled(&c.id, &c.component);
             push_detail(
                 &mut data,
-                if c.component.is_empty() { c.id.as_str() } else { c.component.as_str() },
+                &name,
                 kind_label(&c.kind),
                 &spec_of(&c.kind, &c.params),
                 if a.name.is_empty() { "装配点" } else { a.name.as_str() },
@@ -929,9 +931,10 @@ pub fn inspect(row_id: &str) -> Result<bool, PluginError> {
                 .parent_id
                 .as_deref()
                 .unwrap_or("整机级（不挂靠主构件）");
+            let name = labelled(&t.id, t.component.as_deref().unwrap_or(""));
             push_detail(
                 &mut data,
-                &t.id,
+                &name,
                 kind_label(&t.kind),
                 &spec_of(&t.kind, &t.params),
                 parent,
@@ -956,8 +959,16 @@ pub fn inspect(row_id: &str) -> Result<bool, PluginError> {
     Ok(found)
 }
 
-fn push_detail(
-    data: &mut Vec<Datum>,
+/// 详情里的构件名：`行 ID · 组件名`，填 parent_id 时可以直接照抄前面的 ID。
+fn labelled(id: &str, name: &str) -> String {
+    if name.is_empty() || name == id {
+        id.to_string()
+    } else {
+        format!("{id} · {name}")
+    }
+}
+
+fn push_detail(    data: &mut Vec<Datum>,
     name: &str,
     kind: &str,
     spec: &str,
@@ -1010,10 +1021,17 @@ fn params_summary(params: &serde_json::Map<String, serde_json::Value>) -> String
 
 #[cfg(test)]
 mod tests {
-    use super::{attach_status, main_status};
+    use super::{attach_status, labelled, main_status};
     use crate::schema::{Attachment, MainComponent};
     use serde_json::Map;
     use std::collections::HashSet;
+
+    #[test]
+    fn detail_name_leads_with_row_id() {
+        assert_eq!(labelled("shell_1", "SHELL_DN2400_c5"), "shell_1 · SHELL_DN2400_c5");
+        assert_eq!(labelled("shell_1", ""), "shell_1");
+        assert_eq!(labelled("shell_1", "shell_1"), "shell_1");
+    }
 
     fn mc(id: &str, comp: &str) -> MainComponent {
         MainComponent {
