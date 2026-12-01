@@ -1,6 +1,6 @@
 [package]
 name = "so-pv-wasm"
-version = "0.8.0-alpha.2"
+version = "0.9.0"
 edition = "2021"
 description = "so-pv 压力容器插件（重写版骨架）"
 

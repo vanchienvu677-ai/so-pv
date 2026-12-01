@@ -11,7 +11,7 @@
 
 wit_bindgen::generate!({
     path: "wit/craft-plugin.wit",
-    world: "panel-dialog-plugin",
+    world: "panel-plugin",
 });
 
 mod accessory;
@@ -33,7 +33,6 @@ mod vertical_support;
 
 use craft::plugin::log::{self, Level};
 use craft::plugin::types::PluginError;
-use exports::craft::plugin::dialog_provider;
 use exports::craft::plugin::entry::Guest;
 use exports::craft::plugin::ui_provider;
 use serde_json::{json, Value};
@@ -101,6 +100,7 @@ fn init(params: &Value) -> Result<Value, PluginError> {
 impl Guest for SoPv {
     fn execute(entry: String, params: String) -> Result<String, PluginError> {
         log::log(Level::Debug, &format!("so-pv entry={entry}"));
+        store::begin_run();
         let p = parse_params(&params)?;
         let reply = match entry.as_str() {
             "pv-init" => init(&p)?,
@@ -184,12 +184,6 @@ impl ui_provider::Guest for SoPv {
 
     fn on_exit(_workspace: String) -> Result<(), PluginError> {
         Ok(())
-    }
-}
-
-impl dialog_provider::Guest for SoPv {
-    fn update_fields(_entry: String, _values: String) -> Result<String, PluginError> {
-        Ok("{}".to_string())
     }
 }
 
