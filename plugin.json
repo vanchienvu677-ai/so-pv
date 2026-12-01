@@ -47,7 +47,9 @@
       "storage.get",
       "storage.set",
       "plugin.preview",
-      "solid.coil"
+      "solid.coil",
+      "model.faces",
+      "inspect.measure"
     ],
     "listeners": [
       {
@@ -80,6 +82,71 @@
           "type": "object",
           "properties": {},
           "x-solidcraft-icon": "icons/pv-selfcheck.svg"
+        }
+      },
+      {
+        "name": "pv-adopt",
+        "effect": "read",
+        "input_schema": {
+          "type": "object",
+          "properties": {}
+        }
+      },
+      {
+        "name": "pv-adopt-confirm",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "required": [
+            "items"
+          ],
+          "properties": {
+            "items": {
+              "type": "array",
+              "title": "确认清单",
+              "description": "pv-adopt 候选中用户确认收编的条目（API 调用入口，不进面板表单）",
+              "items": {
+                "type": "object",
+                "required": [
+                  "component",
+                  "kind"
+                ],
+                "properties": {
+                  "component": {
+                    "type": "string",
+                    "title": "组件名"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "title": "构件类型",
+                    "enum": [
+                      "shell",
+                      "elliptical_head",
+                      "nozzle"
+                    ]
+                  },
+                  "params": {
+                    "type": "object",
+                    "title": "人工修正参数",
+                    "description": "覆盖识别结果，如 nominal_thickness_mm / material / dn"
+                  }
+                }
+              }
+            },
+            "orientation": {
+              "type": "string",
+              "title": "装配朝向",
+              "enum": [
+                "horizontal",
+                "vertical"
+              ],
+              "description": "留空保持现状；立式收编尚未开放"
+            },
+            "if_revision": {
+              "type": "integer",
+              "title": "数据修订号"
+            }
+          }
         }
       },
       {

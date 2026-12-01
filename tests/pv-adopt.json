@@ -1,0 +1,14 @@
+{
+  "entry": "pv-adopt",
+  "design": "manual_modeled.sc",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "scanned": 4,
+        "managed_skipped_bodies": 0
+      }
+    }
+  }
+}

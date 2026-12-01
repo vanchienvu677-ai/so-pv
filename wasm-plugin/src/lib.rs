@@ -15,6 +15,7 @@ wit_bindgen::generate!({
 });
 
 mod accessory;
+mod adopt;
 mod catalog;
 mod coil;
 mod cone;
@@ -123,6 +124,8 @@ impl Guest for SoPv {
                 json!({ "ok": true })
             }
             "pv-ws-exit" => json!({ "ok": true }),
+            "pv-adopt" => adopt::scan()?,
+            "pv-adopt-confirm" => adopt::confirm(&p)?,
             "insert-shell" => geometry::with_rollback(|| geometry::insert_shell(&p))?,
             "insert-head" => geometry::with_rollback(|| geometry::insert_head(&p))?,
             "insert-cone" => geometry::with_rollback(|| cone::insert(&p))?,

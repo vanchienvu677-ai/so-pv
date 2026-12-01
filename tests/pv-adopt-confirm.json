@@ -1,0 +1,27 @@
+{
+  "entry": "pv-adopt-confirm",
+  "design": "manual_modeled.sc",
+  "params": {
+    "items": [
+      { "component": "筒体-1", "kind": "shell" },
+      {
+        "component": "end_cap",
+        "kind": "elliptical_head",
+        "params": { "material": "Q345R" }
+      },
+      {
+        "component": "N3",
+        "kind": "nozzle",
+        "params": { "pipe_thickness_mm": 6.0 }
+      }
+    ]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "data_revision": 1
+      }
+    }
+  }
+}

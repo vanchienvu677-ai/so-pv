@@ -375,9 +375,16 @@ pub fn sync_layout(raw: &Value) -> Result<Value, PluginError> {
     } else {
         store::save(&mut doc)?
     };
+    // 重排后扫描未纳管构件与受管串联包络的轴向重叠：只报告，绝不移动/修改它们。
+    let conflicts = if moved.is_empty() {
+        Vec::new()
+    } else {
+        crate::adopt::scan_conflicts(&slots)?
+    };
     Ok(json!({
         "ok": true,
         "moved": moved,
+        "conflicts": conflicts,
         "data_revision": revision,
     }))
 }

@@ -626,21 +626,84 @@ fn estimate_metrics(doc: &Document) -> EngineeringMetrics {
     m
 }
 
-/// 查询当前设计中真实存在的组件名集合；失败时返回 None（降级为仅按 storage 显示）。
+/// 查询当前设计中真实存在的组件名集合（只含有实体的非根组件）；
+/// 失败时返回 None（降级为仅按 storage 显示）。
 fn live_component_names() -> Option<HashSet<String>> {
     let reply = store::cmd(
         "component.list",
-        json!({ "compact": true, "bodies": false }),
+        json!({ "compact": true, "bodies": true }),
     )
     .ok()?;
     let arr = reply.get("components")?.as_array()?;
     let mut set = HashSet::with_capacity(arr.len());
     for item in arr {
+        // 根组件（parent 为 null / 无实体）不算构件。
+        if item.get("parent").map(|p| p.is_null()).unwrap_or(true) {
+            continue;
+        }
+        let has_bodies = item
+            .get("bodies")
+            .and_then(|v| v.as_array())
+            .map(|a| !a.is_empty())
+            .unwrap_or(false);
+        if !has_bodies {
+            continue;
+        }
         if let Some(name) = item.get("name").and_then(|v| v.as_str()) {
             set.insert(name.to_string());
         }
     }
     Some(set)
+}
+
+/// 未纳管组件名：有实体的非根组件且不属于受管集合。
+/// 只调一次 `component.list`，不逐件扫几何——design.changed 回调有燃料预算。
+fn unmanaged_names(live: Option<&HashSet<String>>, managed: &HashSet<String>) -> Vec<String> {
+    let Some(names) = live else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = names.difference(managed).cloned().collect();
+    out.sort();
+    out
+}
+
+/// 受管组件名集合（主构件 + 附属件的 component 字段）。
+fn managed_component_names(doc: &Document) -> HashSet<String> {
+    let mut set = HashSet::new();
+    if let Some(a) = doc.assembly() {
+        for c in &a.main_components {
+            if !c.component.is_empty() {
+                set.insert(c.component.clone());
+            }
+        }
+        for t in &a.attachments {
+            if let Some(comp) = &t.component {
+                if !comp.is_empty() {
+                    set.insert(comp.clone());
+                }
+            }
+        }
+    }
+    set
+}
+
+/// 在结构树末尾追加未纳管行：设备树可见、标注「未纳管」，插件不移动/不修改/不删除。
+fn push_unmanaged_rows(
+    data: &mut Vec<Datum>,
+    start_row: usize,
+    unmanaged: &[String],
+) -> usize {
+    let mut row = start_row;
+    for name in unmanaged {
+        data.push(text(format!("/tree/{row}/id"), format!("unmanaged:{name}")));
+        data.push(text(format!("/tree/{row}/label"), name.clone()));
+        data.push(text(format!("/tree/{row}/type"), "外来构件".to_string()));
+        data.push(text(format!("/tree/{row}/spec"), "—".to_string()));
+        data.push(text(format!("/tree/{row}/status"), "未纳管"));
+        data.push(int(format!("/tree/{row}/indent"), 0));
+        row += 1;
+    }
+    row
 }
 
 fn main_status(c: &MainComponent, live: Option<&HashSet<String>>) -> &'static str {
@@ -686,10 +749,6 @@ pub fn refresh() -> Result<(), PluginError> {
     ui::clear_data(PANEL_ID)?;
     let Some(doc) = snap.document else {
         let mut data = vec![
-            text(
-                "/status/message".into(),
-                "无 so-pv 数据：点「初始化」建立 Schema v2，或点「筒节」直接开始",
-            ),
             text("/summary/vessel_tag".into(), "—"),
             text("/summary/design_code".into(), "GB/T 150-2024"),
             num("/summary/total_length_mm".into(), 0.0),
@@ -707,6 +766,19 @@ pub fn refresh() -> Result<(), PluginError> {
         data.push(text("/tree/0/spec".into(), ""));
         data.push(text("/tree/0/status".into(), "只读"));
         data.push(int("/tree/0/indent".into(), 0));
+        // 无插件数据 ≠ 空设计：人工建模的构件照样列出（只读展示，插件不碰）。
+        let live = live_component_names();
+        let unmanaged = unmanaged_names(live.as_ref(), &HashSet::new());
+        let row = push_unmanaged_rows(&mut data, 1, &unmanaged);
+        let note = if row > 1 {
+            format!(
+                "无 so-pv 数据 · 设计中有 {} 件外来构件（未纳管，插件不会改动）；点「初始化」接管，或跑 pv-adopt 识别",
+                row - 1
+            )
+        } else {
+            "无 so-pv 数据：点「初始化」建立 Schema v2，或点「筒节」直接开始".into()
+        };
+        data.push(text("/status/message".into(), note));
         ui::set_data(PANEL_ID, &data)?;
         return Ok(());
     };
@@ -878,10 +950,21 @@ fn project(doc: &Document, live: Option<&HashSet<String>>) -> Vec<Datum> {
     } else {
         "模型一致".to_string()
     };
+
+    // 未纳管构件：可见、标注，插件不移动/不修改/不删除（混编共存）。
+    let managed = managed_component_names(doc);
+    let unmanaged = unmanaged_names(live, &managed);
+    let row_end = push_unmanaged_rows(&mut data, row, &unmanaged);
+    let unmanaged_note = if row_end > row {
+        format!(" · 未纳管 {} 件", row_end - row)
+    } else {
+        String::new()
+    };
+
     data.push(text(
         "/status/message".into(),
         format!(
-            "{} · {} · 总长 {:.0}mm · {:.2}m³ · {:.1}kg · {issue_note}",
+            "{} · {} · 总长 {:.0}mm · {:.2}m³ · {:.1}kg · {issue_note}{unmanaged_note}",
             doc.tech_spec.vessel_name,
             doc.tech_spec.design_code,
             metrics.total_length_mm,
