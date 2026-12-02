@@ -1,0 +1,25 @@
+{
+  "entry": "insert-vessel-flange",
+  "description": "在夹具筒节 shell_1 上插入 NB/T 47023-2012 DN2400→DN2000 容器设备法兰（指定 DN1600 PN1.6）",
+  "design": "base_shell.sc",
+  "params": {
+    "parent_id": "shell_1",
+    "standard": "NB/T 47023-2012",
+    "pressure_mpa": 1.6,
+    "dn": 1600,
+    "axial_ref": "right_tl",
+    "axial_pos_mm": 0,
+    "material": "Q345R",
+    "if_revision": 1
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "kind": "vessel_flange",
+        "dn": 1600,
+        "parent_id": "shell_1"
+      }
+    }
+  }
+}

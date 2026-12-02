@@ -265,7 +265,10 @@
                 "S31603",
                 "Q345R+S30408",
                 "Q245R+S30408",
-                "TA2"
+                "TA2",
+                "15CrMoR",
+                "14Cr1MoR",
+                "S32168"
               ],
               "default": "Q345R"
             },
@@ -351,7 +354,10 @@
                 "S31603",
                 "Q345R+S30408",
                 "Q245R+S30408",
-                "TA2"
+                "TA2",
+                "15CrMoR",
+                "14Cr1MoR",
+                "S32168"
               ],
               "default": "Q345R"
             },
@@ -452,7 +458,10 @@
                 "S31603",
                 "Q345R+S30408",
                 "Q245R+S30408",
-                "TA2"
+                "TA2",
+                "15CrMoR",
+                "14Cr1MoR",
+                "S32168"
               ],
               "default": "Q345R"
             },
@@ -522,7 +531,10 @@
                 "16MnDR",
                 "S30408",
                 "S31603",
-                "TA2"
+                "TA2",
+                "15CrMoR",
+                "14Cr1MoR",
+                "S32168"
               ]
             },
             "if_revision": {
@@ -587,7 +599,10 @@
                 "16MnDR",
                 "S30408",
                 "S31603",
-                "TA2"
+                "TA2",
+                "15CrMoR",
+                "14Cr1MoR",
+                "S32168"
               ]
             },
             "if_revision": {
@@ -611,7 +626,7 @@
             "parent_id": {
               "type": "string",
               "title": "父主构件 ID",
-              "description": "支持筒节（shell）或椭圆封头（elliptical_head）"
+              "description": "支持筒节（shell）、封头（elliptical/spherical/dished/flat）或锥段（cone）"
             },
             "dn": {
               "type": "number",
@@ -758,6 +773,10 @@
                   "const": "TG",
                   "title": "TG 槽面",
                   "x-solidcraft-image": "images/facing-tg.png"
+                },
+                {
+                  "const": "RJ",
+                  "title": "RJ 环连接面"
                 }
               ],
               "default": "RF"
@@ -789,7 +808,10 @@
                 "Q235B",
                 "Q355D",
                 "16MnDR",
-                "TA2"
+                "TA2",
+                "15CrMoR",
+                "14Cr1MoR",
+                "S32168"
               ],
               "default": "S30408"
             },
@@ -823,7 +845,7 @@
             "parent_id": {
               "type": "string",
               "title": "父主构件 ID",
-              "description": "支持筒节（shell）或椭圆封头（elliptical_head）"
+              "description": "支持筒节（shell）或封头（elliptical/spherical/dished/flat）"
             },
             "standard": {
               "type": "string",
@@ -915,7 +937,10 @@
                 "S31603",
                 "Q235B",
                 "16MnDR",
-                "TA2"
+                "TA2",
+                "15CrMoR",
+                "14Cr1MoR",
+                "S32168"
               ],
               "default": "Q345R"
             },
@@ -1151,7 +1176,10 @@
                 "Q355D",
                 "S30408",
                 "S31603",
-                "TA2"
+                "TA2",
+                "15CrMoR",
+                "14Cr1MoR",
+                "S32168"
               ],
               "default": "Q235B"
             },
@@ -1273,7 +1301,10 @@
                 "Q245R",
                 "Q355D",
                 "S30408",
-                "S31603"
+                "S31603",
+                "15CrMoR",
+                "14Cr1MoR",
+                "S32168"
               ],
               "default": "Q235B"
             },
@@ -1310,7 +1341,9 @@
               "enum": [
                 "lifting_lug",
                 "nameplate",
-                "earthing_lug"
+                "earthing_lug",
+                "sight_glass",
+                "level_gauge"
               ],
               "default": "lifting_lug"
             },
@@ -1359,13 +1392,26 @@
                 "Q235B",
                 "S30408",
                 "S31603",
-                "Q245R"
+                "Q245R",
+                "15CrMoR",
+                "14Cr1MoR",
+                "S32168"
               ],
               "default": "Q345R"
             },
             "if_revision": {
               "type": "integer",
               "title": "数据修订号"
+            },
+            "dn": {
+              "type": "number",
+              "title": "视镜/液位计接管 DN (mm)",
+              "default": 80
+            },
+            "center_distance_mm": {
+              "type": "number",
+              "title": "液位计中心距 (mm)",
+              "default": 800
             }
           },
           "x-solidcraft-icon": "icons/insert-shell.svg"
@@ -1517,7 +1563,10 @@
                 "S31603",
                 "20",
                 "Q345R",
-                "TA2"
+                "TA2",
+                "15CrMoR",
+                "14Cr1MoR",
+                "S32168"
               ],
               "default": "S30408"
             },
@@ -1598,7 +1647,10 @@
                 "S30408",
                 "S31603",
                 "Q235B",
-                "Q345R"
+                "Q345R",
+                "15CrMoR",
+                "14Cr1MoR",
+                "S32168"
               ],
               "default": "S30408"
             },
@@ -1608,6 +1660,177 @@
             }
           },
           "x-solidcraft-icon": "icons/insert-repad.svg"
+        }
+      },
+      {
+        "name": "insert-dished-head",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "required": [
+            "diameter_mm",
+            "nominal_thickness_mm"
+          ],
+          "properties": {
+            "diameter_basis": {
+              "type": "string",
+              "title": "直径基准",
+              "enum": [
+                "ID",
+                "OD"
+              ],
+              "default": "ID"
+            },
+            "diameter_mm": {
+              "type": "number",
+              "title": "直径 (mm)",
+              "default": 2000
+            },
+            "nominal_thickness_mm": {
+              "type": "number",
+              "title": "名义壁厚 δn (mm)",
+              "default": 12
+            },
+            "crown_radius_mm": {
+              "type": "number",
+              "title": "球面内半径 Ri (mm)",
+              "description": "留空取 Di"
+            },
+            "knuckle_radius_mm": {
+              "type": "number",
+              "title": "过渡转角半径 r (mm)",
+              "description": "留空取 0.10·Di"
+            },
+            "straight_flange_mm": {
+              "type": "number",
+              "title": "直边高度 h2 (mm)"
+            },
+            "direction": {
+              "type": "string",
+              "title": "朝向",
+              "enum": [
+                "+X",
+                "-X"
+              ],
+              "default": "+X"
+            },
+            "material": {
+              "type": "string",
+              "title": "材质牌号",
+              "enum": [
+                "Q345R",
+                "Q245R",
+                "Q235B",
+                "20",
+                "Q355D",
+                "16MnDR",
+                "S30408",
+                "S31603",
+                "Q345R+S30408",
+                "TA2",
+                "15CrMoR",
+                "14Cr1MoR",
+                "S32168"
+              ],
+              "default": "Q345R"
+            },
+            "if_revision": {
+              "type": "integer",
+              "title": "数据修订号"
+            }
+          },
+          "x-solidcraft-icon": "icons/insert-head.svg"
+        }
+      },
+      {
+        "name": "insert-vessel-flange",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "required": [
+            "parent_id"
+          ],
+          "properties": {
+            "parent_id": {
+              "type": "string",
+              "title": "父筒节 ID"
+            },
+            "standard": {
+              "type": "string",
+              "title": "容器法兰标准",
+              "enum": [
+                "NB/T 47021-2012",
+                "NB/T 47022-2012",
+                "NB/T 47023-2012"
+              ],
+              "default": "NB/T 47023-2012"
+            },
+            "pressure_mpa": {
+              "type": "number",
+              "title": "公称压力 (MPa)",
+              "enum": [
+                0.6,
+                1.0,
+                1.6,
+                2.5
+              ],
+              "default": 1.6
+            },
+            "dn": {
+              "type": "number",
+              "title": "公称直径 DN (mm)",
+              "description": "留空取父筒节内径"
+            },
+            "axial_ref": {
+              "type": "string",
+              "title": "轴向基准",
+              "enum": [
+                "left_tl",
+                "right_tl"
+              ],
+              "default": "right_tl"
+            },
+            "axial_pos_mm": {
+              "type": "number",
+              "title": "轴向位置 (mm)",
+              "default": 0
+            },
+            "direction": {
+              "type": "string",
+              "title": "法兰朝向",
+              "enum": [
+                "+X",
+                "-X"
+              ],
+              "default": "+X"
+            },
+            "with_bolt_holes": {
+              "type": "boolean",
+              "title": "生成标准螺栓孔",
+              "default": true
+            },
+            "material": {
+              "type": "string",
+              "title": "材质牌号",
+              "enum": [
+                "Q345R",
+                "Q245R",
+                "Q235B",
+                "20",
+                "16MnDR",
+                "S30408",
+                "S31603",
+                "15CrMoR",
+                "14Cr1MoR"
+              ],
+              "default": "Q345R"
+            },
+            "if_revision": {
+              "type": "integer",
+              "title": "数据修订号"
+            }
+          },
+          "x-solidcraft-icon": "icons/insert-nozzle.svg"
         }
       }
     ],
@@ -1662,7 +1885,8 @@
                   "entries": [
                     "insert-shell",
                     "insert-head",
-                    "insert-cone"
+                    "insert-cone",
+                    "insert-dished-head"
                   ]
                 }
               ]
@@ -1696,7 +1920,8 @@
                   "entries": [
                     "insert-coil",
                     "insert-internal",
-                    "insert-accessory"
+                    "insert-accessory",
+                    "insert-vessel-flange"
                   ]
                 }
               ]

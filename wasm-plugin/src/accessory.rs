@@ -31,6 +31,10 @@ struct AccessoryInput {
     #[serde(default)]
     standoff_mm: Option<f64>,
     #[serde(default)]
+    dn: Option<f64>,
+    #[serde(default)]
+    center_distance_mm: Option<f64>,
+    #[serde(default)]
     material: Option<String>,
     #[serde(default)]
     if_revision: Option<u64>,
@@ -81,7 +85,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         .map_err(|e| invalid("input", format!("参数解析失败：{e}")))?;
 
     let atype = input.accessory_type.trim().to_ascii_lowercase();
-    if !matches!(atype.as_str(), "lifting_lug" | "nameplate" | "earthing_lug") {
+    if !matches!(atype.as_str(), "lifting_lug" | "nameplate" | "earthing_lug" | "sight_glass" | "level_gauge") {
         return Err(invalid(
             "accessory_type",
             "附件类型只能是 lifting_lug（吊耳）/ nameplate（铭牌及支架）/ earthing_lug（接地板）",
@@ -287,6 +291,94 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             }
             params.insert("standoff_mm".into(), json!(standoff));
             (cname, bname, format!("铭牌支架 H={standoff:.0}"))
+        }
+        "sight_glass" => {
+            let dn = input.dn.unwrap_or(80.0);
+            let sdims = catalog::sight_glass_dims(dn);
+            control::progress(0.2, &format!("创建带颈视镜 {id}：HG/T 21620 DN{dn:.0}"));
+            let (_cid, cname, bname) = create_component(&format!("SIGHT_GLASS_DN{dn:.0}"))?;
+            let base_pt = [x_abs, d[1] * r_out, d[2] * r_out];
+            cmd("solid.cylinder", json!({
+                "radius": sdims.pipe_od_mm / 2.0,
+                "height": sdims.neck_height_mm,
+                "base": base_pt,
+                "axis": d,
+                "operation": "new",
+                "body_name": bname,
+            }))?;
+            if !preview {
+                let flg_b = format!("{bname}_flg");
+                cmd("solid.cylinder", json!({
+                    "radius": sdims.od_mm / 2.0,
+                    "height": sdims.total_height_mm - sdims.neck_height_mm,
+                    "base": [base_pt[0] + d[0] * sdims.neck_height_mm, base_pt[1] + d[1] * sdims.neck_height_mm, base_pt[2] + d[2] * sdims.neck_height_mm],
+                    "axis": d,
+                    "operation": "new",
+                    "body_name": flg_b,
+                }))?;
+                cmd("solid.combine", json!({
+                    "target": bname,
+                    "tools": [flg_b],
+                    "operation": "join",
+                    "keep_tools": false,
+                }))?;
+            }
+            params.insert("dn".into(), json!(dn));
+            params.insert("od_mm".into(), json!(sdims.od_mm));
+            params.insert("standard".into(), json!("HG/T 21620-1986"));
+            (cname, bname, format!("带颈视镜 DN{dn:.0}"))
+        }
+        "level_gauge" => {
+            let dn = input.dn.unwrap_or(20.0);
+            let cdist = input.center_distance_mm.unwrap_or(800.0).clamp(150.0, 6000.0);
+            let pipe_od = catalog::pipe_od(dn, "A").unwrap_or(26.9);
+            control::progress(0.2, &format!("创建液位计 {id}：L={cdist:.0} DN{dn:.0}"));
+            let (_cid, cname, bname) = create_component(&format!("LEVEL_GAUGE_L{cdist:.0}"))?;
+            let x1 = x_abs - cdist / 2.0;
+            let x2 = x_abs + cdist / 2.0;
+            // 下接管
+            cmd("solid.cylinder", json!({
+                "radius": pipe_od / 2.0,
+                "height": 150.0,
+                "base": [x1, d[1] * r_out, d[2] * r_out],
+                "axis": d,
+                "operation": "new",
+                "body_name": bname,
+            }))?;
+            if !preview {
+                // 上接管
+                let top_b = format!("{bname}_top");
+                cmd("solid.cylinder", json!({
+                    "radius": pipe_od / 2.0,
+                    "height": 150.0,
+                    "base": [x2, d[1] * r_out, d[2] * r_out],
+                    "axis": d,
+                    "operation": "new",
+                    "body_name": top_b,
+                }))?;
+                // 液位计主体柱
+                let col_b = format!("{bname}_col");
+                let r_col = r_out + 150.0;
+                cmd("solid.cylinder", json!({
+                    "radius": 30.0,
+                    "height": cdist + 160.0,
+                    "base": [x1 - 80.0, d[1] * r_col, d[2] * r_col],
+                    "axis": [1.0, 0.0, 0.0],
+                    "operation": "new",
+                    "body_name": col_b,
+                }))?;
+                cmd("solid.combine", json!({
+                    "target": bname,
+                    "tools": [top_b, col_b],
+                    "operation": "join",
+                    "touching": "one_body",
+                    "keep_tools": false,
+                }))?;
+            }
+            params.insert("dn".into(), json!(dn));
+            params.insert("center_distance_mm".into(), json!(cdist));
+            params.insert("standard".into(), json!("HG 21588~21590 / HG/T 21584"));
+            (cname, bname, format!("液位计 L={cdist:.0} DN{dn:.0}"))
         }
         "earthing_lug" => {
             control::progress(0.2, &format!("创建接地板 {id}"));

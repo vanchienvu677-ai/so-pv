@@ -117,10 +117,10 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             .iter()
             .find(|c| c.id == input.parent_id)
             .ok_or_else(|| invalid("parent_id", format!("找不到父主构件 {}", input.parent_id)))?;
-        if comp.kind != "shell" && comp.kind != "elliptical_head" {
+        if !matches!(comp.kind.as_str(), "shell" | "elliptical_head" | "spherical_head" | "dished_head" | "flat_head") {
             return Err(invalid(
                 "parent_id",
-                "人孔支持挂在筒节（shell）或椭圆封头（elliptical_head）上",
+                "人孔支持挂在筒节（shell）或封头（elliptical/spherical/flat）上",
             ));
         }
         let slot = slots
@@ -136,6 +136,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         let t = comp
             .params
             .get("nominal_thickness_mm")
+            .or_else(|| comp.params.get("thickness_mm"))
             .and_then(|v| v.as_f64())
             .ok_or_else(|| invalid("parent_id", "父件缺少壁厚参数"))?;
         let basis = comp
@@ -208,12 +209,21 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             1.0
         };
         let d_rad = radial_dir(input.angle_deg);
-        let a = di / 2.0 + t_parent;
-        let b = di / 4.0 + t_parent;
-        let h2 = slot.length_mm - di / 4.0;
-        let ell_x = b * (1.0 - (offset / a).powi(2)).max(0.0).sqrt();
         let tangent_x = if sign < 0.0 { slot.end_mm() } else { slot.start_mm };
-        let x_surf = tangent_x + sign * (h2 + ell_x);
+        let x_surf = if parent_kind == "flat_head" {
+            if sign < 0.0 { slot.start_mm } else { slot.end_mm() }
+        } else if parent_kind == "spherical_head" {
+            let r_s = di / 2.0 + t_parent;
+            let h2 = (slot.length_mm - di / 2.0).max(0.0);
+            let sph_x = (r_s * r_s - offset * offset).max(0.0).sqrt();
+            tangent_x + sign * (h2 + sph_x)
+        } else {
+            let a = di / 2.0 + t_parent;
+            let b = di / 4.0 + t_parent;
+            let h2 = (slot.length_mm - di / 4.0).max(0.0);
+            let ell_x = b * (1.0 - (offset / a).powi(2)).max(0.0).sqrt();
+            tangent_x + sign * (h2 + ell_x)
+        };
         (
             [x_surf, d_rad[1] * offset, d_rad[2] * offset],
             [sign, 0.0, 0.0],

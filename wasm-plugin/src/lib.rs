@@ -31,6 +31,7 @@ mod stiffener;
 mod store;
 mod topology;
 mod vertical_support;
+mod vessel_flange;
 
 use craft::plugin::log::{self, Level};
 use craft::plugin::types::PluginError;
@@ -150,6 +151,8 @@ impl Guest for SoPv {
                 geometry::with_rollback(|| geometry::insert_spherical_head(&p))?
             }
             "insert-flat-head" => geometry::with_rollback(|| geometry::insert_flat_head(&p))?,
+            "insert-dished-head" => geometry::with_rollback(|| geometry::insert_dished_head(&p))?,
+            "insert-vessel-flange" => geometry::with_rollback(|| vessel_flange::insert(&p))?,
             "insert-nozzle" => geometry::with_rollback(|| geometry::insert_nozzle(&p))?,
             "insert-manhole" => geometry::with_rollback(|| manhole::insert(&p))?,
             "insert-repad" => geometry::with_rollback(|| repad::insert(&p))?,
@@ -175,6 +178,8 @@ impl Guest for SoPv {
                 | "insert-cone"
                 | "insert-spherical-head"
                 | "insert-flat-head"
+                    | "insert-dished-head"
+                    | "insert-vessel-flange"
                     | "insert-nozzle"
                     | "insert-manhole"
                     | "insert-repad"
