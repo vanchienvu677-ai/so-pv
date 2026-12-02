@@ -125,7 +125,13 @@ impl Guest for SoPv {
             "pv-init" => init(&p)?,
             "pv-selfcheck" => selfcheck()?,
             "pv-refresh" => {
-                panel::refresh()?;
+                // 监听器与手动点击共用这个入口：监听器只有 1,000,000 fuel，
+                // 不能读整份文档重建树，只写一行提示；点工具栏「刷新」才做全量重建。
+                if p.get("design").is_some() {
+                    panel::refresh_hint()?;
+                } else {
+                    panel::refresh()?;
+                }
                 json!({ "ok": true })
             }
             "pv-inspect" => {

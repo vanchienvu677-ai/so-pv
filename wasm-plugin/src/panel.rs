@@ -873,6 +873,18 @@ fn attach_status(
 }
 
 /// 把当前文档投影到面板：先清空旧数据避免缩容残留，再写入三层树与汇总结论。
+/// 设计变更监听器的轻量刷新：不读文档、不重建结构树，只写一行提示。
+/// 监听器预算只有 1,000,000 fuel / 16 MiB / 100 ms，全量 refresh 会超限。
+pub fn refresh_hint() -> Result<(), PluginError> {
+    ui::set_data(
+        PANEL_ID,
+        &[text(
+            "/status/message".into(),
+            "设计已更改 · 点工具栏「刷新」更新设备结构树",
+        )],
+    )
+}
+
 pub fn refresh() -> Result<(), PluginError> {
     let snap = store::load()?;
     ui::clear_data(PANEL_ID)?;
