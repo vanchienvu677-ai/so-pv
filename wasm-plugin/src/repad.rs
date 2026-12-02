@@ -515,7 +515,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             None => s.push_str("；未关联管口，未切管孔"),
         }
         if input.with_signal_hole {
-            s.push_str("；信号孔（M6）未建几何");
+            s.push_str("；信号孔（M10-7H）未建几何");
         }
         s
     };
@@ -562,7 +562,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         notes.push("未关联管口：未切管孔".to_string());
     }
     if input.with_signal_hole {
-        notes.push("信号孔（M6）仅记入参数，未建几何".to_string());
+        notes.push("信号孔（M10-7H）仅记入参数，未建几何".to_string());
     }
     let note = notes.join("；");
 

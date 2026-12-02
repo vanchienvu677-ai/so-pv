@@ -1190,7 +1190,7 @@
             "use_standard_table": {
               "type": "boolean",
               "title": "按 NB/T 47065.1 查表取值",
-              "default": false
+              "default": true
             }
           },
           "x-solidcraft-icon": "icons/insert-support.svg"

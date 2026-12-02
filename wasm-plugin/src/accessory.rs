@@ -184,7 +184,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             if !(0.5..=200.0).contains(&load_t) {
                 return Err(invalid("load_ton", "吊耳额定起重量需在 0.5 ~ 200 t 之间"));
             }
-            let dims = catalog::lifting_lug_dims(load_t);
+            let dims = catalog::lifting_lug_dims_for(&style, load_t);
             control::progress(0.2, &format!("创建吊耳 {id}：{style}-{load_t:.1}t"));
             let (comp_id, cname, bname) = create_component(&format!("LUG_{style}_{load_t:.0}T"))?;
 
@@ -295,7 +295,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         "sight_glass" => {
             let dn = input.dn.unwrap_or(80.0);
             let sdims = catalog::sight_glass_dims(dn);
-            control::progress(0.2, &format!("创建带颈视镜 {id}：HG/T 21620 DN{dn:.0}"));
+            control::progress(0.2, &format!("创建带颈视镜 {id}：NB/T 47017 DN{dn:.0}"));
             let (_cid, cname, bname) = create_component(&format!("SIGHT_GLASS_DN{dn:.0}"))?;
             let base_pt = [x_abs, d[1] * r_out, d[2] * r_out];
             cmd("solid.cylinder", json!({
@@ -325,8 +325,10 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             }
             params.insert("dn".into(), json!(dn));
             params.insert("od_mm".into(), json!(sdims.od_mm));
-            params.insert("standard".into(), json!("HG/T 21620-1986"));
-            (cname, bname, format!("带颈视镜 DN{dn:.0}"))
+            params.insert("bolt_circle_mm".into(), json!(sdims.bolt_circle_mm));
+            params.insert("bolt_count".into(), json!(sdims.bolt_count));
+            params.insert("standard".into(), json!("NB/T 47017-2011"));
+            (cname, bname, format!("视镜 DN{dn:.0}"))
         }
         "level_gauge" => {
             let dn = input.dn.unwrap_or(20.0);

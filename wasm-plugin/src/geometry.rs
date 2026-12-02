@@ -1849,6 +1849,30 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
     params.insert("bolt_circle_mm".into(), json!(flg.bolt_circle_mm));
     params.insert("bolt_count".into(), json!(flg.bolt_count));
     params.insert("opening".into(), json!(opening_state));
+    // Class 系列管口自动附带 HG/T 20634-2009 螺柱规格与 HG/T 20631-2009 缠绕垫片尺寸
+    let is_class_flg = flg_std.to_ascii_uppercase().contains("20615")
+        || rating.to_ascii_uppercase().contains("CLASS")
+        || rating.to_ascii_uppercase().contains("CL");
+    if is_class_flg {
+        if let Some(stud) = catalog::class_stud_dims(&rating, input.dn) {
+            let slen = if facing.eq_ignore_ascii_case("RJ") {
+                stud.rj_len_mm
+            } else {
+                stud.rf_len_mm
+            };
+            params.insert("stud_standard".into(), json!("HG/T 20634-2009"));
+            params.insert("stud_spec".into(), json!(format!("M{:.0}×{:.0}", stud.bolt_dia_mm, slen)));
+            params.insert("stud_dia_mm".into(), json!(stud.bolt_dia_mm));
+            params.insert("stud_len_mm".into(), json!(slen));
+        }
+        if let Some(gsk) = catalog::class_gasket_dims(&rating, input.dn) {
+            params.insert("gasket_standard".into(), json!("HG/T 20631-2009"));
+            params.insert("gasket_d1_mm".into(), json!(gsk.d1_mm));
+            params.insert("gasket_d3_mm".into(), json!(gsk.d3_mm));
+            params.insert("gasket_d4_mm".into(), json!(gsk.d4_mm));
+            params.insert("gasket_thk_mm".into(), json!(gsk.wind_thk_mm));
+        }
+    }
 
     {
         let assembly = doc.assembly_mut();

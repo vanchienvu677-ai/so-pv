@@ -1,7 +1,8 @@
-//! 立式容器支座三件套 —— `insert-vertical-support`：
-//! 1. 耳式支座（`ear_lug`，NB/T 47065.3-2018 B1~B8 / C1~C7，含贴壁垫板 + 左右双筋板 + 底板 + 地脚螺栓孔）
+//! 立式容器支座四件套 —— `insert-vertical-support`：
+//! 1. 耳式支座（`ear_lug`，NB/T 47065.3-2018 A1~A8 / B1~B8 / C1~C8，含贴壁垫板 + 左右双筋板 + 盖板 + 底板 + 地脚螺栓孔）
 //! 2. 裙式支座（`skirt`，NB/T 47065 / HG/T 20582，含基础环板 + 地脚螺栓座盖板/筋板 + 检查孔 SM + 排气孔 SV）
-//! 3. 支腿支座（`leg`，NB/T 47065.2-2018，3~6 根钢管支腿 + 底板）
+//! 3. 腿式支座（`leg`，NB/T 47065.2-2018 AN/A、BN/B、CN/C，3~6 根支腿 + 方形底板 + 垫板 + 螺栓孔）
+//! 4. 支承式支座（`bracket`，NB/T 47065.4-2018 A1~A6 钢板焊制 / B1~B8 钢管焊制）
 
 use crate::catalog;
 use crate::craft::plugin::control;
@@ -43,9 +44,13 @@ struct VerticalSupportInput {
     #[serde(default)]
     with_access_hole: Option<bool>,
     #[serde(default)]
+    leg_type: Option<String>,
+    #[serde(default)]
     leg_od_mm: Option<f64>,
     #[serde(default)]
     leg_length_mm: Option<f64>,
+    #[serde(default)]
+    bracket_model: Option<String>,
     #[serde(default)]
     material: Option<String>,
     #[serde(default)]
@@ -98,10 +103,10 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         .map_err(|e| invalid("input", format!("参数解析失败：{e}")))?;
 
     let stype = input.support_type.trim().to_ascii_lowercase();
-    if !matches!(stype.as_str(), "ear_lug" | "skirt" | "leg") {
+    if !matches!(stype.as_str(), "ear_lug" | "skirt" | "leg" | "bracket") {
         return Err(invalid(
             "support_type",
-            "立式支座类型只能是 ear_lug（耳座）/ skirt（裙座）/ leg（支腿）",
+            "立式支座类型只能是 ear_lug（耳座）/ skirt（裙座）/ leg（支腿）/ bracket（支承式支座）",
         ));
     }
 
@@ -189,7 +194,8 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 let ang = (start_ang + (360.0 / count as f64) * (i as f64)) % 360.0;
                 let op = if first { "new" } else { "join" };
                 let hw = dims.base_width_mm / 2.0;
-                // 1) 底板
+                let pad_hw = dims.pad_width_mm / 2.0;
+                // 1) 底板（b1 × l1 × δ1）
                 radial_box_yz(
                     &format!("Sk_EarBase_{comp_id}_{i}"),
                     r_out + dims.pad_thk_mm - 2.0,
@@ -204,49 +210,76 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 )?;
                 first = false;
                 if !preview {
-                    // 2) 贴壁垫板
+                    // 2) 贴壁垫板（b3 × l3 × δ3）
                     radial_box_yz(
                         &format!("Sk_EarPad_{comp_id}_{i}"),
                         r_out - 2.0,
                         r_out + dims.pad_thk_mm,
-                        -(hw + 35.0),
-                        hw + 35.0,
+                        -pad_hw,
+                        pad_hw,
                         ang,
-                        x_abs - dims.base_thk_mm / 2.0 - 40.0,
-                        dims.height_mm + dims.base_thk_mm + 80.0,
+                        x_abs - dims.base_thk_mm / 2.0 - 30.0,
+                        dims.pad_height_mm,
                         "join",
                         &bname,
                     )?;
-                    // 3) 左右双筋板
+                    // 3) 左右双筋板（l2 × δ2 × H）
                     let web_offset = hw * 0.62;
                     for (side_idx, s_center) in [-web_offset, web_offset].iter().enumerate() {
                         radial_box_yz(
                             &format!("Sk_EarWeb_{comp_id}_{i}_{side_idx}"),
                             r_out + dims.pad_thk_mm - 2.0,
-                            r_out + dims.pad_thk_mm + dims.base_depth_mm * 0.88,
+                            r_out + dims.pad_thk_mm + dims.web_depth_mm.min(dims.base_depth_mm),
                             s_center - dims.web_thk_mm / 2.0,
                             s_center + dims.web_thk_mm / 2.0,
                             ang,
                             x_abs + dims.base_thk_mm / 2.0 - 1.0,
-                            dims.height_mm,
+                            dims.height_mm - dims.base_thk_mm,
                             "join",
                             &bname,
                         )?;
                     }
-                    // 4) 底板中心地脚螺栓孔
+                    // 4) 盖板（6~8 号或 C 型，b4 × δ4）
+                    if dims.cover_thk_mm > 0.0 {
+                        radial_box_yz(
+                            &format!("Sk_EarCover_{comp_id}_{i}"),
+                            r_out + dims.pad_thk_mm + dims.base_depth_mm - dims.cover_width_mm,
+                            r_out + dims.pad_thk_mm + dims.base_depth_mm,
+                            -hw,
+                            hw,
+                            ang,
+                            x_abs + dims.height_mm - dims.base_thk_mm / 2.0 - dims.cover_thk_mm,
+                            dims.cover_thk_mm,
+                            "join",
+                            &bname,
+                        )?;
+                    }
+                    // 5) 底板地脚螺栓孔（s1；双孔时 ±c/2）
                     let d = radial_dir(ang);
-                    let r_hole = r_out + dims.pad_thk_mm + dims.base_depth_mm * 0.55;
-                    cmd(
-                        "solid.cylinder",
-                        json!({
-                            "radius": dims.bolt_hole_mm / 2.0,
-                            "height": dims.base_thk_mm + 30.0,
-                            "base": [x_abs - dims.base_thk_mm / 2.0 - 15.0, d[1] * r_hole, d[2] * r_hole],
-                            "axis": [1.0, 0.0, 0.0],
-                            "operation": "cut",
-                            "targets": [bname],
-                        }),
-                    )?;
+                    let t_dir = [0.0, d[2], -d[1]];
+                    let r_hole = r_out + dims.pad_thk_mm + dims.base_depth_mm - dims.bolt_radial_offset_mm;
+                    let offsets: Vec<f64> = if dims.bolt_pitch_mm > 1.0 {
+                        vec![-dims.bolt_pitch_mm / 2.0, dims.bolt_pitch_mm / 2.0]
+                    } else {
+                        vec![0.0]
+                    };
+                    for s_off in offsets {
+                        cmd(
+                            "solid.cylinder",
+                            json!({
+                                "radius": dims.bolt_hole_mm / 2.0,
+                                "height": dims.base_thk_mm + 30.0,
+                                "base": [
+                                    x_abs - dims.base_thk_mm / 2.0 - 15.0,
+                                    d[1] * r_hole + t_dir[1] * s_off,
+                                    d[2] * r_hole + t_dir[2] * s_off,
+                                ],
+                                "axis": [1.0, 0.0, 0.0],
+                                "operation": "cut",
+                                "targets": [bname],
+                            }),
+                        )?;
+                    }
                 }
             }
             params.insert("ear_model".into(), json!(model));
@@ -462,12 +495,19 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             (cname, bname, format!("裙座 H={sk_len:.0}×δ{sk_thk:.0} ({n_bolts}螺栓)"))
         }
         "leg" => {
-            let count = input.count.unwrap_or(4);
+            let leg_type = input
+                .leg_type
+                .as_deref()
+                .unwrap_or("BN")
+                .trim()
+                .to_ascii_uppercase();
+            let std_leg = catalog::leg_support_dims_for(&leg_type, di);
+            let count = input.count.unwrap_or(std_leg.count);
             if !(3..=6).contains(&count) {
                 return Err(invalid("count", "支腿数量需在 3 ~ 6 根之间"));
             }
-            let leg_od = input.leg_od_mm.unwrap_or(114.3);
-            let leg_len = input.leg_length_mm.unwrap_or(1200.0);
+            let leg_od = input.leg_od_mm.unwrap_or(std_leg.pipe_od_mm);
+            let leg_len = input.leg_length_mm.unwrap_or(std_leg.max_len_mm);
             let start_ang = input.start_angle_deg.unwrap_or(45.0);
             let dir = input
                 .direction
@@ -479,8 +519,8 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             } else {
                 slot.start_mm - leg_len + 250.0
             };
-            control::progress(0.2, &format!("创建支腿 {id}：{count}×Ø{leg_od:.0}×L{leg_len:.0}"));
-            let (_comp_id, cname, bname) = create_component(&format!("LEG_x{count}"))?;
+            control::progress(0.2, &format!("创建支腿 {id}：{count}×{leg_type} Ø{leg_od:.0}×L{leg_len:.0}"));
+            let (comp_id, cname, bname) = create_component(&format!("LEG_{leg_type}_x{count}"))?;
 
             let mut first = true;
             for i in 0..count {
@@ -525,39 +565,168 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                         }),
                     )?;
                 }
-                // 支腿底板
+                // 支腿方形底板（B × B × δb）+ 地脚螺栓孔（db）+ 贴壁垫板（Ax × Aφ）
                 if !preview {
-                    let foot_x = if dir == "+X" { x0 + leg_len - 16.0 } else { x0 };
-                    let foot = format!("{bname}_foot_{i}");
+                    let foot_x = if dir == "+X" { x0 + leg_len - std_leg.base_thk_mm } else { x0 };
+                    let hb = std_leg.base_width_mm / 2.0;
+                    radial_box_yz(
+                        &format!("Sk_LegFoot_{comp_id}_{i}"),
+                        r_leg - hb,
+                        r_leg + hb,
+                        -hb,
+                        hb,
+                        ang,
+                        foot_x,
+                        std_leg.base_thk_mm,
+                        "join",
+                        &bname,
+                    )?;
+                    let pad_x = if dir == "+X" { x0 } else { x0 + leg_len - std_leg.wear_h_mm };
+                    radial_box_yz(
+                        &format!("Sk_LegPad_{comp_id}_{i}"),
+                        r_out - 2.0,
+                        r_out + 8.0,
+                        -std_leg.wear_w_mm / 2.0,
+                        std_leg.wear_w_mm / 2.0,
+                        ang,
+                        pad_x,
+                        std_leg.wear_h_mm,
+                        "join",
+                        &bname,
+                    )?;
                     cmd(
                         "solid.cylinder",
                         json!({
-                            "radius": leg_od * 0.9,
-                            "height": 16.0,
-                            "base": [foot_x, d[1] * r_leg, d[2] * r_leg],
+                            "radius": std_leg.bolt_hole_mm / 2.0,
+                            "height": std_leg.base_thk_mm + 20.0,
+                            "base": [foot_x - 10.0, d[1] * r_leg, d[2] * r_leg],
                             "axis": [1.0, 0.0, 0.0],
-                            "operation": "new",
-                            "body_name": foot,
-                        }),
-                    )?;
-                    cmd(
-                        "solid.combine",
-                        json!({
-                            "target": bname,
-                            "tools": [foot],
-                            "operation": "join",
-                            "touching": "one_body",
-                            "keep_tools": false,
+                            "operation": "cut",
+                            "targets": [bname],
                         }),
                     )?;
                 }
             }
+            params.insert("leg_type".into(), json!(leg_type));
             params.insert("count".into(), json!(count));
             params.insert("leg_od_mm".into(), json!(leg_od));
             params.insert("leg_length_mm".into(), json!(leg_len));
             params.insert("start_angle_deg".into(), json!(start_ang));
             params.insert("standard".into(), json!("NB/T 47065.2-2018"));
-            (cname, bname, format!("{count}×Ø{leg_od:.0} L={leg_len:.0}"))
+            (cname, bname, format!("{count}×{leg_type} Ø{leg_od:.0} L={leg_len:.0}"))
+        }
+        "bracket" => {
+            let model = input
+                .bracket_model
+                .as_deref()
+                .or(input.ear_model.as_deref())
+                .unwrap_or("A")
+                .trim()
+                .to_ascii_uppercase();
+            let count = input.count.unwrap_or(4);
+            if !(2..=8).contains(&count) {
+                return Err(invalid("count", "支承式支座数量需在 2 ~ 8 个之间"));
+            }
+            let start_ang = input.start_angle_deg.unwrap_or(45.0);
+            let dir = input
+                .direction
+                .as_deref()
+                .unwrap_or("-X")
+                .to_ascii_uppercase();
+            let dims = catalog::bracket_support_dims(&model, di);
+            let x_foot = if dir == "+X" {
+                slot.end_mm() + dims.height_mm - dims.base_thk_mm
+            } else {
+                slot.start_mm - dims.height_mm
+            };
+            let x_col0 = if dir == "+X" { slot.end_mm() } else { x_foot + dims.base_thk_mm };
+            let col_h = (dims.height_mm - dims.base_thk_mm).max(80.0);
+            control::progress(0.2, &format!("创建支承式支座 {id}：{count}×{model}"));
+            let (comp_id, cname, bname) = create_component(&format!("BRACKET_{model}_x{count}"))?;
+
+            let mut first = true;
+            for i in 0..count {
+                let ang = (start_ang + (360.0 / count as f64) * (i as f64)) % 360.0;
+                let d = radial_dir(ang);
+                let op = if first { "new" } else { "join" };
+                let r_center = r_out * 0.78;
+                let hb = dims.base_b_mm * 0.5;
+                let hl = dims.base_l_mm * 0.5;
+                // 1) 底板
+                radial_box_yz(
+                    &format!("Sk_BrkBase_{comp_id}_{i}"),
+                    r_center - hl,
+                    r_center + hl,
+                    -hb,
+                    hb,
+                    ang,
+                    x_foot,
+                    dims.base_thk_mm,
+                    op,
+                    &bname,
+                )?;
+                first = false;
+                if !preview {
+                    if dims.is_pipe {
+                        // B 型：圆管支柱
+                        let col_name = format!("{bname}_col_{i}");
+                        cmd(
+                            "solid.cylinder",
+                            json!({
+                                "radius": dims.col_od_mm * 0.5,
+                                "height": col_h + 2.0,
+                                "base": [x_col0 - 1.0, d[1] * r_center, d[2] * r_center],
+                                "axis": [1.0, 0.0, 0.0],
+                                "operation": "new",
+                                "body_name": col_name,
+                            }),
+                        )?;
+                        cmd(
+                            "solid.combine",
+                            json!({
+                                "target": bname,
+                                "tools": [col_name],
+                                "operation": "join",
+                                "touching": "one_body",
+                                "keep_tools": false,
+                            }),
+                        )?;
+                    } else {
+                        // A 型：钢板腹板
+                        radial_box_yz(
+                            &format!("Sk_BrkWeb_{comp_id}_{i}"),
+                            r_center - hl * 0.85,
+                            r_center + hl * 0.85,
+                            -dims.web_thk_mm * 0.5,
+                            dims.web_thk_mm * 0.5,
+                            ang,
+                            x_col0 - 1.0,
+                            col_h + 2.0,
+                            "join",
+                            &bname,
+                        )?;
+                    }
+                    // 地脚螺栓孔
+                    cmd(
+                        "solid.cylinder",
+                        json!({
+                            "radius": dims.bolt_hole_mm * 0.5,
+                            "height": dims.base_thk_mm + 20.0,
+                            "base": [x_foot - 10.0, d[1] * r_center, d[2] * r_center],
+                            "axis": [1.0, 0.0, 0.0],
+                            "operation": "cut",
+                            "targets": [bname],
+                        }),
+                    )?;
+                }
+            }
+            params.insert("bracket_model".into(), json!(model));
+            params.insert("count".into(), json!(count));
+            params.insert("height_mm".into(), json!(dims.height_mm));
+            params.insert("bolt_hole_mm".into(), json!(dims.bolt_hole_mm));
+            params.insert("start_angle_deg".into(), json!(start_ang));
+            params.insert("standard".into(), json!("NB/T 47065.4-2018"));
+            (cname, bname, format!("{count}×{model} H={:.0}", dims.height_mm))
         }
         _ => unreachable!(),
     };

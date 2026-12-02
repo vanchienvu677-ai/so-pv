@@ -191,7 +191,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         return Err(invalid("wrap_angle_deg", "包角只能是 120° 或 150°"));
     }
     let with_wear = input.with_wear_plate.unwrap_or(true);
-    let use_std = input.use_standard_table.unwrap_or(false);
+    let use_std = input.use_standard_table.unwrap_or(true);
     let grade = input.material.as_deref().unwrap_or("Q235B");
     let host_material = catalog::host_material(grade)?;
 
@@ -355,11 +355,69 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     sketch_polygon(&sk_arc, &band_profile(r_arc_in, r_arc_out, half))?;
     extrude(&sk_arc, width, 0.0, "join", &body)?;
 
-    // 4) 耐磨板：同轴带，内径 = 筒体外径，轴向 +20、包角 +12°
+    // 4) 纵向筋板（NB/T 47065.1-2018：4 筋或 6 筋，夹在两腹板之间）
+    if !store::is_preview() {
+        let rib_n = std_dims.rib_count.max(2) as usize;
+        let rib_t = std_dims.rib_thk_mm;
+        let rib_span_x = (width - 2.0 * web_t + 2.0).max(20.0);
+        let rib_x0 = web_t - 1.0;
+        let span_y = bottom_half * 1.65;
+        for i in 0..rib_n {
+            let z_c = if rib_n == 1 {
+                0.0
+            } else {
+                -span_y * 0.5 + span_y * (i as f64) / ((rib_n - 1) as f64)
+            };
+            let y_top = -((r_arc_in * r_arc_in - z_c * z_c).max(100.0).sqrt()) + 2.0;
+            let y_bot = bottom_y - 2.0;
+            if y_top > y_bot + 20.0 {
+                let sk_rib = format!("Sk_SaddleRib_{comp_id}_{i}");
+                sketch_polygon(
+                    &sk_rib,
+                    &[
+                        [y_bot, z_c - rib_t / 2.0],
+                        [y_bot, z_c + rib_t / 2.0],
+                        [y_top, z_c + rib_t / 2.0],
+                        [y_top, z_c - rib_t / 2.0],
+                    ],
+                )?;
+                extrude(&sk_rib, rib_span_x, rib_x0, "join", &body)?;
+            }
+        }
+
+        // 5) 底板地脚螺栓孔（2孔或4孔）
+        let bolt_r = std_dims.bolt_hole_mm / 2.0;
+        let z_off = (std_dims.bolt_pitch_mm / 2.0).min(base_w / 2.0 - 25.0);
+        let x_offsets: Vec<f64> = if std_dims.bolt_x_pitch_mm > 1.0 {
+            let xo = (std_dims.bolt_x_pitch_mm / 2.0).min(width / 2.0 - 25.0);
+            vec![width / 2.0 - xo, width / 2.0 + xo]
+        } else {
+            vec![width / 2.0]
+        };
+        for &bx in &x_offsets {
+            for &bz in &[-z_off, z_off] {
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": bolt_r,
+                        "height": base_t + 20.0,
+                        "base": [bx, -center_h - 10.0, bz],
+                        "axis": [0.0, 1.0, 0.0],
+                        "operation": "cut",
+                        "targets": [body],
+                    }),
+                )?;
+            }
+        }
+    }
+
+    // 6) 耐磨板：同轴带，内径 = 筒体外径，宽 b4、包角 +12°
     if with_wear {
+        let wear_w = if use_std { std_dims.wear_width_mm.max(width + 20.0) } else { width + 20.0 };
+        let wear_off = (width - wear_w) / 2.0;
         let sk_wear = format!("Sk_SaddleWear_{comp_id}");
         sketch_polygon(&sk_wear, &band_profile(r_od, r_od + wear_t, half + 6.0))?;
-        extrude(&sk_wear, width + 20.0, -10.0, "join", &body)?;
+        extrude(&sk_wear, wear_w, wear_off, "join", &body)?;
     }
 
     control::progress(0.85, "支座就位");
@@ -404,10 +462,12 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     params.insert("body".into(), json!(body));
     params.insert("component_name".into(), json!(comp_name));
     params.insert("abs_x_mm".into(), json!(x_center));
-    params.insert("representation".into(), json!("simplified"));
+    params.insert("rib_count".into(), json!(std_dims.rib_count));
+    params.insert("bolt_hole_mm".into(), json!(std_dims.bolt_hole_mm));
+    params.insert("representation".into(), json!(if use_std { "standard_nb_t_47065_1" } else { "custom" }));
     params.insert(
         "standard_ref".into(),
-        json!("NB/T 47065.1-2018（仅作参考，未按系列尺寸取值）"),
+        json!("NB/T 47065.1-2018"),
     );
 
     {
