@@ -1083,40 +1083,46 @@ pub fn insert_dished_head(raw: &Value) -> Result<Value, PluginError> {
     let (_comp_id, comp_name, body) = create_component(&format!("HEAD_THA_DN{di:.0}"))?;
     let sk = format!("Sk_Dished_{_comp_id}");
 
-    // 采样外轮廓与内轮廓多段线（过渡圆弧 + 球冠弧）
+    // 过渡圆弧与球冠圆弧各用三次贝塞尔近似（与 EHA/EHS 同样的控制点写法），
+    // 代替多段线：回转后表面连续，不再出现一圈圈的同心环形面。
     let yc_k = di / 2.0 - r_k;
     let xc_k = h2;
     let xc_s = h2 + hi - ri;
-    let mut out_pts: Vec<[f64; 2]> = Vec::new();
-    let mut in_pts: Vec<[f64; 2]> = Vec::new();
-    for i in 0..=8 {
-        let a = theta * (i as f64) / 8.0;
-        let ro_k = r_k + t;
-        out_pts.push([px(xc_k + ro_k * a.sin()), yc_k + ro_k * a.cos()]);
-    }
-    for i in 1..=10 {
-        let a = theta + (std::f64::consts::FRAC_PI_2 - theta) * (i as f64) / 10.0;
-        let ro_s = ri + t;
-        out_pts.push([px(xc_s + ro_s * a.sin()), (ro_s * a.cos()).max(0.0)]);
-    }
-    for i in 0..=10 {
-        let a = std::f64::consts::FRAC_PI_2 - (std::f64::consts::FRAC_PI_2 - theta) * (i as f64) / 10.0;
-        in_pts.push([px(xc_s + ri * a.sin()), (ri * a.cos()).max(0.0)]);
-    }
-    for i in 1..=8 {
-        let a = theta * (1.0 - (i as f64) / 8.0);
-        in_pts.push([px(xc_k + r_k * a.sin()), yc_k + r_k * a.cos()]);
-    }
 
-    let mut poly: Vec<[f64; 2]> = vec![[px(0.0), di / 2.0], [px(0.0), di / 2.0 + t]];
-    poly.extend(out_pts);
-    poly.extend(in_pts);
-    // 末点不能再补回首点：sketch.line 的 closed=true 已经闭合，
-    // 重复的端点会生成零长度线段并被宿主拒绝。
-    poly.dedup_by(|a, b| (a[0] - b[0]).abs() < 1e-4 && (a[1] - b[1]).abs() < 1e-4);
+    // 圆弧参数：x = cx + r·sin(a)，y = cy + r·cos(a)；a1 < a0 时反向走。
+    // 三次贝塞尔的切线长取 (4/3)·r·tan(Δ/4)，这是圆的常用近似。
+    let arc = |cx: f64, cy: f64, r: f64, a0: f64, a1: f64| -> Vec<[f64; 2]> {
+        let way = if a1 >= a0 { 1.0 } else { -1.0 };
+        let handle = (4.0 / 3.0) * r * ((a1 - a0).abs() / 4.0).tan();
+        let point = |a: f64| [cx + r * a.sin(), cy + r * a.cos()];
+        let tangent = |a: f64| [a.cos(), -a.sin()];
+        let p0 = point(a0);
+        let p3 = point(a1);
+        let t0 = tangent(a0);
+        let t1 = tangent(a1);
+        [
+            p0,
+            [p0[0] + way * handle * t0[0], p0[1] + way * handle * t0[1]],
+            [p3[0] - way * handle * t1[0], p3[1] - way * handle * t1[1]],
+            p3,
+        ]
+        .into_iter()
+        .map(|p| [px(p[0]), p[1]])
+        .collect()
+    };
 
+    let half = std::f64::consts::FRAC_PI_2;
     cmd("sketch.create", json!({ "plane": "XY", "name": sk }))?;
-    cmd("sketch.line", json!({ "points": poly, "closed": true }))?;
+    cmd(
+        "sketch.line",
+        json!({ "points": [[px(0.0), di / 2.0], [px(0.0), di / 2.0 + t], [px(h2), di / 2.0 + t]] }),
+    )?;
+    cmd("sketch.spline.control_point", json!({ "points": arc(xc_k, yc_k, r_k + t, 0.0, theta) }))?;
+    cmd("sketch.spline.control_point", json!({ "points": arc(xc_s, 0.0, ri + t, theta, half) }))?;
+    cmd("sketch.line", json!({ "points": [[px(h2 + hi + t), 0.0], [px(h2 + hi), 0.0]] }))?;
+    cmd("sketch.spline.control_point", json!({ "points": arc(xc_s, 0.0, ri, half, theta) }))?;
+    cmd("sketch.spline.control_point", json!({ "points": arc(xc_k, yc_k, r_k, theta, 0.0) }))?;
+    cmd("sketch.line", json!({ "points": [[px(h2), di / 2.0], [px(0.0), di / 2.0]] }))?;
     cmd("solid.revolve", json!({ "axis": "X", "angle": "360 deg", "profiles": "all", "body_name": body }))?;
 
     let tangent_x = if dir == "-X" { end_mm } else { start_mm };
