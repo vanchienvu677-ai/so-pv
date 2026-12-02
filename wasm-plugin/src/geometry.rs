@@ -1726,23 +1726,48 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
         if with_blind {
             let bl_body = format!("{body}_bl");
             let bl_thk = (flg.thickness_mm * 0.9).max(14.0).round();
+            let bl_z0 = neck_len + flg.thickness_mm + 3.0; // 预留 3 mm 垫片间隙
             cmd(
                 "solid.cylinder",
                 json!({
                     "radius": flg.od_mm / 2.0,
                     "height": bl_thk,
-                    "base": pt_from_start(neck_len + flg.thickness_mm - 1.0),
+                    "base": pt_from_start(bl_z0),
                     "axis": d,
                     "operation": "new",
                     "body_name": bl_body,
                 }),
             )?;
+            if with_bolt_holes && flg.bolt_count > 0 {
+                let r_bc = flg.bolt_circle_mm / 2.0;
+                let z0 = pt_from_start(bl_z0 - 10.0);
+                for i in 0..flg.bolt_count {
+                    let th = 2.0 * std::f64::consts::PI * (i as f64) / (flg.bolt_count as f64);
+                    let hb = [
+                        z0[0] + r_bc * (th.cos() * u[0] + th.sin() * v[0]),
+                        z0[1] + r_bc * (th.cos() * u[1] + th.sin() * v[1]),
+                        z0[2] + r_bc * (th.cos() * u[2] + th.sin() * v[2]),
+                    ];
+                    cmd(
+                        "solid.cylinder",
+                        json!({
+                            "radius": flg.bolt_hole_mm / 2.0,
+                            "height": bl_thk + 20.0,
+                            "base": hb,
+                            "axis": d,
+                            "operation": "cut",
+                            "targets": [bl_body],
+                        }),
+                    )?;
+                }
+            }
             cmd(
                 "solid.combine",
                 json!({
                     "target": body,
                     "tools": [bl_body],
                     "operation": "join",
+                    "touching": "one_body",
                     "keep_tools": false,
                 }),
             )?;
@@ -1867,6 +1892,20 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
         }
         if let Some(gsk) = catalog::class_gasket_dims(&rating, input.dn) {
             params.insert("gasket_standard".into(), json!("HG/T 20631-2009"));
+            params.insert("gasket_d1_mm".into(), json!(gsk.d1_mm));
+            params.insert("gasket_d3_mm".into(), json!(gsk.d3_mm));
+            params.insert("gasket_d4_mm".into(), json!(gsk.d4_mm));
+            params.insert("gasket_thk_mm".into(), json!(gsk.wind_thk_mm));
+        }
+    } else {
+        if let Some(stud) = catalog::pn_stud_dims(&rating, input.dn) {
+            params.insert("stud_standard".into(), json!("HG/T 20613-2009"));
+            params.insert("stud_spec".into(), json!(format!("M{:.0}×{:.0}", stud.bolt_dia_mm, stud.stud_len_mm)));
+            params.insert("stud_dia_mm".into(), json!(stud.bolt_dia_mm));
+            params.insert("stud_len_mm".into(), json!(stud.stud_len_mm));
+        }
+        if let Some(gsk) = catalog::pn_gasket_dims(&rating, input.dn) {
+            params.insert("gasket_standard".into(), json!("HG/T 20610-2009"));
             params.insert("gasket_d1_mm".into(), json!(gsk.d1_mm));
             params.insert("gasket_d3_mm".into(), json!(gsk.d3_mm));
             params.insert("gasket_d4_mm".into(), json!(gsk.d4_mm));

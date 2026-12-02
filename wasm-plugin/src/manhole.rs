@@ -99,7 +99,8 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     if !(4.0..=40.0).contains(&wall) {
         return Err(invalid("neck_thickness_mm", "人孔筒节壁厚需在 4 ~ 40 mm 之间"));
     }
-    let projection = input.projection_mm.unwrap_or(250.0);
+    let default_proj = (mdims.flange_thk_mm + mdims.cover_thk_mm + 160.0).max(250.0);
+    let projection = input.projection_mm.unwrap_or(default_proj);
     if !(120.0..=1200.0).contains(&projection) {
         return Err(invalid("projection_mm", "人孔外伸高度需在 120 ~ 1200 mm 之间"));
     }
@@ -559,6 +560,51 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     }),
                 )?;
                 anc_tools.push(eye_name);
+
+                // HG/T 21521 垂直吊盖双操作把手（handle_b_mm = 300/400）
+                if mdims.handle_b_mm > 1.0 {
+                    let half_b = mdims.handle_b_mm * 0.5;
+                    for (h_idx, sgn_v) in [-half_b, half_b].iter().enumerate() {
+                        for (l_idx, off_u) in [-75.0_f64, 75.0_f64].iter().enumerate() {
+                            let leg_b = [
+                                base_pt[0] + axis[0] * (cover_top - 1.0) + u[0] * *off_u + v[0] * *sgn_v,
+                                base_pt[1] + axis[1] * (cover_top - 1.0) + u[1] * *off_u + v[1] * *sgn_v,
+                                base_pt[2] + axis[2] * (cover_top - 1.0) + u[2] * *off_u + v[2] * *sgn_v,
+                            ];
+                            let lname = format!("{body}_vhl_{h_idx}_{l_idx}");
+                            cmd(
+                                "solid.cylinder",
+                                json!({
+                                    "radius": 9.0,
+                                    "height": 56.0,
+                                    "base": leg_b,
+                                    "axis": axis,
+                                    "operation": "new",
+                                    "body_name": lname,
+                                }),
+                            )?;
+                            anc_tools.push(lname);
+                        }
+                        let bar_b = [
+                            base_pt[0] + axis[0] * (cover_top + 55.0) - u[0] * 75.0 + v[0] * *sgn_v,
+                            base_pt[1] + axis[1] * (cover_top + 55.0) - u[1] * 75.0 + v[1] * *sgn_v,
+                            base_pt[2] + axis[2] * (cover_top + 55.0) - u[2] * 75.0 + v[2] * *sgn_v,
+                        ];
+                        let bname = format!("{body}_vhb_{h_idx}");
+                        cmd(
+                            "solid.cylinder",
+                            json!({
+                                "radius": 9.0,
+                                "height": 150.0,
+                                "base": bar_b,
+                                "axis": u,
+                                "operation": "new",
+                                "body_name": bname,
+                            }),
+                        )?;
+                        anc_tools.push(bname);
+                    }
+                }
             } else {
                 let handle_h = 55.0;
                 let handle_r = 9.0;

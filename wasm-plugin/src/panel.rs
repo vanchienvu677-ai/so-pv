@@ -239,6 +239,8 @@ pub fn declarations() -> Declarations {
                             "insert-head".into(),
                             "insert-cone".into(),
                             "insert-dished-head".into(),
+                            "insert-spherical-head".into(),
+                            "insert-flat-head".into(),
                         ],
                     }],
                 },

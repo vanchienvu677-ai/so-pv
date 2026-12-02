@@ -527,43 +527,118 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 let ang = (start_ang + (360.0 / count as f64) * (i as f64)) % 360.0;
                 let d = radial_dir(ang);
                 let r_leg = r_out + leg_od * 0.35;
-                let base_pt = [x0, d[1] * r_leg, d[2] * r_leg];
-                if first {
-                    cmd(
-                        "solid.cylinder",
-                        json!({
-                            "radius": leg_od / 2.0,
-                            "height": leg_len,
-                            "base": base_pt,
-                            "axis": [1.0, 0.0, 0.0],
-                            "operation": "new",
-                            "body_name": bname,
-                        }),
+                let op = if first { "new" } else { "join" };
+                if leg_type.starts_with('A') {
+                    // AN/A 角钢支腿（L 型两肢：leg_od × wall）
+                    let w = leg_od;
+                    let tw = std_leg.pipe_wall_mm.max(6.0);
+                    radial_box_yz(
+                        &format!("Sk_LegA1_{comp_id}_{i}"),
+                        r_leg - w * 0.5,
+                        r_leg + w * 0.5,
+                        -w * 0.5,
+                        -w * 0.5 + tw,
+                        ang,
+                        x0,
+                        leg_len,
+                        op,
+                        &bname,
                     )?;
                     first = false;
+                    radial_box_yz(
+                        &format!("Sk_LegA2_{comp_id}_{i}"),
+                        r_leg - w * 0.5,
+                        r_leg - w * 0.5 + tw,
+                        -w * 0.5,
+                        w * 0.5,
+                        ang,
+                        x0,
+                        leg_len,
+                        "join",
+                        &bname,
+                    )?;
+                } else if leg_type.starts_with('C') {
+                    // CN/C H 型钢支腿（两翼缘 + 中间腹板）
+                    let w = leg_od;
+                    let tf = std_leg.pipe_wall_mm.max(10.0);
+                    let tw = 8.0;
+                    radial_box_yz(
+                        &format!("Sk_LegCF1_{comp_id}_{i}"),
+                        r_leg - w * 0.5,
+                        r_leg - w * 0.5 + tf,
+                        -w * 0.5,
+                        w * 0.5,
+                        ang,
+                        x0,
+                        leg_len,
+                        op,
+                        &bname,
+                    )?;
+                    first = false;
+                    radial_box_yz(
+                        &format!("Sk_LegCF2_{comp_id}_{i}"),
+                        r_leg + w * 0.5 - tf,
+                        r_leg + w * 0.5,
+                        -w * 0.5,
+                        w * 0.5,
+                        ang,
+                        x0,
+                        leg_len,
+                        "join",
+                        &bname,
+                    )?;
+                    radial_box_yz(
+                        &format!("Sk_LegCW_{comp_id}_{i}"),
+                        r_leg - w * 0.5 + tf - 1.0,
+                        r_leg + w * 0.5 - tf + 1.0,
+                        -tw * 0.5,
+                        tw * 0.5,
+                        ang,
+                        x0,
+                        leg_len,
+                        "join",
+                        &bname,
+                    )?;
                 } else {
-                    let leg_i = format!("{bname}_{i}");
-                    cmd(
-                        "solid.cylinder",
-                        json!({
-                            "radius": leg_od / 2.0,
-                            "height": leg_len,
-                            "base": base_pt,
-                            "axis": [1.0, 0.0, 0.0],
-                            "operation": "new",
-                            "body_name": leg_i,
-                        }),
-                    )?;
-                    cmd(
-                        "solid.combine",
-                        json!({
-                            "target": bname,
-                            "tools": [leg_i],
-                            "operation": "join",
-                            "touching": "one_body",
-                            "keep_tools": false,
-                        }),
-                    )?;
+                    // BN/B 钢管支腿
+                    let base_pt = [x0, d[1] * r_leg, d[2] * r_leg];
+                    if first {
+                        cmd(
+                            "solid.cylinder",
+                            json!({
+                                "radius": leg_od / 2.0,
+                                "height": leg_len,
+                                "base": base_pt,
+                                "axis": [1.0, 0.0, 0.0],
+                                "operation": "new",
+                                "body_name": bname,
+                            }),
+                        )?;
+                        first = false;
+                    } else {
+                        let leg_i = format!("{bname}_{i}");
+                        cmd(
+                            "solid.cylinder",
+                            json!({
+                                "radius": leg_od / 2.0,
+                                "height": leg_len,
+                                "base": base_pt,
+                                "axis": [1.0, 0.0, 0.0],
+                                "operation": "new",
+                                "body_name": leg_i,
+                            }),
+                        )?;
+                        cmd(
+                            "solid.combine",
+                            json!({
+                                "target": bname,
+                                "tools": [leg_i],
+                                "operation": "join",
+                                "touching": "one_body",
+                                "keep_tools": false,
+                            }),
+                        )?;
+                    }
                 }
                 // 支腿方形底板（B × B × δb）+ 地脚螺栓孔（db）+ 贴壁垫板（Ax × Aφ）
                 if !preview {
@@ -641,6 +716,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             };
             let x_col0 = if dir == "+X" { slot.end_mm() } else { x_foot + dims.base_thk_mm };
             let col_h = (dims.height_mm - dims.base_thk_mm).max(80.0);
+            let x_pad = if dir == "+X" { slot.end_mm() - dims.pad_thk_mm } else { slot.start_mm };
             control::progress(0.2, &format!("创建支承式支座 {id}：{count}×{model}"));
             let (comp_id, cname, bname) = create_component(&format!("BRACKET_{model}_x{count}"))?;
 
@@ -667,6 +743,19 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 )?;
                 first = false;
                 if !preview {
+                    // 2) 贴壁/封头垫板（pad_w × pad_h × δ3）
+                    radial_box_yz(
+                        &format!("Sk_BrkPad_{comp_id}_{i}"),
+                        r_center - dims.pad_h_mm * 0.5,
+                        r_center + dims.pad_h_mm * 0.5,
+                        -dims.pad_w_mm * 0.5,
+                        dims.pad_w_mm * 0.5,
+                        ang,
+                        x_pad,
+                        dims.pad_thk_mm,
+                        "join",
+                        &bname,
+                    )?;
                     if dims.is_pipe {
                         // B 型：圆管支柱
                         let col_name = format!("{bname}_col_{i}");
@@ -692,7 +781,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                             }),
                         )?;
                     } else {
-                        // A 型：钢板腹板
+                        // A 型：主腹板 + 左右双侧筋板
                         radial_box_yz(
                             &format!("Sk_BrkWeb_{comp_id}_{i}"),
                             r_center - hl * 0.85,
@@ -705,6 +794,21 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                             "join",
                             &bname,
                         )?;
+                        let side_s = hb * 0.65;
+                        for (s_idx, s_pos) in [-side_s, side_s].iter().enumerate() {
+                            radial_box_yz(
+                                &format!("Sk_BrkRib_{comp_id}_{i}_{s_idx}"),
+                                r_center - hl * 0.75,
+                                r_center + hl * 0.75,
+                                s_pos - dims.web_thk_mm * 0.5,
+                                s_pos + dims.web_thk_mm * 0.5,
+                                ang,
+                                x_col0 - 1.0,
+                                col_h + 2.0,
+                                "join",
+                                &bname,
+                            )?;
+                        }
                     }
                     // 地脚螺栓孔
                     cmd(
