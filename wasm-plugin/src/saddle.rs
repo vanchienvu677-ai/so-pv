@@ -104,16 +104,48 @@ fn base_profile(center_height_mm: f64, thickness_mm: f64, base_width_mm: f64) ->
     vec![[y0, -h], [y0, h], [y1, h], [y1, -h]]
 }
 
-/// 腹板截面：底部两点 → 沿左侧斜边到弧起点 → 圆弧到右端 → 右侧斜边，
+/// 腹板截面：底部两点 → 左侧外缘到弧起点 → 圆弧到右端 → 右侧外缘，
 /// 由 `closed` 自动回到左下。弧顶半径略探入弧板，保证布尔并集有重叠。
+///
+/// 当包角较大（如 150° BII 型）且底板落点较窄时，底板角到弧端的直线会成为
+/// 圆弧割线并造成草图自交；此时从弧端先沿竖直方向外延至过底板角的圆外切线
+/// 交点，再斜收到底板，保证单轮廓无自交。
 fn web_profile(
     top_radius: f64,
     half_angle_deg: f64,
     bottom_half_mm: f64,
     bottom_y_mm: f64,
 ) -> Vec<[f64; 2]> {
+    let half_rad = half_angle_deg.to_radians();
+    let r_safe = top_radius + 3.0;
+    let dist = bottom_y_mm.hypot(bottom_half_mm);
+    let shoulder = if dist > r_safe {
+        let phi = bottom_half_mm.atan2(-bottom_y_mm);
+        let theta_tan = phi + (r_safe / dist).acos();
+        if half_rad > theta_tan && theta_tan < std::f64::consts::FRAC_PI_2 - 1e-3 {
+            let z_s = top_radius * half_rad.sin();
+            let y_s = (z_s * theta_tan.sin() - r_safe) / theta_tan.cos();
+            let y_end = -top_radius * half_rad.cos();
+            if y_s > bottom_y_mm + 1.0 && y_s < y_end - 1.0 {
+                Some([y_s, z_s])
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
     let mut pts = vec![[bottom_y_mm, -bottom_half_mm]];
+    if let Some([y_s, z_s]) = shoulder {
+        pts.push([y_s, -z_s]);
+    }
     pts.extend(arc_chain(top_radius, -half_angle_deg, half_angle_deg));
+    if let Some([y_s, z_s]) = shoulder {
+        pts.push([y_s, z_s]);
+    }
     pts.push([bottom_y_mm, bottom_half_mm]);
     pts
 }
@@ -563,5 +595,27 @@ mod tests {
         // 外弧首点在 -60°，内弧末点也在 -60°
         assert!((p[0][0] + 620.0).abs() < 1e-6);
         assert!((p[p.len() - 1][0] + 614.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn web_profile_150_deg_stays_outside_arc_without_self_intersection() {
+        // DN2400 BII 150° 典型工况：R=1231，half=75°，bottom_half=762.6，bottom_y=-1436
+        let r = 1231.0;
+        let pts = web_profile(r, 75.0, 762.6, -1436.0);
+        // 应自动插入左右过渡肩点，因此首弧点在索引 2 而非 1
+        let shoulder_l = pts[1];
+        let arc_start = pts[2];
+        assert!((shoulder_l[1] - arc_start[1]).abs() < 1e-6);
+        assert!(shoulder_l[0] < arc_start[0] - 1.0);
+        assert!(shoulder_l[0] > -1436.0 + 1.0);
+        // 抽样校验左侧斜边（底板角 -> 肩点）全程在圆外，不割穿圆弧
+        let p0 = pts[0];
+        let p1 = pts[1];
+        for k in 0..=20 {
+            let t = k as f64 / 20.0;
+            let y = p0[0] + (p1[0] - p0[0]) * t;
+            let z = p0[1] + (p1[1] - p0[1]) * t;
+            assert!(y.hypot(z) > r + 1.0, "斜边 t={t} 侵入圆弧内");
+        }
     }
 }
