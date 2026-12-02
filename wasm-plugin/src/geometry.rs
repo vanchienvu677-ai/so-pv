@@ -1084,7 +1084,7 @@ pub fn insert_dished_head(raw: &Value) -> Result<Value, PluginError> {
     let sk = format!("Sk_Dished_{_comp_id}");
 
     // 过渡圆弧与球冠圆弧各用三次贝塞尔近似（与 EHA/EHS 同样的控制点写法），
-    // 代替多段线：回转后表面连续，不再出现一圈圈的同心环形面。
+    // 保证两段都是精确的圆弧近似；回转后表面连续，不会有多段线的同心环面。
     let yc_k = di / 2.0 - r_k;
     let xc_k = h2;
     let xc_s = h2 + hi - ri;
@@ -1124,6 +1124,8 @@ pub fn insert_dished_head(raw: &Value) -> Result<Value, PluginError> {
     cmd("sketch.spline.control_point", json!({ "points": arc(xc_k, yc_k, r_k, theta, 0.0) }))?;
     cmd("sketch.line", json!({ "points": [[px(h2), di / 2.0], [px(0.0), di / 2.0]] }))?;
     cmd("solid.revolve", json!({ "axis": "X", "angle": "360 deg", "profiles": "all", "body_name": body }))?;
+    // 回转体绕自身轴转 90° 不改变形状，只把 seam 移到背面，默认视角就看不到那条径向线。
+    cmd("solid.move", json!({ "bodies": [body], "axis": [1.0, 0.0, 0.0], "angle": "90 deg", "origin": [0.0, 0.0, 0.0] }))?;
 
     let tangent_x = if dir == "-X" { end_mm } else { start_mm };
     if tangent_x.abs() > 1e-9 {
