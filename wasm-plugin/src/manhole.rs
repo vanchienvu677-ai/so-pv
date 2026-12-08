@@ -7,13 +7,12 @@ use crate::catalog;
 use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
 use crate::error::invalid;
-use crate::geometry::{create_component, radial_dir};
+use crate::geometry::{create_component, cut_bolt_circle_pattern, radial_dir};
 use crate::parent_resolve::{head_outer_surface_x, resolve_axial_x, resolve_parent};
 use crate::schema::{Attachment, Weld};
 use crate::store::{self, cmd};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
-use std::f64::consts::PI;
 
 #[derive(Debug, Deserialize)]
 struct ManholeInput {
@@ -302,104 +301,96 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             }),
         )?;
 
-        // 4) 标准均布螺栓孔 + 全螺纹螺柱/螺母（件 2~3）
+        // 4) 标准均布螺栓孔 + 全螺纹螺柱/螺母（改用 solid.pattern.circular，单个人孔由 ~81 次宿主调用降至 6 次）
         let (u, v) = ortho_basis(axis);
         if with_bolt_holes && mdims.bolt_count > 0 {
             let r_bc = mdims.bolt_circle_mm / 2.0;
             let hole_h = mdims.flange_thk_mm + gasket_h + mdims.cover_thk_mm + 20.0;
-            let z0 = pt_along(neck_h - 10.0);
+            cut_bolt_circle_pattern(
+                &body,
+                &body,
+                base_pt,
+                axis,
+                u,
+                v,
+                r_bc,
+                mdims.bolt_hole_mm / 2.0,
+                neck_h - 10.0,
+                hole_h,
+                mdims.bolt_count,
+                false,
+            )?;
+
+            // 首颗种子紧固件（下螺母 + 上螺母 + 螺柱直接 join 到 body，再一次圆形阵列）
             let stack_h = mdims.flange_thk_mm + gasket_h + mdims.cover_thk_mm;
             let stud_len = mdims.bolt_len_mm.max(stack_h + mdims.bolt_dia_mm * 1.8);
             let stud_start = neck_h - (stud_len - stack_h) * 0.5;
             let nut_h = (mdims.bolt_dia_mm * 0.8).clamp(16.0, 36.0);
             let nut_r = mdims.bolt_dia_mm * 0.85;
-            let mut fastener_tools: Vec<String> = Vec::with_capacity((mdims.bolt_count as usize) * 3);
-
-            for i in 0..mdims.bolt_count {
-                let th = 2.0 * PI * (i as f64) / (mdims.bolt_count as f64);
-                let dx = th.cos() * u[0] + th.sin() * v[0];
-                let dy = th.cos() * u[1] + th.sin() * v[1];
-                let dz = th.cos() * u[2] + th.sin() * v[2];
-                let hb = [z0[0] + r_bc * dx, z0[1] + r_bc * dy, z0[2] + r_bc * dz];
+            let pt_seed = |dist: f64| [
+                base_pt[0] + axis[0] * dist + r_bc * u[0],
+                base_pt[1] + axis[1] * dist + r_bc * u[1],
+                base_pt[2] + axis[2] * dist + r_bc * u[2],
+            ];
+            let bn_seed = format!("{body}_bnut0");
+            let r_bn = cmd(
+                "solid.cylinder",
+                json!({
+                    "name": bn_seed,
+                    "radius": nut_r,
+                    "height": nut_h + 0.5,
+                    "base": pt_seed(neck_h - nut_h),
+                    "axis": axis,
+                    "operation": "join",
+                    "targets": [body],
+                }),
+            )?;
+            let tn_seed = format!("{body}_tnut0");
+            let r_tn = cmd(
+                "solid.cylinder",
+                json!({
+                    "name": tn_seed,
+                    "radius": nut_r,
+                    "height": nut_h + 0.5,
+                    "base": pt_seed(cover_z + mdims.cover_thk_mm - 0.5),
+                    "axis": axis,
+                    "operation": "join",
+                    "targets": [body],
+                }),
+            )?;
+            let st_seed = format!("{body}_stud0");
+            let r_st = cmd(
+                "solid.cylinder",
+                json!({
+                    "name": st_seed,
+                    "radius": mdims.bolt_dia_mm / 2.0,
+                    "height": stud_len,
+                    "base": pt_seed(stud_start),
+                    "axis": axis,
+                    "operation": "join",
+                    "targets": [body],
+                }),
+            )?;
+            if mdims.bolt_count > 1 {
+                let pick = |r: &Value, fb: &str| {
+                    r.get("feature")
+                        .or_else(|| r.get("name"))
+                        .and_then(|x| x.as_str())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(fb)
+                        .to_string()
+                };
                 cmd(
-                    "solid.cylinder",
+                    "solid.pattern.circular",
                     json!({
-                        "radius": mdims.bolt_hole_mm / 2.0,
-                        "height": hole_h,
-                        "base": hb,
-                        "axis": axis,
-                        "operation": "cut",
-                        "targets": [body],
-                    }),
-                )?;
-
-                // 螺柱 + 上下螺母
-                let sb = [
-                    base_pt[0] + axis[0] * stud_start + r_bc * dx,
-                    base_pt[1] + axis[1] * stud_start + r_bc * dy,
-                    base_pt[2] + axis[2] * stud_start + r_bc * dz,
-                ];
-                let stud_name = format!("{body}_stud_{i}");
-                cmd(
-                    "solid.cylinder",
-                    json!({
-                        "radius": mdims.bolt_dia_mm / 2.0,
-                        "height": stud_len,
-                        "base": sb,
-                        "axis": axis,
-                        "operation": "new",
-                        "body_name": stud_name,
-                    }),
-                )?;
-                fastener_tools.push(stud_name);
-
-                let bot_nut = [
-                    base_pt[0] + axis[0] * (neck_h - nut_h) + r_bc * dx,
-                    base_pt[1] + axis[1] * (neck_h - nut_h) + r_bc * dy,
-                    base_pt[2] + axis[2] * (neck_h - nut_h) + r_bc * dz,
-                ];
-                let bn_name = format!("{body}_bnut_{i}");
-                cmd(
-                    "solid.cylinder",
-                    json!({
-                        "radius": nut_r,
-                        "height": nut_h,
-                        "base": bot_nut,
-                        "axis": axis,
-                        "operation": "new",
-                        "body_name": bn_name,
-                    }),
-                )?;
-                fastener_tools.push(bn_name);
-
-                let top_nut = [
-                    base_pt[0] + axis[0] * (cover_z + mdims.cover_thk_mm) + r_bc * dx,
-                    base_pt[1] + axis[1] * (cover_z + mdims.cover_thk_mm) + r_bc * dy,
-                    base_pt[2] + axis[2] * (cover_z + mdims.cover_thk_mm) + r_bc * dz,
-                ];
-                let tn_name = format!("{body}_tnut_{i}");
-                cmd(
-                    "solid.cylinder",
-                    json!({
-                        "radius": nut_r,
-                        "height": nut_h,
-                        "base": top_nut,
-                        "axis": axis,
-                        "operation": "new",
-                        "body_name": tn_name,
-                    }),
-                )?;
-                fastener_tools.push(tn_name);
-            }
-            if !fastener_tools.is_empty() {
-                cmd(
-                    "solid.combine",
-                    json!({
-                        "target": body,
-                        "tools": fastener_tools,
-                        "operation": "join",
-                        "touching": "one_body",
-                        "keep_tools": false,
+                        "features": [
+                            pick(&r_bn, &bn_seed),
+                            pick(&r_tn, &tn_seed),
+                            pick(&r_st, &st_seed),
+                        ],
+                        "axis": { "origin": base_pt, "dir": axis },
+                        "count": mdims.bolt_count,
+                        "angle": "360 deg",
                     }),
                 )?;
             }

@@ -9,13 +9,12 @@ use crate::catalog;
 use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
 use crate::error::invalid;
-use crate::geometry::create_component;
+use crate::geometry::{create_component, cut_bolt_circle_pattern};
 use crate::parent_resolve::{resolve_axial_x, resolve_parent};
 use crate::schema::Attachment;
 use crate::store::{self, cmd};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
-use std::f64::consts::PI;
 
 #[derive(Debug, Deserialize)]
 struct VesselFlangeInput {
@@ -177,23 +176,22 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             )?;
         }
 
-        // 标准均布螺栓孔
+        // 标准均布螺栓孔（圆形阵列：固定 2 次宿主调用）
         if with_bolt_holes && dims.bolt_count > 0 {
-            let r_bc = dims.bolt_circle_mm / 2.0;
-            for i in 0..dims.bolt_count {
-                let th = 2.0 * PI * (i as f64) / (dims.bolt_count as f64);
-                cmd(
-                    "solid.cylinder",
-                    json!({
-                        "radius": dims.bolt_hole_mm / 2.0,
-                        "height": dims.thickness_mm + 24.0,
-                        "base": [x_ring - 12.0, r_bc * th.cos(), r_bc * th.sin()],
-                        "axis": [1.0, 0.0, 0.0],
-                        "operation": "cut",
-                        "targets": [body],
-                    }),
-                )?;
-            }
+            cut_bolt_circle_pattern(
+                &body,
+                &body,
+                [x_ring, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 1.0],
+                dims.bolt_circle_mm / 2.0,
+                dims.bolt_hole_mm / 2.0,
+                -12.0,
+                dims.thickness_mm + 24.0,
+                dims.bolt_count,
+                false,
+            )?;
         }
 
         // 容器法兰密封面台阶（RF 突面 2 mm / MFM 凹凸面 4 mm / TG 榫槽面 4 mm；FF 全平面无台阶）

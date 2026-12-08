@@ -7,9 +7,8 @@ use crate::catalog;
 use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
 use crate::error::invalid;
-use crate::geometry::{create_component, radial_dir};
+use crate::geometry::{create_component, cut_bolt_circle_pattern, radial_dir};
 use crate::parent_resolve::{head_outer_surface_x, resolve_axial_x, resolve_parent};
-use std::f64::consts::PI;
 use crate::schema::Attachment;
 use crate::store::{self, cmd};
 use serde::Deserialize;
@@ -53,6 +52,7 @@ struct AccessoryInput {
 
 fn cut_bolt_ring(
     body: &str,
+    tag: &str,
     center: [f64; 3],
     axis: [f64; 3],
     u_vec: [f64; 3],
@@ -62,32 +62,20 @@ fn cut_bolt_ring(
     count: usize,
     cut_height: f64,
 ) -> Result<(), PluginError> {
-    let n = count.max(4);
-    let base_off = [
-        center[0] - axis[0] * 4.0,
-        center[1] - axis[1] * 4.0,
-        center[2] - axis[2] * 4.0,
-    ];
-    for i in 0..n {
-        let th = 2.0 * PI * (i as f64 + 0.5) / (n as f64);
-        let hb = [
-            base_off[0] + bolt_circle_r * (th.cos() * u_vec[0] + th.sin() * v_vec[0]),
-            base_off[1] + bolt_circle_r * (th.cos() * u_vec[1] + th.sin() * v_vec[1]),
-            base_off[2] + bolt_circle_r * (th.cos() * u_vec[2] + th.sin() * v_vec[2]),
-        ];
-        cmd(
-            "solid.cylinder",
-            json!({
-                "radius": hole_r,
-                "height": cut_height + 8.0,
-                "base": hb,
-                "axis": axis,
-                "operation": "cut",
-                "targets": [body],
-            }),
-        )?;
-    }
-    Ok(())
+    cut_bolt_circle_pattern(
+        body,
+        &format!("{body}_{tag}"),
+        center,
+        axis,
+        u_vec,
+        v_vec,
+        bolt_circle_r,
+        hole_r,
+        -4.0,
+        cut_height + 8.0,
+        count.max(4) as u32,
+        true,
+    )
 }
 
 fn extrude_radial_plate(
@@ -424,29 +412,21 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     "operation": "cut",
                     "targets": [bname],
                 }))?;
-                // 均布视镜压盖螺栓孔
-                let r_bc = sdims.bolt_circle_mm * 0.5;
-                let z0 = [
-                    base_pt[0] + d[0] * (sdims.neck_height_mm - 6.0),
-                    base_pt[1] + d[1] * (sdims.neck_height_mm - 6.0),
-                    base_pt[2] + d[2] * (sdims.neck_height_mm - 6.0),
-                ];
-                for i in 0..sdims.bolt_count {
-                    let th = 2.0 * PI * (i as f64) / (sdims.bolt_count.max(1) as f64);
-                    let hb = [
-                        z0[0] + r_bc * (th.cos() * u[0] + th.sin() * v[0]),
-                        z0[1] + r_bc * (th.cos() * u[1] + th.sin() * v[1]),
-                        z0[2] + r_bc * (th.cos() * u[2] + th.sin() * v[2]),
-                    ];
-                    cmd("solid.cylinder", json!({
-                        "radius": 9.0,
-                        "height": flg_h + 16.0,
-                        "base": hb,
-                        "axis": d,
-                        "operation": "cut",
-                        "targets": [bname],
-                    }))?;
-                }
+                // 均布视镜压盖螺栓孔（圆形阵列：固定 2 次宿主调用）
+                cut_bolt_circle_pattern(
+                    &bname,
+                    &format!("{bname}_sg"),
+                    base_pt,
+                    d,
+                    u,
+                    v,
+                    sdims.bolt_circle_mm * 0.5,
+                    9.0,
+                    sdims.neck_height_mm - 6.0,
+                    flg_h + 16.0,
+                    sdims.bolt_count.max(4),
+                    false,
+                )?;
             }
             params.insert("dn".into(), json!(dn));
             params.insert("od_mm".into(), json!(sdims.od_mm));
@@ -520,8 +500,8 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     "keep_tools": false,
                 }))?;
                 // 液位计上下配对法兰均布 4×Ø14 螺栓孔（K=65）
-                cut_bolt_ring(&bname, [x1, d[1] * (r_out + 110.0), d[2] * (r_out + 110.0)], d, u, v, 32.5, 7.0, 4, 14.0)?;
-                cut_bolt_ring(&bname, [x2, d[1] * (r_out + 110.0), d[2] * (r_out + 110.0)], d, u, v, 32.5, 7.0, 4, 14.0)?;
+                cut_bolt_ring(&bname, "lg1", [x1, d[1] * (r_out + 110.0), d[2] * (r_out + 110.0)], d, u, v, 32.5, 7.0, 4, 14.0)?;
+                cut_bolt_ring(&bname, "lg2", [x2, d[1] * (r_out + 110.0), d[2] * (r_out + 110.0)], d, u, v, 32.5, 7.0, 4, 14.0)?;
             }
             params.insert("dn".into(), json!(dn));
             params.insert("center_distance_mm".into(), json!(cdist));
@@ -600,10 +580,10 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 }))?;
                 let n_in = if sv.inlet_dn_mm >= 100 { 8 } else { 4 };
                 let hr_in = if sv.inlet_dn_mm >= 50 { 9.0 } else { 7.0 };
-                cut_bolt_ring(&bname, mount_base, d, u, v, flg_in_r * 0.76, hr_in, n_in, 20.0)?;
+                cut_bolt_ring(&bname, "svin", mount_base, d, u, v, flg_in_r * 0.76, hr_in, n_in, 20.0)?;
                 let n_out = if sv.outlet_dn_mm >= 100 { 8 } else { 4 };
                 let hr_out = if sv.outlet_dn_mm >= 50 { 9.0 } else { 7.0 };
-                cut_bolt_ring(&bname, out_end, u, d, v, flg_out_r * 0.76, hr_out, n_out, 20.0)?;
+                cut_bolt_ring(&bname, "svout", out_end, u, d, v, flg_out_r * 0.76, hr_out, n_out, 20.0)?;
             }
             params.insert("standard".into(), json!(sv.standard));
             params.insert("dn".into(), json!(sv.inlet_dn_mm));
@@ -655,9 +635,9 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 }))?;
                 let n_b = if rec.dn_mm >= 100 { 8 } else { 4 };
                 let hr_b = if rec.dn_mm >= 50 { 9.0 } else { 7.0 };
-                cut_bolt_ring(&bname, mount_base, d, u, v, flg_r * 0.78, hr_b, n_b, 22.0)?;
+                cut_bolt_ring(&bname, "bot", mount_base, d, u, v, flg_r * 0.78, hr_b, n_b, 22.0)?;
                 if !is_br {
-                    cut_bolt_ring(&bname, pt(rec.total_height_mm - 22.0), d, u, v, flg_r * 0.78, hr_b, n_b, 22.0)?;
+                    cut_bolt_ring(&bname, "top", pt(rec.total_height_mm - 22.0), d, u, v, flg_r * 0.78, hr_b, n_b, 22.0)?;
                 }
             }
             params.insert("standard".into(), json!(rec.standard));

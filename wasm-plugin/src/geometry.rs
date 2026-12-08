@@ -129,6 +129,73 @@ pub(crate) fn create_component(tag: &str) -> Result<(u64, String, String), Plugi
     Ok((id, name, body))
 }
 
+/// 用 1 次 `solid.cylinder(cut)` + 1 次 `solid.pattern.circular` 在法兰上批量切除均布螺栓孔，
+/// 将原先每孔 1 次宿主调用（4~48 次）压缩为固定 2 次，满足 SolidCraft 256 host_calls 硬上限。
+pub(crate) fn cut_bolt_circle_pattern(
+    target_body: &str,
+    feat_prefix: &str,
+    axis_origin: [f64; 3],
+    axis_dir: [f64; 3],
+    u_vec: [f64; 3],
+    v_vec: [f64; 3],
+    bolt_circle_r: f64,
+    hole_r: f64,
+    cut_start_along_axis: f64,
+    cut_height: f64,
+    bolt_count: u32,
+    straddle_half_pitch: bool,
+) -> Result<(), PluginError> {
+    if bolt_count == 0 {
+        return Ok(());
+    }
+    let th0 = if straddle_half_pitch {
+        std::f64::consts::PI / (bolt_count as f64)
+    } else {
+        0.0
+    };
+    let radial = [
+        th0.cos() * u_vec[0] + th0.sin() * v_vec[0],
+        th0.cos() * u_vec[1] + th0.sin() * v_vec[1],
+        th0.cos() * u_vec[2] + th0.sin() * v_vec[2],
+    ];
+    let hole_base = [
+        axis_origin[0] + axis_dir[0] * cut_start_along_axis + bolt_circle_r * radial[0],
+        axis_origin[1] + axis_dir[1] * cut_start_along_axis + bolt_circle_r * radial[1],
+        axis_origin[2] + axis_dir[2] * cut_start_along_axis + bolt_circle_r * radial[2],
+    ];
+    let seed_name = format!("{feat_prefix}_bh0");
+    let res = cmd(
+        "solid.cylinder",
+        json!({
+            "name": seed_name,
+            "radius": hole_r,
+            "height": cut_height,
+            "base": hole_base,
+            "axis": axis_dir,
+            "operation": "cut",
+            "targets": [target_body],
+        }),
+    )?;
+    if bolt_count > 1 {
+        let feat_name = res
+            .get("feature")
+            .or_else(|| res.get("name"))
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&seed_name);
+        cmd(
+            "solid.pattern.circular",
+            json!({
+                "features": [feat_name],
+                "axis": { "origin": axis_origin, "dir": axis_dir },
+                "count": bolt_count,
+                "angle": "360 deg",
+            }),
+        )?;
+    }
+    Ok(())
+}
+
 pub(crate) fn add_param(name: &str, value_mm: f64) -> Result<(), PluginError> {
     cmd(
         "parameters.add",
@@ -1671,27 +1738,20 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
                 )?;
             }
             if with_bolt_holes && flg.bolt_count > 0 {
-                let r_bc = flg.bolt_circle_mm / 2.0;
-                let z0 = pt_from_start(neck_len - 10.0);
-                for i in 0..flg.bolt_count {
-                    let th = 2.0 * std::f64::consts::PI * (i as f64) / (flg.bolt_count as f64);
-                    let hb = [
-                        z0[0] + r_bc * (th.cos() * u[0] + th.sin() * v[0]),
-                        z0[1] + r_bc * (th.cos() * u[1] + th.sin() * v[1]),
-                        z0[2] + r_bc * (th.cos() * u[2] + th.sin() * v[2]),
-                    ];
-                    cmd(
-                        "solid.cylinder",
-                        json!({
-                            "radius": flg.bolt_hole_mm / 2.0,
-                            "height": flg.thickness_mm + 25.0,
-                            "base": hb,
-                            "axis": d,
-                            "operation": "cut",
-                            "targets": [flg_body],
-                        }),
-                    )?;
-                }
+                cut_bolt_circle_pattern(
+                    &flg_body,
+                    &flg_body,
+                    start,
+                    d,
+                    u,
+                    v,
+                    flg.bolt_circle_mm / 2.0,
+                    flg.bolt_hole_mm / 2.0,
+                    neck_len - 10.0,
+                    flg.thickness_mm + 25.0,
+                    flg.bolt_count,
+                    false,
+                )?;
             }
             cmd(
                 "solid.combine",
@@ -1720,27 +1780,20 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
                 }),
             )?;
             if with_bolt_holes && flg.bolt_count > 0 {
-                let r_bc = flg.bolt_circle_mm / 2.0;
-                let z0 = pt_from_start(bl_z0 - 10.0);
-                for i in 0..flg.bolt_count {
-                    let th = 2.0 * std::f64::consts::PI * (i as f64) / (flg.bolt_count as f64);
-                    let hb = [
-                        z0[0] + r_bc * (th.cos() * u[0] + th.sin() * v[0]),
-                        z0[1] + r_bc * (th.cos() * u[1] + th.sin() * v[1]),
-                        z0[2] + r_bc * (th.cos() * u[2] + th.sin() * v[2]),
-                    ];
-                    cmd(
-                        "solid.cylinder",
-                        json!({
-                            "radius": flg.bolt_hole_mm / 2.0,
-                            "height": bl_thk + 20.0,
-                            "base": hb,
-                            "axis": d,
-                            "operation": "cut",
-                            "targets": [bl_body],
-                        }),
-                    )?;
-                }
+                cut_bolt_circle_pattern(
+                    &bl_body,
+                    &bl_body,
+                    start,
+                    d,
+                    u,
+                    v,
+                    flg.bolt_circle_mm / 2.0,
+                    flg.bolt_hole_mm / 2.0,
+                    bl_z0 - 10.0,
+                    bl_thk + 20.0,
+                    flg.bolt_count,
+                    false,
+                )?;
             }
             cmd(
                 "solid.combine",
