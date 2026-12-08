@@ -1014,6 +1014,61 @@ pub fn run_nozzle_table(_params: &Value) -> Result<Value, PluginError> {
     Ok(build_nozzle_table(&doc))
 }
 
+/// 生成 2D 工程图三表合一数据包（技术特性表 + 管口表 + 设备明细表 BOM + GB/T 150.3 强度筛查摘要）。
+pub fn run_drawing_sheet(params: &Value) -> Result<Value, PluginError> {
+    let include_fasteners = params
+        .get("include_fasteners")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let snap = store::load()?;
+    let doc = snap.document.unwrap_or_default();
+    let bom = build_bom(&doc, include_fasteners);
+    let nozzles = build_nozzle_table(&doc);
+    let strength = crate::strength::evaluate(&doc);
+    let vol_m3 = round3(panel::vessel_volume_m3(&doc));
+
+    let ch = doc.tech_spec.chambers.first();
+    let p_des = ch.and_then(|c| c.design_pressure_mpa).map(|v| format!("{v:.2} MPa")).unwrap_or_else(|| "—".into());
+    let t_des = ch.and_then(|c| c.design_temp_c).map(|v| format!("{v:.0} °C")).unwrap_or_else(|| "—".into());
+    let med = ch.and_then(|c| c.medium.as_deref()).unwrap_or("—");
+    let cat = tech_spec::category_label(&doc.tech_spec.vessel_category);
+    let pt_min = strength.min_required_test_pressure_mpa.map(|v| format!("{v:.2} MPa")).unwrap_or_else(|| "—".into());
+
+    let tech_md = format!(
+        "### 一、设计技术特性表\n| 项目 | 数值 |\n| :--- | :--- |\n| 设备位号 / 名称 | {} · {} |\n| 设计规范 | {} |\n| 容器类别 | {} |\n| 设计压力 / 温度 | {} / {} |\n| 介质 / 全容积 | {} / {:.3} m³ |\n| 设备净重 / 充水总重 | {:.1} kg / {:.1} kg |\n| 最小耐压试验压力 | {} |\n",
+        if doc.tech_spec.vessel_tag.is_empty() { "—" } else { doc.tech_spec.vessel_tag.as_str() },
+        doc.tech_spec.vessel_name,
+        doc.tech_spec.design_code,
+        cat,
+        p_des,
+        t_des,
+        med,
+        vol_m3,
+        bom["total_metal_kg"].as_f64().unwrap_or(0.0),
+        bom["hydro_total_kg"].as_f64().unwrap_or(0.0),
+        pt_min,
+    );
+
+    let full_markdown = format!(
+        "# 压力容器 2D 工程图三表合一数据包\n\n{}\n### 二、管口表\n{}\n\n### 三、设备零部件明细表（BOM）\n{}\n",
+        tech_md,
+        nozzles["markdown"].as_str().unwrap_or(""),
+        bom["markdown"].as_str().unwrap_or(""),
+    );
+
+    Ok(json!({
+        "ok": true,
+        "kind": "drawing_sheet",
+        "vessel_tag": doc.tech_spec.vessel_tag,
+        "vessel_name": doc.tech_spec.vessel_name,
+        "tech_spec_markdown": tech_md,
+        "nozzle_table": nozzles,
+        "bom": bom,
+        "strength_check": strength,
+        "markdown": full_markdown,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

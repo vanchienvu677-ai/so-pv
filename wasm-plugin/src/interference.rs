@@ -661,6 +661,19 @@ pub fn analyze(doc: &Document, opts: &CheckOptions) -> CheckReport {
         }
     }
 
+    // 6) GB/T 150.3 内压壁厚初算、法兰超压与开孔补强筛查
+    let str_rep = crate::strength::evaluate(doc);
+    for f in str_rep.findings {
+        issues.push(InterferenceIssue {
+            severity: f.severity,
+            kind: f.kind,
+            items: vec![f.item],
+            actual_mm: 0.0,
+            threshold_mm: 0.0,
+            message: f.message,
+        });
+    }
+
     let error_count = issues.iter().filter(|i| i.severity == "error").count();
     let warning_count = issues.iter().filter(|i| i.severity == "warning").count();
 

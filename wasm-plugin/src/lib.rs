@@ -42,6 +42,7 @@ mod saddle;
 mod schema;
 mod stiffener;
 mod store;
+mod strength;
 mod tech_spec;
 mod topology;
 mod tube_bundle;
@@ -110,10 +111,19 @@ fn init(params: &Value) -> Result<Value, PluginError> {
     let created = existing.is_none();
     let mut doc = store::open(if_revision)?;
     doc.schema_version = schema::SCHEMA_VERSION;
+    if let Some(orient) = params.get("orientation").and_then(|v| v.as_str()).map(str::trim) {
+        if orient.eq_ignore_ascii_case("vertical") {
+            doc.assembly_mut().orientation = "vertical".into();
+        } else if orient.eq_ignore_ascii_case("horizontal") {
+            doc.assembly_mut().orientation = "horizontal".into();
+        }
+    }
+    let orientation = doc.assembly().map(|a| a.orientation.clone()).unwrap_or_else(|| "horizontal".into());
     let revision = store::save(&mut doc)?;
     Ok(json!({
         "ok": true,
         "created": created,
+        "orientation": orientation,
         "schema_version": schema::SCHEMA_VERSION,
         "data_revision": revision,
     }))
@@ -124,23 +134,6 @@ impl Guest for SoPv {
         log::log(Level::Debug, &format!("so-pv entry={entry}"));
         store::begin_run();
         let p = parse_params(&params)?;
-        // 朝向闸门：立式装配的建模几何通道尚未开放（构件按 X 轴建模）。
-        // 立式设计的正确路径：pv-adopt 收编（零写入）+ pv-sync 重排（沿 Z）。
-        if entry.starts_with("insert-") {
-            let snap = store::load()?;
-            if let Some(doc) = snap.document {
-                if doc
-                    .assembly()
-                    .map(|a| a.orientation.eq_ignore_ascii_case("vertical"))
-                    .unwrap_or(false)
-                {
-                    return Err(error::invalid(
-                        "assembly",
-                        "立式装配的建模通道尚未开放（几何入口仅支持卧式）；立式设计请用 pv-adopt 收编后用 pv-sync 重排",
-                    ));
-                }
-            }
-        }
         let reply = match entry.as_str() {
             "pv-init" => init(&p)?,
             "pv-tech-spec" => tech_spec::update(&p)?,
@@ -149,10 +142,11 @@ impl Guest for SoPv {
             }
             "pv-batch-nozzle" => batch_nozzle::run(&p)?,
             "pv-check-interference" => interference::run(&p)?,
-            // 原 pv-export-bom / pv-export-nozzle-table 合并（受 32 个入口上限约束）。
+            // 原 pv-export-bom / pv-export-nozzle-table 合并（受 32 个入口上限约束），新增 2D 工程图三表合一输出。
             "pv-export" => {
                 match p.get("kind").and_then(|v| v.as_str()).unwrap_or("bom") {
                     k if k.eq_ignore_ascii_case("nozzle_table") => export::run_nozzle_table(&p)?,
+                    k if k.eq_ignore_ascii_case("drawing_sheet") => export::run_drawing_sheet(&p)?,
                     _ => export::run_bom(&p)?,
                 }
             }

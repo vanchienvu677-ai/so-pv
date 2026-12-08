@@ -1,0 +1,324 @@
+//! GB/T 150.3-2024 内压壁厚初算、法兰超压红线、开孔免补强筛查与水压试验压力校核。
+//!
+//! 定位：纯只读工程筛查引擎（同时服务 `panel.rs` 的 `/receipts` 校核凭证与 `interference.rs` 的校核报告），
+//! 明确标注为设计辅助初算与红线预警，不替代 SW6 / PV Elite 法定强度计算书。
+
+use crate::schema::Document;
+use serde::Serialize;
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct StrengthFinding {
+    pub severity: &'static str, // "error" | "warning"
+    pub kind: &'static str,
+    pub item: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct StrengthReport {
+    pub has_design_pressure: bool,
+    pub design_pressure_mpa: f64,
+    pub design_temp_c: f64,
+    pub checked_mains: usize,
+    pub checked_flanges: usize,
+    pub error_count: usize,
+    pub warning_count: usize,
+    pub min_required_test_pressure_mpa: Option<f64>,
+    pub findings: Vec<StrengthFinding>,
+}
+
+/// 常用压力容器钢材常温 / 设计温度保守许用应力查表（MPa，参考 GB/T 150.2-2024 常见厚板档）。
+pub fn allowable_stress_mpa(material: &str, temp_c: f64) -> (f64, f64) {
+    let m = material.trim().to_ascii_uppercase();
+    // (20°C [σ], 100°C, 200°C, 300°C, 400°C)
+    let curve: [f64; 5] = if m.starts_with("Q345R") || m.starts_with("16MNDR") {
+        [189.0, 189.0, 174.0, 152.0, 128.0]
+    } else if m.starts_with("Q245R") || m == "20" {
+        [148.0, 148.0, 134.0, 114.0, 92.0]
+    } else if m.starts_with("Q235") {
+        [113.0, 113.0, 105.0, 92.0, 75.0]
+    } else if m.starts_with("15CRMOR") || m.starts_with("14CR1MOR") {
+        [163.0, 163.0, 156.0, 148.0, 141.0]
+    } else if m.starts_with("S304") || m.starts_with("S316") || m.starts_with("S321") {
+        [137.0, 137.0, 121.0, 110.0, 102.0]
+    } else if m.starts_with("S22053") {
+        [207.0, 207.0, 186.0, 172.0, 160.0]
+    } else if m.starts_with("TA2") {
+        [115.0, 102.0, 82.0, 68.0, 55.0]
+    } else {
+        [140.0, 140.0, 125.0, 110.0, 95.0]
+    };
+    let s20 = curve[0];
+    let st = if temp_c <= 100.0 {
+        curve[1]
+    } else if temp_c <= 200.0 {
+        curve[1] + (curve[2] - curve[1]) * (temp_c - 100.0) / 100.0
+    } else if temp_c <= 300.0 {
+        curve[2] + (curve[3] - curve[2]) * (temp_c - 200.0) / 100.0
+    } else if temp_c <= 400.0 {
+        curve[3] + (curve[4] - curve[3]) * (temp_c - 300.0) / 100.0
+    } else {
+        curve[4] * 0.85
+    };
+    (s20, st.max(30.0))
+}
+
+/// 解析法兰压力等级对应的常温最大允许工作压力（MPa，近似名义等级红线）。
+pub fn rating_to_mpa(rating: &str) -> Option<f64> {
+    let r = rating.trim().to_ascii_uppercase();
+    if let Some(rest) = r.strip_prefix("PN") {
+        if let Ok(v) = rest.trim().parse::<f64>() {
+            return Some(if v > 10.0 { v / 10.0 } else { v });
+        }
+    }
+    if r.contains("CLASS") || r.contains("CL") {
+        let digits: String = r.chars().filter(|c| c.is_ascii_digit()).collect();
+        if let Ok(cl) = digits.parse::<u32>() {
+            return Some(match cl {
+                150 => 2.0,
+                300 => 5.0,
+                600 => 10.0,
+                900 => 15.0,
+                1500 => 25.0,
+                2500 => 42.0,
+                _ => return None,
+            });
+        }
+    }
+    None
+}
+
+/// 纯函数执行 GB/T 150.3 内压壁厚、法兰超压、开孔补强与水压试验压力校核。
+pub fn evaluate(doc: &Document) -> StrengthReport {
+    let mut rep = StrengthReport::default();
+    let Some(a) = doc.assembly() else {
+        return rep;
+    };
+
+    let ch = doc.tech_spec.chambers.iter().max_by(|x, y| {
+        x.design_pressure_mpa
+            .unwrap_or(0.0)
+            .partial_cmp(&y.design_pressure_mpa.unwrap_or(0.0))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let Some(p) = ch
+        .and_then(|c| c.design_pressure_mpa)
+        .filter(|&v| v.is_finite() && v > 0.0)
+    else {
+        return rep;
+    };
+
+    let temp_c = ch.and_then(|c| c.design_temp_c).unwrap_or(100.0);
+    let phi = ch
+        .and_then(|c| c.weld_efficiency)
+        .filter(|&v| v > 0.5 && v <= 1.0)
+        .unwrap_or(0.85);
+    let c2_default = ch.and_then(|c| c.corrosion_allowance_mm).unwrap_or(2.0);
+    let c1_default = 0.3;
+
+    rep.has_design_pressure = true;
+    rep.design_pressure_mpa = p;
+    rep.design_temp_c = temp_c;
+
+    // 1) 主受压元件内压计算厚度 vs 有效厚度（GB/T 150.3-2024）
+    let mut max_stress_ratio = 1.0_f64;
+    for c in &a.main_components {
+        let d = c.params.get("diameter_mm").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let tn = c
+            .params
+            .get("nominal_thickness_mm")
+            .or_else(|| c.params.get("thickness_mm"))
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0);
+        if d <= 0.0 || tn <= 0.0 {
+            continue;
+        }
+        let basis = c.params.get("diameter_basis").and_then(|v| v.as_str()).unwrap_or("ID");
+        let di = if basis.eq_ignore_ascii_case("OD") {
+            (d - 2.0 * tn).max(0.0)
+        } else {
+            d
+        };
+        let mat = c.params.get("material").and_then(|v| v.as_str()).unwrap_or("Q345R");
+        let (s20, st) = allowable_stress_mpa(mat, temp_c);
+        max_stress_ratio = max_stress_ratio.max(s20 / st);
+        let c1 = c.params.get("negative_tolerance_mm").and_then(|v| v.as_f64()).unwrap_or(c1_default);
+        let c2 = c.params.get("corrosion_allowance_mm").and_then(|v| v.as_f64()).unwrap_or(c2_default);
+        let delta_eff = (tn - c1 - c2).max(0.0);
+
+        let delta_calc = match c.kind.as_str() {
+            "shell" => Some(p * di / (2.0 * st * phi - p).max(1.0)),
+            "elliptical_head" => Some(p * di / (2.0 * st * phi - 0.5 * p).max(1.0)),
+            "spherical_head" => Some(p * di / (4.0 * st * phi - p).max(1.0)),
+            "dished_head" => Some(1.54 * p * di / (2.0 * st * phi - p).max(1.0)),
+            _ => None,
+        };
+        if let Some(dc) = delta_calc {
+            rep.checked_mains += 1;
+            if delta_eff + 0.05 < dc {
+                rep.findings.push(StrengthFinding {
+                    severity: "error",
+                    kind: "thickness_insufficient",
+                    item: c.id.clone(),
+                    message: format!(
+                        "{}（{}，Di={di:.0}）有效厚度 {:.1} mm 小于 GB/T 150.3 内压计算厚度 {:.1} mm（p={p:.2} MPa，[σ]^t={st:.0}，φ={phi:.2}）",
+                        c.id, mat, delta_eff, dc
+                    ),
+                });
+            }
+        }
+    }
+
+    // 2) 法兰公称压力 vs 设计压力红线 + 开孔免补强筛查
+    let repad_tags: std::collections::HashSet<&str> = a
+        .attachments
+        .iter()
+        .filter(|t| t.kind == "repad")
+        .filter_map(|t| t.params.get("nozzle_tag").and_then(|v| v.as_str()))
+        .collect();
+
+    for att in &a.attachments {
+        if att.kind == "nozzle_manhole" {
+            let tag = att
+                .params
+                .get("tag")
+                .and_then(|v| v.as_str())
+                .unwrap_or(&att.id);
+            if let Some(rating) = att.params.get("pressure_rating").and_then(|v| v.as_str()) {
+                if let Some(rmpa) = rating_to_mpa(rating) {
+                    rep.checked_flanges += 1;
+                    if rmpa + 1e-6 < p {
+                        rep.findings.push(StrengthFinding {
+                            severity: "error",
+                            kind: "flange_under_rated",
+                            item: tag.to_string(),
+                            message: format!(
+                                "管口/人孔 {} 法兰压力等级 {}（≈{rmpa:.1} MPa）低于设备设计压力 {p:.2} MPa",
+                                tag, rating
+                            ),
+                        });
+                    }
+                }
+            }
+            let dn = att.params.get("dn").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            if dn > 89.0 && !repad_tags.contains(tag) {
+                rep.findings.push(StrengthFinding {
+                    severity: "warning",
+                    kind: "nozzle_needs_repad",
+                    item: tag.to_string(),
+                    message: format!(
+                        "管口/人孔 {}（DN{dn:.0} > 89 mm）超出 GB/T 150.3 常规免补强口径，尚未配置补强圈（请核核等面积补强）",
+                        tag
+                    ),
+                });
+            }
+        } else if att.kind == "vessel_flange" {
+            if let Some(fmpa) = att.params.get("pressure_mpa").and_then(|v| v.as_f64()) {
+                rep.checked_flanges += 1;
+                if fmpa + 1e-6 < p {
+                    rep.findings.push(StrengthFinding {
+                        severity: "error",
+                        kind: "vessel_flange_under_rated",
+                        item: att.id.clone(),
+                        message: format!(
+                            "设备法兰 {} 压力等级 PN{fmpa:.2} MPa 低于设备设计压力 {p:.2} MPa",
+                            att.id
+                        ),
+                    });
+                }
+            }
+        }
+    }
+
+    // 3) TSG 21 耐压试验压力校核
+    let test_med = ch
+        .and_then(|c| c.test_medium.as_deref())
+        .unwrap_or("water");
+    let coeff = if test_med.eq_ignore_ascii_case("air") || test_med.eq_ignore_ascii_case("nitrogen") {
+        1.10
+    } else {
+        1.25
+    };
+    let pt_min = ((coeff * p * max_stress_ratio) * 100.0).ceil() / 100.0;
+    rep.min_required_test_pressure_mpa = Some(pt_min);
+    if let Some(pt_set) = ch.and_then(|c| c.test_pressure_mpa).filter(|&v| v > 0.0) {
+        if pt_set + 0.01 < pt_min {
+            rep.findings.push(StrengthFinding {
+                severity: "error",
+                kind: "test_pressure_low",
+                item: "tech_spec".into(),
+                message: format!(
+                    "设定试验压力 {pt_set:.2} MPa 低于 TSG 21 最小要求 {pt_min:.2} MPa（{coeff:.2}×{p:.2}×[σ]/[σ]^t）"
+                ),
+            });
+        }
+    }
+
+    rep.error_count = rep.findings.iter().filter(|f| f.severity == "error").count();
+    rep.warning_count = rep.findings.iter().filter(|f| f.severity == "warning").count();
+    rep
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schema::{Attachment, Chamber, Document, MainComponent};
+    use serde_json::{json, Map};
+
+    #[test]
+    fn flags_under_thick_shell_and_under_rated_flange() {
+        let mut doc = Document::default();
+        doc.tech_spec.chambers.push(Chamber {
+            id: "ch_1".into(),
+            name: "主腔".into(),
+            vessel_category: "II".into(),
+            design_pressure_mpa: Some(4.0),
+            work_pressure_mpa: Some(3.6),
+            design_temp_c: Some(200.0),
+            medium: None,
+            medium_group: Some("second".into()),
+            toxicity_hazard: None,
+            corrosion_allowance_mm: Some(2.0),
+            weld_efficiency: Some(0.85),
+            ndt_method: None,
+            ndt_ratio_pct: None,
+            ndt_grade: None,
+            pwht: None,
+            test_medium: Some("water".into()),
+            test_position: None,
+            test_pressure_mpa: Some(4.5),
+            extra: Map::new(),
+        });
+        doc.assembly_mut().main_components.push(MainComponent {
+            id: "shell_1".into(),
+            kind: "shell".into(),
+            component: "SHELL_1".into(),
+            params: json!({
+                "diameter_mm": 2000.0,
+                "nominal_thickness_mm": 12.0,
+                "material": "Q345R"
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: Map::new(),
+        });
+        doc.assembly_mut().attachments.push(Attachment {
+            id: "n1".into(),
+            kind: "nozzle_manhole".into(),
+            parent_id: Some("shell_1".into()),
+            component: Some("NOZ_1".into()),
+            params: json!({ "tag": "N1", "dn": 200.0, "pressure_rating": "PN16" })
+                .as_object()
+                .cloned()
+                .unwrap(),
+            extra: Map::new(),
+        });
+
+        let r = evaluate(&doc);
+        assert!(r.findings.iter().any(|f| f.kind == "thickness_insufficient"));
+        assert!(r.findings.iter().any(|f| f.kind == "flange_under_rated"));
+        assert!(r.findings.iter().any(|f| f.kind == "nozzle_needs_repad"));
+        assert!(r.findings.iter().any(|f| f.kind == "test_pressure_low"));
+    }
+}

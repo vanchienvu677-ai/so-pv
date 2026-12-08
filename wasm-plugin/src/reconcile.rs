@@ -8,9 +8,12 @@
 //!    - 筒节内径 `diameter_mm` 变化时，自动级联更新同径封头与挂靠在该筒节上的鞍座/设备法兰，保持径向一致；
 //! 3. 宿主参数表桥接：将整机主控参数（`PV_Di` / `PV_L` / `PV_Tn` / `PV_P`）最佳努力同步至 SolidCraft 原生参数面板。
 
+use crate::accessory;
+use crate::coil;
 use crate::craft::plugin::types::PluginError;
 use crate::error::invalid;
 use crate::geometry;
+use crate::internal;
 use crate::saddle;
 use crate::schema::Document;
 use crate::store::{self, cmd};
@@ -188,13 +191,26 @@ fn cascade_shell_diameter(shell_id: &str, old_di: f64, new_di: f64) -> Vec<Strin
         }
     }
 
-    // 2) 挂靠该筒节的鞍座 / 设备法兰跟随新直径重建
+    // 2) 挂靠该筒节的鞍座 / 设备法兰 / 盘管 / 平台 / 钢直梯 / 工艺内件跟随新直径级联重建
     let matching_atts: Vec<(String, String, Map<String, Value>)> = a
         .attachments
         .iter()
         .filter(|t| {
             t.parent_id.as_deref() == Some(shell_id)
-                && matches!(t.kind.as_str(), "saddle" | "vessel_flange")
+                && matches!(
+                    t.kind.as_str(),
+                    "saddle"
+                        | "vessel_flange"
+                        | "heating_coil"
+                        | "platform"
+                        | "ladder"
+                        | "demister"
+                        | "packing_support"
+                        | "insulation_ring"
+                        | "tray_support_ring"
+                        | "liquid_distributor"
+                        | "liquid_collector"
+                )
         })
         .map(|t| (t.id.clone(), t.kind.clone(), t.params.clone()))
         .collect();
@@ -208,7 +224,6 @@ fn cascade_shell_diameter(shell_id: &str, old_di: f64, new_di: f64) -> Vec<Strin
         if akind == "vessel_flange" {
             aparams.insert("dn".into(), json!(new_di));
         } else if akind == "saddle" {
-            // 清除旧查表覆写尺寸，让新直径重新按 NB/T 47065.1 查表
             if aparams.get("representation").and_then(|v| v.as_str()) == Some("standard_nb_t_47065_1") {
                 for k in [
                     "center_height_mm",
@@ -221,12 +236,20 @@ fn cascade_shell_diameter(shell_id: &str, old_di: f64, new_di: f64) -> Vec<Strin
                     aparams.remove(k);
                 }
             }
+        } else if akind == "heating_coil" {
+            let placement = aparams.get("placement").and_then(|v| v.as_str()).unwrap_or("internal");
+            let rec_d = if placement == "external" { new_di + 140.0 } else { (new_di - 200.0).max(200.0) };
+            aparams.insert("coil_diameter_mm".into(), json!(rec_d));
+        } else if matches!(akind.as_str(), "demister" | "packing_support" | "liquid_distributor" | "liquid_collector") {
+            aparams.insert("diameter_mm".into(), json!(new_di));
         }
         let req = Value::Object(aparams);
         let res = match akind.as_str() {
             "saddle" => run_in_place_edit(&aid, || saddle::insert(&req)),
             "vessel_flange" => run_in_place_edit(&aid, || vessel_flange::insert(&req)),
-            _ => continue,
+            "heating_coil" => run_in_place_edit(&aid, || coil::insert(&req)),
+            "platform" | "ladder" => run_in_place_edit(&aid, || accessory::insert(&req)),
+            _ => run_in_place_edit(&aid, || internal::insert(&req)),
         };
         if res.is_ok() {
             cascaded.push(aid);
@@ -254,6 +277,56 @@ where
 
 /// 统一执行入口：若 `params` 携带 `edit_id`（且非预览模式），执行原位替换 + 依赖级联 + 自动串联重排；
 /// 否则直接透传执行新建逻辑。
+/// 若当前装配为立式（vertical），将刚在标准 +X 坐标系中建好的实体绕 Y 轴旋转 -90°（+X → +Z）。
+pub fn apply_vertical_orientation_if_needed(reply: &Value) {
+    let Ok(snap) = store::load() else {
+        return;
+    };
+    let is_vert = snap
+        .document
+        .as_ref()
+        .and_then(|d| d.assembly())
+        .map(|a| a.orientation.eq_ignore_ascii_case("vertical"))
+        .unwrap_or(false);
+    if !is_vert {
+        return;
+    }
+    if let Some(body) = reply.get("body").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+        let _ = cmd(
+            "solid.move",
+            json!({
+                "bodies": [body],
+                "origin": [0.0, 0.0, 0.0],
+                "axis": [0.0, 1.0, 0.0],
+                "angle": -90.0,
+            }),
+        );
+    }
+}
+
+/// 若原位编辑的是已在父筒节上真实挖孔（opening == cut）的管口/人孔，先自动重建父筒节补平旧孔。
+fn heal_cut_parent_shell_if_needed(edit_id: &str) -> Option<String> {
+    let snap = store::load().ok()?;
+    let doc = snap.document?;
+    let a = doc.assembly()?;
+    let att = a.attachments.iter().find(|t| t.id == edit_id)?;
+    if att.kind != "nozzle_manhole" || att.params.get("opening").and_then(|v| v.as_str()) != Some("cut") {
+        return None;
+    }
+    let pid = att.parent_id.as_deref()?;
+    let parent = a.main_components.iter().find(|c| c.id == pid && c.kind == "shell")?;
+    let mut sh_params = parent.params.clone();
+    sh_params.remove("body");
+    sh_params.remove("component_name");
+    sh_params.remove("if_revision");
+    let req = Value::Object(sh_params);
+    if run_in_place_edit(pid, || geometry::insert_shell(&req)).is_ok() {
+        Some(pid.to_string())
+    } else {
+        None
+    }
+}
+
 pub fn execute_insert<F>(entry: &str, params: &Value, builder: F) -> Result<Value, PluginError>
 where
     F: FnOnce(&Value) -> Result<Value, PluginError>,
@@ -262,12 +335,14 @@ where
     let Some(edit_id) = extract_edit_id(params).filter(|_| !preview) else {
         let reply = builder(params)?;
         if !preview {
+            apply_vertical_orientation_if_needed(&reply);
             sync_host_parameters_best_effort();
         }
         return Ok(reply);
     };
 
-    // 剥离旧 if_revision，避免 capture_and_remove_old 保存后导致后续 builder 乐观锁冲突
+    let healed_parent = heal_cut_parent_shell_if_needed(&edit_id);
+
     let mut clean_params = params.clone();
     if let Some(obj) = clean_params.as_object_mut() {
         obj.remove("if_revision");
@@ -283,19 +358,21 @@ where
             obj.insert("edited".into(), json!(true));
         }
     }
+    apply_vertical_orientation_if_needed(&reply);
 
-    // 级联更新：若编辑的是筒节且直径变化，级联重建同径封头与挂靠鞍座/设备法兰
     let mut cascaded = Vec::new();
+    if let Some(hp) = healed_parent {
+        cascaded.push(hp);
+    }
     if snap.old_kind == "shell" {
         if let (Some(old_di), Some(new_di)) = (
             snap.old_di_mm,
             clean_params.get("diameter_mm").and_then(|v| v.as_f64()),
         ) {
-            cascaded = cascade_shell_diameter(&snap.old_id, old_di, new_di);
+            cascaded.extend(cascade_shell_diameter(&snap.old_id, old_di, new_di));
         }
     }
 
-    // 主构件修改后自动串联重排（pv-sync）
     if snap.is_main || entry == "insert-shell" {
         let _ = geometry::sync_layout(&json!({}));
     }

@@ -1459,6 +1459,66 @@ fn push_receipts(
         }
     }
 
+    // 5) GB/T 150.3 内压壁厚与法兰超压红线校核
+    let str_rep = crate::strength::evaluate(doc);
+    if !str_rep.has_design_pressure {
+        rows.push((
+            "r_strength",
+            "GB/T 150.3 强度",
+            "⚠️ 待核定".into(),
+            "尚未填写设计压力（请完善技术特性表）".into(),
+        ));
+    } else {
+        let hard_errs = str_rep
+            .findings
+            .iter()
+            .filter(|f| f.severity == "error")
+            .count();
+        let repad_warns = str_rep
+            .findings
+            .iter()
+            .filter(|f| f.kind == "nozzle_needs_repad")
+            .count();
+        if hard_errs > 0 {
+            let first_msg = str_rep
+                .findings
+                .iter()
+                .find(|f| f.severity == "error")
+                .map(|f| f.message.as_str())
+                .unwrap_or("壁厚或法兰等级不足");
+            rows.push((
+                "r_strength",
+                "GB/T 150.3 强度",
+                "❌ 违背".into(),
+                format!("{hard_errs} 项红线违背：{first_msg}"),
+            ));
+        } else if repad_warns > 0 {
+            rows.push((
+                "r_strength",
+                "GB/T 150.3 强度",
+                "⚠️ 需补强".into(),
+                format!(
+                    "壁厚/法兰通过（核 {} 主件 {} 法兰）· {} 个大管口待核等面积补强",
+                    str_rep.checked_mains, str_rep.checked_flanges, repad_warns
+                ),
+            ));
+        } else {
+            let pt_str = str_rep
+                .min_required_test_pressure_mpa
+                .map(|v| format!(" · 最小试压 ≥ {v:.2} MPa"))
+                .unwrap_or_default();
+            rows.push((
+                "r_strength",
+                "GB/T 150.3 强度",
+                "✅ 通过".into(),
+                format!(
+                    "已核 {} 主件 / {} 法兰（p={:.2} MPa）{pt_str}",
+                    str_rep.checked_mains, str_rep.checked_flanges, str_rep.design_pressure_mpa
+                ),
+            ));
+        }
+    }
+
     for (idx, (rid, item, status, detail)) in rows.into_iter().enumerate() {
         data.push(text(format!("/receipts/{idx}/id"), rid));
         data.push(text(format!("/receipts/{idx}/item"), item));
