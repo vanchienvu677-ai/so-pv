@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 Rust 工具链（稳定版 + wasm32 目标）
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          target: wasm32-unknown-unknown
+
+      - name: 缓存 cargo 注册表与构建目录
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .build/so-pv
+          key: cargo-${{ runner.os }}-${{ hashFiles('wasm-plugin/Cargo.lock') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-
+
+      - name: 执行 cargo test（wasm-plugin 宿主测试）
+        run: cargo test --manifest-path wasm-plugin/Cargo.toml
+
+      - name: 安装 wasm-tools
+        run: |
+          WT_VERSION=1.262.0
+          curl -fsSL -o wasm-tools.tar.gz "https://github.com/bytecodealliance/wasm-tools/releases/download/v${WT_VERSION}/wasm-tools-${WT_VERSION}-x86_64-linux.tar.gz"
+          tar -xzf wasm-tools.tar.gz
+          echo "$PWD/wasm-tools-${WT_VERSION}-x86_64-linux" >> "$GITHUB_PATH"
+          wasm-tools --version
+
+      - name: 安装 solidcraft-cli（Linux）
+        run: |
+          CLI_VERSION=0.58.1
+          curl -fsSL -o solidcraft-cli.tar.gz "https://github.com/tangency-labs/solidcraft/releases/download/v${CLI_VERSION}/solidcraft-cli-${CLI_VERSION}-linux-x86_64.tar.gz"
+          tar -xzf solidcraft-cli.tar.gz
+          echo "$PWD/solidcraft-${CLI_VERSION}-linux-x86_64/bin" >> "$GITHUB_PATH"
+          solidcraft-cli --version
+
+      - name: 执行 build.sh（wasm32 编译 → component 组件化 → plugin check/test）
+        run: ./build.sh
+        env:
+          SOLIDCRAFT_CLI: ${{ github.workspace }}/solidcraft-0.58.1-linux-x86_64/bin/solidcraft-cli
