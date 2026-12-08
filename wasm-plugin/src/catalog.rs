@@ -113,13 +113,15 @@ pub struct FlangeDims {
 pub fn flange_dims(standard: &str, rating: &str, dn: f64, pipe_od_mm: f64) -> FlangeDims {
     let std_u = standard.to_ascii_uppercase();
     let rat_u = rating.to_ascii_uppercase().replace(' ', "");
-    let is_class = std_u.contains("20615") || rat_u.contains("CLASS") || rat_u.contains("CL");
+    let is_class = std_u.contains("20615") || std_u.contains("9124.2") || std_u.contains("B16") || std_u.contains("ASME") || rat_u.contains("CLASS") || rat_u.contains("CL");
 
     // 优先命中高压扩展表（HG/T 20592 PN100/PN160 与 HG/T 20615 Class 900/2500）
     let hp_hit = if is_class {
         let cls = parse_rating_num(rating);
         if cls == 900 || cls == 2500 {
             crate::flange_ext_data::hgt20615_hp_flange(cls, dn)
+        } else if dn > 600.5 {
+            crate::flange_ext_data::asme_b1647_series_a_flange(cls, dn)
         } else {
             None
         }
@@ -489,6 +491,22 @@ pub fn flange_dims(standard: &str, rating: &str, dn: f64, pipe_od_mm: f64) -> Fl
                 .unwrap_or(((pipe_od_mm + (rf_od - pipe_od_mm) * 0.45).min(rf_od - 4.0), thk * 2.15));
             (rf_od, hub_od, (h_tot - thk).max(16.0))
         };
+        let hub_h = if hp_hit.is_some() {
+            let rnum = parse_rating_num(rating);
+            if is_class {
+                if rnum == 2500 {
+                    (thk * 1.55).max(48.0).round()
+                } else {
+                    (thk * 1.35).max(38.0).round()
+                }
+            } else if rnum == 160 {
+                (thk * 1.50).max(42.0).round()
+            } else {
+                (thk * 1.35).max(36.0).round()
+            }
+        } else {
+            hub_h
+        };
         FlangeDims {
             od_mm: od,
             thickness_mm: thk,
@@ -516,6 +534,95 @@ pub fn flange_dims(standard: &str, rating: &str, dn: f64, pipe_od_mm: f64) -> Fl
             hub_height_mm: 28.0,
         }
     }
+}
+
+/// 校验管法兰型式（WN/SO/PL/BL）、压力等级与公称直径 DN 是否符合 HG/T 20592-2009 / HG/T 20615-2009 适用边界。
+pub fn validate_pipe_flange_combo(
+    standard: &str,
+    flange_type: &str,
+    rating: &str,
+    dn: f64,
+) -> Result<(), String> {
+    let std_u = standard.to_ascii_uppercase();
+    let ft = flange_type.trim().to_ascii_uppercase();
+    let rat_u = rating.to_ascii_uppercase().replace(' ', "");
+    let is_class = std_u.contains("20615") || std_u.contains("9124.2") || std_u.contains("B16") || std_u.contains("ASME") || rat_u.contains("CLASS") || rat_u.contains("CL");
+    let rnum = parse_rating_num(rating);
+
+    if matches!(ft.as_str(), "PL" | "SO") {
+        if is_class && rnum >= 600 {
+            return Err(format!(
+                "HG/T 20615-2009 中 {ft} 型平焊法兰不适用于 {rating}（高压工况须选用 WN 带颈对焊或 BL 法兰盖）"
+            ));
+        }
+        if !is_class && rnum >= 63 {
+            return Err(format!(
+                "HG/T 20592-2009 中 {ft} 型平焊法兰不适用于 {rating}（PN63 及以上须选用 WN 带颈对焊或 BL 法兰盖）"
+            ));
+        }
+    }
+
+    if ft == "SW" && dn > 80.5 {
+        return Err(format!(
+            "承插焊法兰 (SW) 仅适用于 DN15~DN80（当前 DN{dn:.0} 请改用 WN 或 SO）"
+        ));
+    }
+    if is_class {
+        let max_dn = if rnum == 2500 {
+            300.0
+        } else if matches!(rnum, 150 | 300 | 600) {
+            1200.0
+        } else {
+            600.0
+        };
+        if dn > max_dn + 0.5 {
+            return Err(format!(
+                "Class 系列 {rating} 管法兰标准覆盖上限为 DN{max_dn:.0}（当前 DN{dn:.0} 超出标准表）"
+            ));
+        }
+    } else if rnum == 160 && dn > 300.5 {
+        return Err(format!(
+            "HG/T 20592-2009 PN160 管法兰标准覆盖上限为 DN300（当前 DN{dn:.0} 超出标准表）"
+        ));
+    } else if rnum == 100 && dn > 400.5 {
+        return Err(format!(
+            "HG/T 20592-2009 PN100 管法兰标准覆盖上限为 DN400（当前 DN{dn:.0} 超出标准表）"
+        ));
+    }
+    Ok(())
+}
+
+/// 按法兰型式（WN/SO/PL/SW/BL）返回独立厚度与颈高尺寸：
+/// - `PL`（板式平焊）：无锥颈（`hub_height_mm = 0`），DN≥250 按 HG/T 20592 表 8.2.1 略增板厚；
+/// - `SO`（带颈平焊）：短颈（约 WN 颈高 58%，12~52 mm）；
+/// - `SW`（承插焊，≤DN80）：紧凑承插颈（约 65%，14~32 mm）；
+/// - `WN` / `BL`：全高标准对焊颈。
+pub fn flange_dims_by_type(
+    standard: &str,
+    flange_type: &str,
+    rating: &str,
+    dn: f64,
+    pipe_od_mm: f64,
+) -> FlangeDims {
+    let mut d = flange_dims(standard, rating, dn, pipe_od_mm);
+    match flange_type.trim().to_ascii_uppercase().as_str() {
+        "PL" => {
+            d.hub_height_mm = 0.0;
+            d.hub_od_mm = pipe_od_mm;
+            if dn >= 250.0 {
+                d.thickness_mm = (d.thickness_mm + if dn >= 500.0 { 4.0 } else { 2.0 }).round();
+            }
+        }
+        "SO" => {
+            d.hub_height_mm = (d.hub_height_mm * 0.58).clamp(12.0, 52.0).round();
+            d.hub_od_mm = (pipe_od_mm + (d.hub_od_mm - pipe_od_mm) * 0.85).max(pipe_od_mm + 10.0);
+        }
+        "SW" => {
+            d.hub_height_mm = (d.hub_height_mm * 0.65).clamp(14.0, 32.0).round();
+        }
+        _ => {}
+    }
+    d
 }
 
 /// HG/T 20634-2009 Class 系列钢制管法兰用全螺纹螺柱 1:1 选用表（mm）。
@@ -1741,7 +1848,21 @@ pub struct VesselFlangeDims {
 pub fn vessel_flange_dims(flange_std: &str, pn_mpa: f64, dn: f64) -> Option<VesselFlangeDims> {
     let std_u = flange_std.to_ascii_uppercase();
     let table: &[(f64, f64, f64, f64, u32, f64, f64)] = if std_u.contains("47021") || std_u.contains("TYPEA") {
-        if pn_mpa <= 0.65 {
+        // NB/T 47021-2012 甲型平焊容器法兰：PN0.25 / 0.6 / 1.0 / 1.6 MPa（超 1.6 MPa 严格返回 None）
+        if pn_mpa > 1.65 {
+            return None;
+        } else if pn_mpa <= 0.30 {
+            &[
+                (300.0, 405.0, 370.0, 18.0, 12, 22.0, 22.0), (350.0, 455.0, 420.0, 18.0, 12, 22.0, 22.0),
+                (400.0, 505.0, 470.0, 18.0, 16, 22.0, 22.0), (450.0, 555.0, 520.0, 18.0, 16, 22.0, 22.0),
+                (500.0, 605.0, 570.0, 18.0, 20, 24.0, 24.0), (600.0, 705.0, 670.0, 18.0, 20, 26.0, 26.0),
+                (700.0, 805.0, 770.0, 18.0, 24, 28.0, 28.0), (800.0, 905.0, 870.0, 18.0, 28, 30.0, 30.0),
+                (900.0, 1005.0, 970.0, 18.0, 32, 32.0, 32.0), (1000.0, 1105.0, 1070.0, 18.0, 36, 36.0, 36.0),
+                (1200.0, 1320.0, 1280.0, 23.0, 36, 40.0, 40.0), (1400.0, 1520.0, 1480.0, 23.0, 40, 44.0, 44.0),
+                (1600.0, 1720.0, 1680.0, 23.0, 44, 48.0, 48.0), (1800.0, 1920.0, 1880.0, 23.0, 48, 52.0, 52.0),
+                (2000.0, 2120.0, 2080.0, 23.0, 52, 56.0, 56.0),
+            ]
+        } else if pn_mpa <= 0.65 {
             &[
                 (450.0, 565.0, 530.0, 18.0, 20, 30.0, 30.0), (500.0, 615.0, 580.0, 18.0, 20, 30.0, 30.0),
                 (550.0, 665.0, 630.0, 18.0, 24, 32.0, 32.0), (600.0, 715.0, 680.0, 18.0, 24, 32.0, 32.0),
@@ -1768,12 +1889,16 @@ pub fn vessel_flange_dims(flange_std: &str, pn_mpa: f64, dn: f64) -> Option<Vess
             ]
         }
     } else if std_u.contains("47022") || std_u.contains("TYPEB") {
-        if pn_mpa <= 0.65 {
+        // NB/T 47022-2012 乙型平焊容器法兰：PN0.6 / 1.0 / 1.6 / 2.5 MPa（超 2.5 MPa 严格返回 None）
+        if pn_mpa > 2.55 {
+            return None;
+        } else if pn_mpa <= 0.65 {
             &[
                 (1300.0, 1460.0, 1415.0, 27.0, 36, 70.0, 270.0), (1400.0, 1560.0, 1515.0, 27.0, 40, 72.0, 270.0),
                 (1500.0, 1660.0, 1615.0, 27.0, 40, 74.0, 270.0), (1600.0, 1760.0, 1715.0, 27.0, 44, 76.0, 275.0),
                 (1700.0, 1860.0, 1815.0, 27.0, 48, 78.0, 280.0), (1800.0, 1960.0, 1915.0, 27.0, 52, 80.0, 280.0),
                 (1900.0, 2060.0, 2015.0, 27.0, 56, 84.0, 285.0), (2000.0, 2160.0, 2115.0, 27.0, 60, 87.0, 285.0),
+                (2200.0, 2440.0, 2365.0, 36.0, 52, 82.0, 120.0), (2400.0, 2660.0, 2580.0, 39.0, 56, 86.0, 124.0),
             ]
         } else if pn_mpa <= 1.05 {
             &[
@@ -1789,6 +1914,10 @@ pub fn vessel_flange_dims(flange_std: &str, pn_mpa: f64, dn: f64) -> Option<Vess
                 (900.0, 1060.0, 1015.0, 27.0, 28, 56.0, 205.0), (1000.0, 1160.0, 1115.0, 27.0, 32, 66.0, 260.0),
                 (1100.0, 1260.0, 1215.0, 27.0, 36, 76.0, 270.0), (1200.0, 1360.0, 1315.0, 27.0, 40, 85.0, 280.0),
                 (1300.0, 1460.0, 1415.0, 27.0, 44, 94.0, 290.0), (1400.0, 1560.0, 1515.0, 27.0, 52, 103.0, 295.0),
+                (1600.0, 1915.0, 1825.0, 45.0, 40, 104.0, 146.0), (1800.0, 2130.0, 2035.0, 48.0, 44, 114.0, 160.0),
+                (2000.0, 2345.0, 2245.0, 52.0, 48, 124.0, 174.0), (2200.0, 2562.0, 2458.0, 56.0, 52, 134.0, 188.0),
+                (2400.0, 2780.0, 2670.0, 56.0, 56, 144.0, 202.0), (2600.0, 2998.0, 2882.0, 56.0, 60, 154.0, 215.0),
+                (2800.0, 3214.0, 3094.0, 62.0, 64, 163.0, 228.0), (3000.0, 3430.0, 3305.0, 62.0, 68, 172.0, 240.0),
             ]
         } else {
             &[
@@ -1800,14 +1929,31 @@ pub fn vessel_flange_dims(flange_std: &str, pn_mpa: f64, dn: f64) -> Option<Vess
             ]
         }
     } else {
-        if pn_mpa <= 0.65 {
+        // NB/T 47023-2012 长颈对焊容器法兰：PN0.6 / 1.0 / 1.6 / 2.5 / 4.0 / 6.4 MPa
+        if pn_mpa > 6.45 {
+            return None;
+        } else if pn_mpa <= 0.65 {
             &[
+                (300.0, 430.0, 390.0, 23.0, 12, 24.0, 75.0), (400.0, 530.0, 490.0, 23.0, 16, 26.0, 80.0),
+                (500.0, 630.0, 590.0, 23.0, 20, 28.0, 85.0), (600.0, 730.0, 690.0, 23.0, 20, 32.0, 90.0),
+                (800.0, 930.0, 890.0, 23.0, 28, 40.0, 100.0), (1000.0, 1130.0, 1090.0, 23.0, 36, 48.0, 110.0),
                 (1300.0, 1460.0, 1415.0, 27.0, 40, 60.0, 125.0), (1400.0, 1560.0, 1515.0, 27.0, 44, 62.0, 135.0),
                 (1500.0, 1660.0, 1615.0, 27.0, 48, 64.0, 140.0), (1600.0, 1760.0, 1715.0, 27.0, 52, 66.0, 145.0),
                 (1700.0, 1860.0, 1815.0, 27.0, 52, 70.0, 150.0), (1800.0, 1960.0, 1915.0, 27.0, 52, 70.0, 150.0),
                 (1900.0, 2060.0, 2015.0, 27.0, 56, 74.0, 150.0), (2000.0, 2160.0, 2115.0, 27.0, 60, 76.0, 150.0),
             ]
-        } else {
+        } else if pn_mpa <= 1.05 {
+            &[
+                (300.0, 435.0, 395.0, 23.0, 12, 26.0, 80.0), (400.0, 535.0, 495.0, 23.0, 16, 30.0, 88.0),
+                (500.0, 635.0, 595.0, 23.0, 20, 34.0, 92.0), (600.0, 735.0, 695.0, 23.0, 24, 38.0, 98.0),
+                (700.0, 835.0, 795.0, 23.0, 28, 42.0, 100.0), (800.0, 935.0, 895.0, 23.0, 28, 44.0, 100.0),
+                (900.0, 1035.0, 995.0, 23.0, 32, 48.0, 105.0), (1000.0, 1135.0, 1095.0, 23.0, 36, 50.0, 105.0),
+                (1200.0, 1355.0, 1310.0, 27.0, 36, 52.0, 118.0), (1400.0, 1555.0, 1510.0, 27.0, 40, 58.0, 130.0),
+                (1600.0, 1755.0, 1710.0, 27.0, 48, 64.0, 138.0), (1800.0, 1965.0, 1910.0, 30.0, 52, 72.0, 145.0),
+                (2000.0, 2180.0, 2125.0, 30.0, 56, 82.0, 155.0), (2200.0, 2545.0, 2445.0, 48.0, 52, 128.0, 224.0),
+                (2400.0, 2760.0, 2655.0, 52.0, 56, 138.0, 240.0),
+            ]
+        } else if pn_mpa <= 1.65 {
             &[
                 (300.0, 440.0, 400.0, 23.0, 16, 30.0, 85.0), (350.0, 490.0, 450.0, 23.0, 16, 32.0, 90.0),
                 (400.0, 540.0, 500.0, 23.0, 20, 34.0, 95.0), (450.0, 590.0, 550.0, 23.0, 20, 34.0, 95.0),
@@ -1820,6 +1966,33 @@ pub fn vessel_flange_dims(flange_std: &str, pn_mpa: f64, dn: f64) -> Option<Vess
                 (1500.0, 1660.0, 1615.0, 27.0, 48, 64.0, 140.0), (1600.0, 1760.0, 1715.0, 27.0, 52, 70.0, 145.0),
                 (1700.0, 1870.0, 1815.0, 30.0, 56, 76.0, 150.0), (1800.0, 1970.0, 1915.0, 30.0, 56, 80.0, 150.0),
                 (1900.0, 2095.0, 2040.0, 30.0, 56, 86.0, 155.0), (2000.0, 2195.0, 2140.0, 30.0, 60, 94.0, 165.0),
+                (2200.0, 2610.0, 2495.0, 56.0, 52, 162.0, 282.0), (2400.0, 2830.0, 2710.0, 62.0, 56, 174.0, 300.0),
+                (2600.0, 3050.0, 2925.0, 62.0, 60, 185.0, 315.0), (2800.0, 3270.0, 3140.0, 68.0, 64, 196.0, 330.0),
+                (3000.0, 3490.0, 3355.0, 68.0, 68, 206.0, 345.0),
+            ]
+        } else if pn_mpa <= 2.55 {
+            &[
+                (300.0, 460.0, 415.0, 27.0, 16, 38.0, 95.0), (400.0, 560.0, 515.0, 27.0, 20, 44.0, 105.0),
+                (500.0, 670.0, 620.0, 30.0, 20, 50.0, 115.0), (600.0, 775.0, 720.0, 33.0, 24, 56.0, 125.0),
+                (800.0, 990.0, 930.0, 36.0, 28, 68.0, 145.0), (1000.0, 1210.0, 1145.0, 39.0, 32, 82.0, 165.0),
+                (1200.0, 1435.0, 1365.0, 42.0, 36, 94.0, 185.0), (1400.0, 1650.0, 1575.0, 45.0, 40, 106.0, 205.0),
+                (1600.0, 1875.0, 1795.0, 48.0, 40, 118.0, 220.0), (1800.0, 2100.0, 2010.0, 52.0, 44, 130.0, 240.0),
+                (2000.0, 2320.0, 2225.0, 56.0, 44, 142.0, 255.0),
+            ]
+        } else if pn_mpa <= 4.05 {
+            &[
+                (300.0, 485.0, 430.0, 30.0, 16, 48.0, 115.0), (400.0, 595.0, 535.0, 33.0, 20, 56.0, 130.0),
+                (500.0, 705.0, 645.0, 36.0, 20, 64.0, 140.0), (600.0, 820.0, 755.0, 39.0, 24, 72.0, 155.0),
+                (800.0, 1045.0, 970.0, 42.0, 28, 88.0, 180.0), (1000.0, 1275.0, 1195.0, 45.0, 32, 104.0, 205.0),
+                (1200.0, 1505.0, 1415.0, 52.0, 32, 120.0, 230.0), (1400.0, 1730.0, 1635.0, 56.0, 36, 136.0, 250.0),
+                (1600.0, 1965.0, 1860.0, 60.0, 40, 152.0, 275.0),
+            ]
+        } else {
+            &[
+                (300.0, 510.0, 450.0, 33.0, 16, 58.0, 135.0), (400.0, 630.0, 565.0, 36.0, 20, 68.0, 150.0),
+                (500.0, 745.0, 675.0, 42.0, 20, 78.0, 165.0), (600.0, 865.0, 790.0, 45.0, 24, 88.0, 180.0),
+                (800.0, 1105.0, 1020.0, 52.0, 28, 108.0, 210.0), (1000.0, 1345.0, 1255.0, 56.0, 32, 128.0, 240.0),
+                (1200.0, 1585.0, 1485.0, 64.0, 32, 148.0, 270.0),
             ]
         }
     };
@@ -2145,7 +2318,7 @@ pub fn lookup(params: &Value) -> Result<Value, PluginError> {
 
 #[cfg(test)]
 mod lookup_tests {
-    use super::lookup;
+    use super::*;
     use serde_json::json;
 
     #[test]
@@ -2171,5 +2344,51 @@ mod lookup_tests {
         let mat = lookup(&json!({ "kind": "material", "grade": "Q345R+PTFE" })).unwrap();
         assert_eq!(mat["lining"]["density_kg_m3"], 2180.0);
         assert_eq!(mat["vent_hole_boss"]["vent_hole_allowed"], true);
+    }
+
+    #[test]
+    fn flange_audit_bounds_and_high_pressure_hub_verified() {
+        // NB/T 47021 超 1.6 MPa 拒绝；PN0.25 命中
+        assert!(vessel_flange_dims("NB/T 47021-2012", 2.5, 500.0).is_none());
+        assert!(vessel_flange_dims("NB/T 47021-2012", 0.25, 1000.0).is_some());
+
+        // NB/T 47022 超 2.5 MPa 拒绝
+        assert!(vessel_flange_dims("NB/T 47022-2012", 4.0, 800.0).is_none());
+
+        // NB/T 47023 厚度随 PN1.0 < PN1.6 < PN2.5 < PN4.0 < PN6.4 严格递增
+        let t10 = vessel_flange_dims("NB/T 47023-2012", 1.0, 1000.0).unwrap().thickness_mm;
+        let t16 = vessel_flange_dims("NB/T 47023-2012", 1.6, 1000.0).unwrap().thickness_mm;
+        let t25 = vessel_flange_dims("NB/T 47023-2012", 2.5, 1000.0).unwrap().thickness_mm;
+        let t40 = vessel_flange_dims("NB/T 47023-2012", 4.0, 1000.0).unwrap().thickness_mm;
+        let t64 = vessel_flange_dims("NB/T 47023-2012", 6.4, 1000.0).unwrap().thickness_mm;
+        assert!(t10 < t16 && t16 < t25 && t25 < t40 && t40 < t64);
+
+        // 管法兰型式与压力等级合规校验
+        assert!(validate_pipe_flange_combo("HG/T 20592-2009", "PL", "PN100", 100.0).is_err());
+        assert!(validate_pipe_flange_combo("HG/T 20615-2009", "SO", "Class 900", 100.0).is_err());
+        assert!(validate_pipe_flange_combo("HG/T 20592-2009", "WN", "PN160", 500.0).is_err());
+        assert!(validate_pipe_flange_combo("HG/T 20592-2009", "WN", "PN100", 200.0).is_ok());
+
+        // 高压管法兰颈高应明显高于 PN16 / Class 150
+        let pn16 = flange_dims("HG/T 20592-2009", "PN16", 100.0, 114.3);
+        let pn160 = flange_dims("HG/T 20592-2009", "PN160", 100.0, 114.3);
+        assert!(pn160.hub_height_mm > pn16.hub_height_mm);
+
+        // 大口径容器法兰 DN2400~DN3000 + ASME B16.47 DN800 + GB/T 9124.2 + PL/SO/SW
+        assert_eq!(vessel_flange_dims("NB/T 47023-2012", 1.6, 3000.0).unwrap().od_mm, 3490.0);
+        // NB/T 47022 乙型平焊为有限档位系列（见 vessel_flange.rs 文档头 DN300~2000），
+        // 系列内命中即可，超系列（如 DN2600@PN1.0）应返回 None 而非外推值
+        assert!(vessel_flange_dims("NB/T 47022-2012", 1.0, 1500.0).is_some());
+        assert!(vessel_flange_dims("NB/T 47022-2012", 1.0, 2600.0).is_none());
+        let b47 = flange_dims("GB/T 9124.2-2019", "Class 300", 800.0, 813.0);
+        assert_eq!(b47.od_mm, 1149.0);
+        assert_eq!(b47.bolt_count, 28);
+        let pl = flange_dims_by_type("HG/T 20592-2009", "PL", "PN16", 300.0, 323.9);
+        let so = flange_dims_by_type("HG/T 20592-2009", "SO", "PN16", 300.0, 323.9);
+        let wn = flange_dims_by_type("HG/T 20592-2009", "WN", "PN16", 300.0, 323.9);
+        assert_eq!(pl.hub_height_mm, 0.0);
+        assert!(so.hub_height_mm > 0.0 && so.hub_height_mm < wn.hub_height_mm);
+        assert!(validate_pipe_flange_combo("HG/T 20592-2009", "SW", "PN40", 100.0).is_err());
+        assert!(validate_pipe_flange_combo("HG/T 20592-2009", "SW", "PN40", 50.0).is_ok());
     }
 }

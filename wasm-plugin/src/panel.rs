@@ -447,6 +447,9 @@ fn kind_label(kind: &str) -> &'static str {
         "lifting_lug" => "吊耳",
         "nameplate" => "铭牌支架",
         "earthing_lug" => "接地板",
+        "safety_valve" => "弹簧安全阀",
+        "breather_valve" => "呼吸阀",
+        "flame_arrestor" => "阻火器",
         _ => "构件",
     }
 }
@@ -590,6 +593,9 @@ fn spec_of(kind: &str, params: &serde_json::Map<String, serde_json::Value>) -> S
         "sight_glass" => format!("HG/T 21620 DN{:.0}", g("dn").unwrap_or(80.0)),
         "level_gauge" => format!("L={:.0} DN{:.0}", g("center_distance_mm").unwrap_or(800.0), g("dn").unwrap_or(20.0)),
         "earthing_lug" => format!("50×50×8 ∠{:.0}°", g("angle_deg").unwrap_or(0.0)),
+        "safety_valve" => format!("GB/T 12243 DN{:.0}×{:.0}", g("dn").unwrap_or(50.0), g("outlet_dn_mm").unwrap_or(80.0)),
+        "breather_valve" => format!("SY/T 0511.1 DN{:.0}", g("dn").unwrap_or(100.0)),
+        "flame_arrestor" => format!("GB/T 13347 DN{:.0}", g("dn").unwrap_or(100.0)),
         _ => String::new(),
     }
 }
@@ -1362,7 +1368,7 @@ pub fn form_target_for_row(doc: &Document, row_id: &str) -> Option<(&'static str
             "demister" | "impingement_plate" | "vortex_breaker" | "packing_support"
             | "insulation_ring" | "tray_support_ring" | "liquid_distributor"
             | "liquid_collector" => "insert-internal",
-            "lifting_lug" | "nameplate" | "earthing_lug" | "sight_glass" | "level_gauge" => {
+            "lifting_lug" | "nameplate" | "earthing_lug" | "sight_glass" | "level_gauge" | "safety_valve" | "breather_valve" | "flame_arrestor" => {
                 "insert-accessory"
             }
             _ => return None,

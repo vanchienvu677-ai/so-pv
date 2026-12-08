@@ -1383,7 +1383,11 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
     let with_gusset = input.with_gusset.unwrap_or(false);
     let with_bolt_holes = input.with_bolt_holes.unwrap_or(true);
     let cut_opening = input.cut_opening.unwrap_or(false);
-    let flg = catalog::flange_dims(&flg_std, &rating, input.dn, od);
+    if with_flange {
+        catalog::validate_pipe_flange_combo(&flg_std, &flg_type, &rating, input.dn)
+            .map_err(|msg| invalid("flange_type", msg))?;
+    }
+    let flg = catalog::flange_dims_by_type(&flg_std, &flg_type, &rating, input.dn, od);
 
     let mut doc = store::open(input.if_revision)?;
     let (parent, _) = resolve_parent(
@@ -1545,7 +1549,7 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
         ];
 
         if with_flange {
-            if flg_type.eq_ignore_ascii_case("WN") && neck_len > flg.hub_height_mm + 10.0 {
+            if flg.hub_height_mm > 1.0 && !flg_type.eq_ignore_ascii_case("PL") && neck_len > flg.hub_height_mm + 10.0 {
                 let hub_body = format!("{body}_hub");
                 cmd(
                     "solid.cylinder",
@@ -1833,7 +1837,7 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
     params.insert("bolt_count".into(), json!(flg.bolt_count));
     params.insert("opening".into(), json!(opening_state));
     // Class 系列管口自动附带 HG/T 20634-2009 螺柱规格与 HG/T 20631-2009 缠绕垫片尺寸
-    let is_class_flg = flg_std.to_ascii_uppercase().contains("20615")
+    let is_class_flg = flg_std.to_ascii_uppercase().contains("20615") || flg_std.to_ascii_uppercase().contains("9124.2") || flg_std.to_ascii_uppercase().contains("B16") || flg_std.to_ascii_uppercase().contains("ASME")
         || rating.to_ascii_uppercase().contains("CLASS")
         || rating.to_ascii_uppercase().contains("CL");
     if is_class_flg {

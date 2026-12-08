@@ -33,6 +33,8 @@ struct VesselFlangeInput {
     #[serde(default)]
     direction: Option<String>,
     #[serde(default)]
+    facing: Option<String>,
+    #[serde(default)]
     with_bolt_holes: Option<bool>,
     #[serde(default)]
     material: Option<String>,
@@ -53,6 +55,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     if !(0.25..=6.4).contains(&pn_mpa) {
         return Err(invalid("pressure_mpa", "设备法兰公称压力需在 0.25 ~ 6.4 MPa 之间"));
     }
+    let facing = input.facing.as_deref().unwrap_or("RF").to_ascii_uppercase();
     let with_bolt_holes = input.with_bolt_holes.unwrap_or(true);
     let dir = input
         .direction
@@ -193,6 +196,54 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             }
         }
 
+        // 容器法兰密封面台阶（RF 突面 2 mm / MFM 凹凸面 4 mm / TG 榫槽面 4 mm；FF 全平面无台阶）
+        if facing != "FF" {
+            let face_h = if facing == "RF" { 2.0 } else { 4.0 };
+            let gsk_od = crate::flange_ext_data::nbt47024_gasket(pn_mpa, dn)
+                .map(|g| g.outer_d_mm + 6.0)
+                .unwrap_or((dims.bolt_circle_mm - dims.bolt_hole_mm - 10.0).max(dn + 40.0));
+            let face_r = (gsk_od * 0.5).min(dims.bolt_circle_mm * 0.5 - dims.bolt_hole_mm * 0.5 - 2.0);
+            if face_r > dn * 0.5 + 8.0 {
+                let face_body = format!("{body}_face");
+                let x_face = if sign < 0.0 {
+                    x_ring - face_h
+                } else {
+                    x_ring + dims.thickness_mm - 0.5
+                };
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": face_r,
+                        "height": face_h + 0.5,
+                        "base": [x_face, 0.0, 0.0],
+                        "axis": [1.0, 0.0, 0.0],
+                        "operation": "new",
+                        "body_name": face_body,
+                    }),
+                )?;
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": dn / 2.0,
+                        "height": face_h + 12.0,
+                        "base": [x_face - 6.0, 0.0, 0.0],
+                        "axis": [1.0, 0.0, 0.0],
+                        "operation": "cut",
+                        "targets": [face_body],
+                    }),
+                )?;
+                cmd(
+                    "solid.combine",
+                    json!({
+                        "target": body,
+                        "tools": [face_body],
+                        "operation": "join",
+                        "keep_tools": false,
+                    }),
+                )?;
+            }
+        }
+
         cmd(
             "material.assign",
             json!({ "bodies": [body], "material": host_material }),
@@ -201,6 +252,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
 
     let mut params = Map::new();
     params.insert("standard".into(), json!(std_name));
+    params.insert("facing".into(), json!(facing));
     params.insert("pressure_mpa".into(), json!(pn_mpa));
     params.insert("dn".into(), json!(dn));
     params.insert("od_mm".into(), json!(dims.od_mm));

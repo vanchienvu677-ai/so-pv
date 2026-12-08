@@ -77,8 +77,8 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         .map_err(|e| invalid("input", format!("参数解析失败：{e}")))?;
 
     let dn = input.dn.unwrap_or(500.0);
-    if !(350.0..=800.0).contains(&dn) {
-        return Err(invalid("dn", "人孔公称直径 DN 需在 350 ~ 800 mm 之间（常用 450/500/600）"));
+    if !(150.0..=800.0).contains(&dn) {
+        return Err(invalid("dn", "人孔/手孔公称直径 DN 需在 150 ~ 800 mm 之间（手孔 150/200/250，人孔 450/500/600）"));
     }
     if !(0.0..360.0).contains(&input.angle_deg) {
         return Err(invalid("angle_deg", "方位角需在 0° ~ 360° 之间"));
@@ -99,12 +99,17 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     if !(4.0..=40.0).contains(&wall) {
         return Err(invalid("neck_thickness_mm", "人孔筒节壁厚需在 4 ~ 40 mm 之间"));
     }
-    let default_proj = (mdims.flange_thk_mm + mdims.cover_thk_mm + 160.0).max(250.0);
+    let is_handhole = dn <= 260.0 || std_name.contains("21529") || std_name.contains("21530") || std_name.contains("21531");
+    let default_proj = if is_handhole {
+        (mdims.flange_thk_mm + mdims.cover_thk_mm + 120.0).max(180.0)
+    } else {
+        (mdims.flange_thk_mm + mdims.cover_thk_mm + 160.0).max(250.0)
+    };
     let projection = input.projection_mm.unwrap_or(default_proj);
     if !(120.0..=1200.0).contains(&projection) {
         return Err(invalid("projection_mm", "人孔外伸高度需在 120 ~ 1200 mm 之间"));
     }
-    let with_davit = input.with_davit.unwrap_or(true);
+    let with_davit = input.with_davit.unwrap_or(!is_handhole);
     let with_bolt_holes = input.with_bolt_holes.unwrap_or(true);
     let cut_opening = input.cut_opening.unwrap_or(false);
 
@@ -170,7 +175,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     + 1
             })
             .unwrap_or(1);
-        format!("M{n}")
+        if is_handhole { format!("H{n}") } else { format!("M{n}") }
     });
     control::progress(0.2, &format!("创建人孔 {tag}：{std_name} DN{dn:.0}"));
 

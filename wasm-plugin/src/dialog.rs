@@ -179,7 +179,7 @@ fn patch_nozzle(values: &Value, doc: Option<&Document>) -> Map<String, Value> {
 
     let with_flange = bool_val(values, "with_flange").unwrap_or(true);
     let flange_std = str_val(values, "flange_standard").unwrap_or("HG/T 20592-2009");
-    let is_class_std = flange_std.contains("20615");
+    let is_class_std = flange_std.contains("20615") || flange_std.contains("9124.2") || flange_std.contains("B16") || flange_std.contains("ASME");
     let cur_rating = str_val(values, "pressure_rating").unwrap_or(if is_class_std {
         "Class 150"
     } else {
@@ -224,7 +224,8 @@ fn patch_nozzle(values: &Value, doc: Option<&Document>) -> Map<String, Value> {
         let od = num_val(values, "pipe_od_mm")
             .or(std_od)
             .unwrap_or((dn + 14.0).max(21.3));
-        let fdims = catalog::flange_dims(flange_std, effective_rating, dn, od);
+        let ftype = str_val(values, "flange_type").unwrap_or("WN");
+        let fdims = catalog::flange_dims_by_type(flange_std, ftype, effective_rating, dn, od);
         out.insert(
             "with_flange".into(),
             json!({
@@ -739,7 +740,14 @@ fn patch_vertical_support(values: &Value, doc: Option<&Document>) -> Map<String,
             );
         } else {
             let hint = match stype {
-                "skirt" => format!("HG/T 20582 / NB/T 47041 裙座（DN{di:.0}），推荐与筒体外径齐平并配检查孔/排气孔"),
+                "skirt" => {
+                    let bspec = if di <= 1200.0 { "M24" } else if di <= 1800.0 { "M30" } else if di <= 2400.0 { "M36" } else { "M42" };
+                    if let Some(ch) = crate::process_rules_data::find_skirt_chair_dim(bspec) {
+                        format!("NB/T 47041 裙座（DN{di:.0}）：推荐地脚螺栓 {} · 座高 {:.0} · 底环厚 {:.0} · 筋板厚 {:.0} mm", ch.bolt_spec, ch.height_a_mm, ch.base_ring_ref_thk_mm, ch.rib_thickness_mm)
+                    } else {
+                        format!("HG/T 20582 / NB/T 47041 裙座（DN{di:.0}），推荐与筒体外径齐平并配检查孔/排气孔")
+                    }
+                }
                 "leg" => format!("NB/T 47065.2 腿式支座（DN{di:.0}），常用 3~4 腿配垫板"),
                 "bracket" => format!("NB/T 47065.4 支承式支座（DN{di:.0}），适用于立式小型设备"),
                 _ => format!("NB/T 47065.3 耳式支座（DN{di:.0}），A/B 型双筋板带螺栓孔"),

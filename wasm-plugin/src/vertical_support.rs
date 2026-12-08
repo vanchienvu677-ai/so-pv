@@ -294,8 +294,24 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         "skirt" => {
             let sk_len = input.skirt_length_mm.unwrap_or(2000.0);
             let sk_thk = input.skirt_thickness_mm.unwrap_or(t_shell.max(12.0));
-            let br_w = input.base_ring_width_mm.unwrap_or(180.0);
-            let br_t = input.base_ring_thickness_mm.unwrap_or(28.0);
+            let default_bolt_spec = if di <= 1200.0 {
+                "M24"
+            } else if di <= 1800.0 {
+                "M30"
+            } else if di <= 2400.0 {
+                "M36"
+            } else if di <= 3200.0 {
+                "M42"
+            } else {
+                "M48"
+            };
+            let chair = crate::process_rules_data::find_skirt_chair_dim(default_bolt_spec);
+            let br_w = input
+                .base_ring_width_mm
+                .unwrap_or_else(|| chair.map(|c| c.cap_width_d_mm).unwrap_or(180.0));
+            let br_t = input
+                .base_ring_thickness_mm
+                .unwrap_or_else(|| chair.map(|c| c.base_ring_ref_thk_mm).unwrap_or(28.0));
             let n_bolts = input.anchor_bolt_count.unwrap_or(12).clamp(4, 36);
             let dir = input
                 .direction
@@ -430,7 +446,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     cmd(
                         "solid.cylinder",
                         json!({
-                            "radius": 20.0,
+                            "radius": chair.map(|c| c.bolt_hole_d2_mm * 0.5).unwrap_or(20.0),
                             "height": chair_h + 40.0,
                             "base": [rib_x0 - 20.0, d[1] * r_bolt, d[2] * r_bolt],
                             "axis": [1.0, 0.0, 0.0],
@@ -443,8 +459,8 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                         &format!("Sk_SkirtRib_{comp_id}_{i}"),
                         r_out - 2.0,
                         r_br_out - 2.0,
-                        35.0,
-                        47.0,
+                        chair.map(|c| c.rib_clear_span_l3_mm * 0.5).unwrap_or(35.0),
+                        chair.map(|c| c.rib_clear_span_l3_mm * 0.5 + c.rib_thickness_mm).unwrap_or(47.0),
                         ang,
                         rib_x0,
                         chair_h - br_t,
@@ -491,6 +507,10 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             params.insert("base_ring_width_mm".into(), json!(br_w));
             params.insert("base_ring_thickness_mm".into(), json!(br_t));
             params.insert("anchor_bolt_count".into(), json!(n_bolts));
+            if let Some(ch) = chair {
+                params.insert("anchor_bolt_spec".into(), json!(ch.bolt_spec));
+                params.insert("chair_height_mm".into(), json!(ch.height_a_mm));
+            }
             params.insert("direction".into(), json!(dir));
             params.insert("with_access_hole".into(), json!(with_hole));
             params.insert("standard".into(), json!("NB/T 47065 / HG/T 20582"));
