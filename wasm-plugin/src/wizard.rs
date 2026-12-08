@@ -6,17 +6,22 @@
 //! - 正式执行补全双鞍座（左固定端 F + 右滑动端 S）、可选标准管口包（N1/N2/N3/M1）与技术特性表
 //!   （自动按 TSG 21-2016 图 A-1/A-2 完成容器类别推导）。
 
+use crate::accessory;
 use crate::craft::plugin::types::PluginError;
 use crate::error::invalid;
 use crate::geometry;
+use crate::internal;
 use crate::manhole;
 use crate::saddle;
 use crate::store;
 use crate::tech_spec;
+use crate::tube_bundle;
+use crate::vertical_support;
 use serde_json::{json, Value};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct HorizontalTankPlan {
+    pub vessel_preset: String, // horizontal_tank | vertical_vessel | packed_tower | bem_heat_exchanger
     pub vessel_tag: String,
     pub vessel_name: String,
     pub design_pressure_mpa: f64,
@@ -86,9 +91,26 @@ pub fn plan_horizontal_tank(params: &Value) -> Result<HorizontalTankPlan, Plugin
         ));
     }
 
+    let vessel_preset = str_or(params, "vessel_preset", "horizontal_tank").to_ascii_lowercase();
+    if !matches!(
+        vessel_preset.as_str(),
+        "horizontal_tank" | "vertical_vessel" | "packed_tower" | "bem_heat_exchanger"
+    ) {
+        return Err(invalid(
+            "vessel_preset",
+            "设备样板仅支持 horizontal_tank / vertical_vessel / packed_tower / bem_heat_exchanger",
+        ));
+    }
+    let default_name = match vessel_preset.as_str() {
+        "vertical_vessel" => "立式缓冲罐",
+        "packed_tower" => "填料塔器",
+        "bem_heat_exchanger" => "BEM 固定管板换热器",
+        _ => "卧式储罐",
+    };
     Ok(HorizontalTankPlan {
+        vessel_preset,
         vessel_tag: str_or(params, "vessel_tag", "V-101").to_string(),
-        vessel_name: str_or(params, "vessel_name", "卧式储罐").to_string(),
+        vessel_name: str_or(params, "vessel_name", default_name).to_string(),
         design_pressure_mpa,
         design_temp_c,
         medium_group: str_or(params, "medium_group", "second").to_string(),
@@ -168,30 +190,101 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
         }));
     }
 
-    // 4) 左固定端鞍座 + 右滑动端鞍座（NB/T 47065.1 查表）
-    let s_left = saddle::insert(&json!({
-        "parent_id": shell_id,
-        "saddle_type": plan.saddle_type,
-        "end_kind": "fixed",
-        "ref_end": "left_tl",
-        "a_mm": plan.saddle_a_mm,
-        "use_standard_table": true,
-        "with_wear_plate": true,
-        "material": plan.saddle_material,
-    }))?;
-    let s_right = saddle::insert(&json!({
-        "parent_id": shell_id,
-        "saddle_type": plan.saddle_type,
-        "end_kind": "sliding",
-        "ref_end": "right_tl",
-        "a_mm": plan.saddle_a_mm,
-        "use_standard_table": true,
-        "with_wear_plate": true,
-        "material": plan.saddle_material,
-    }))?;
-    for s in [&s_left, &s_right] {
-        if let Some(id) = s.get("id").and_then(|v| v.as_str()) {
-            created_ids.push(id.to_string());
+    // 4) 按设备样板配置支座与核心内件/附件
+    match plan.vessel_preset.as_str() {
+        "vertical_vessel" | "packed_tower" => {
+            let vs = vertical_support::insert(&json!({
+                "parent_id": shell_id,
+                "support_type": "skirt",
+                "skirt_length_mm": if plan.vessel_preset == "packed_tower" { 2200.0 } else { 1400.0 },
+                "direction": "-X",
+                "with_access_hole": true,
+                "material": plan.saddle_material,
+            }))?;
+            if let Some(id) = vs.get("id").and_then(|v| v.as_str()) {
+                created_ids.push(id.to_string());
+            }
+            if plan.vessel_preset == "packed_tower" {
+                let l = plan.shell_length_mm;
+                for (itype, ax) in [("packing_support", (l * 0.25).round()), ("demister", (l * 0.85).round())] {
+                    let it = internal::insert(&json!({
+                        "parent_id": shell_id,
+                        "internal_type": itype,
+                        "axial_pos_mm": ax,
+                        "axial_ref": "left_tl",
+                        "material": plan.material,
+                    }))?;
+                    if let Some(id) = it.get("id").and_then(|v| v.as_str()) {
+                        created_ids.push(id.to_string());
+                    }
+                }
+                let plat = accessory::insert(&json!({
+                    "parent_id": shell_id,
+                    "accessory_type": "platform",
+                    "angle_deg": 0.0,
+                    "axial_pos_mm": (l * 0.72).round(),
+                    "axial_ref": "left_tl",
+                    "platform_width_mm": 800.0,
+                    "platform_arc_deg": 180.0,
+                }))?;
+                if let Some(id) = plat.get("id").and_then(|v| v.as_str()) {
+                    created_ids.push(id.to_string());
+                }
+                let lad = accessory::insert(&json!({
+                    "parent_id": shell_id,
+                    "accessory_type": "ladder",
+                    "angle_deg": 90.0,
+                    "axial_pos_mm": 0.0,
+                    "axial_ref": "left_tl",
+                    "ladder_length_mm": (l * 0.72).clamp(1500.0, 12000.0).round(),
+                }))?;
+                if let Some(id) = lad.get("id").and_then(|v| v.as_str()) {
+                    created_ids.push(id.to_string());
+                }
+            }
+        }
+        _ => {
+            // 卧式储罐 / BEM 固定管板换热器：左固定端鞍座 + 右滑动端鞍座
+            let s_left = saddle::insert(&json!({
+                "parent_id": shell_id,
+                "saddle_type": plan.saddle_type,
+                "end_kind": "fixed",
+                "ref_end": "left_tl",
+                "a_mm": plan.saddle_a_mm,
+                "use_standard_table": true,
+                "with_wear_plate": true,
+                "material": plan.saddle_material,
+            }))?;
+            let s_right = saddle::insert(&json!({
+                "parent_id": shell_id,
+                "saddle_type": plan.saddle_type,
+                "end_kind": "sliding",
+                "ref_end": "right_tl",
+                "a_mm": plan.saddle_a_mm,
+                "use_standard_table": true,
+                "with_wear_plate": true,
+                "material": plan.saddle_material,
+            }))?;
+            for s in [&s_left, &s_right] {
+                if let Some(id) = s.get("id").and_then(|v| v.as_str()) {
+                    created_ids.push(id.to_string());
+                }
+            }
+            if plan.vessel_preset == "bem_heat_exchanger" {
+                let tb = tube_bundle::insert(&json!({
+                    "parent_id": shell_id,
+                    "tube_od_mm": 25.0,
+                    "tube_wall_mm": 2.5,
+                    "tube_pitch_mm": 32.0,
+                    "layout_pattern": "triangle_30",
+                    "tube_passes": 2,
+                    "baffle_count": 5,
+                    "material": plan.material,
+                }))?;
+                if let Some(id) = tb.get("id").and_then(|v| v.as_str()) {
+                    created_ids.push(id.to_string());
+                }
+            }
         }
     }
 

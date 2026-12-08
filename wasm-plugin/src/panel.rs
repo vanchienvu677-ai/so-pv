@@ -1314,6 +1314,8 @@ fn project(
         format!(" · {}", crate::tech_spec::category_label(&doc.tech_spec.vessel_category))
     };
 
+    push_receipts(doc, issue_count, &metrics, &mut data);
+
     let next_hint = next_step_hint(doc);
     data.push(text(
         "/status/message".into(),
@@ -1327,6 +1329,142 @@ fn project(
         ),
     ));
     data
+}
+
+/// 借鉴 vcad Fail-Closed Receipt 机制：每次面板投影自动实时重验 4 项工程校核凭证。
+fn push_receipts(
+    doc: &Document,
+    issue_count: usize,
+    metrics: &EngineeringMetrics,
+    data: &mut Vec<Datum>,
+) {
+    let mut rows: Vec<(&str, &str, String, String)> = Vec::with_capacity(4);
+
+    // 1) 几何与串联拓扑
+    let topo_ok = doc
+        .assembly()
+        .map(|a| topology::layout(&a.main_components).is_ok())
+        .unwrap_or(true);
+    if topo_ok && issue_count == 0 {
+        rows.push((
+            "r_topo",
+            "几何与拓扑",
+            "✅ 通过".into(),
+            format!("修订 r{} · 无孤儿/缺体异常", doc.data_revision),
+        ));
+    } else {
+        rows.push((
+            "r_topo",
+            "几何与拓扑",
+            "❌ 违背".into(),
+            format!("存在 {issue_count} 项模型异常或串联断开"),
+        ));
+    }
+
+    // 2) 干涉与规范筛查（纯只读解析包络法）
+    let rep = crate::interference::analyze(doc, &crate::interference::CheckOptions::default());
+    if rep.error_count > 0 {
+        rows.push((
+            "r_interf",
+            "干涉与规范",
+            "❌ 违背".into(),
+            format!("{} 项冲突 / {} 项告警（点「干涉」查明细）", rep.error_count, rep.warning_count),
+        ));
+    } else if rep.warning_count > 0 {
+        rows.push((
+            "r_interf",
+            "干涉与规范",
+            "⚠️ 告警".into(),
+            format!("0 冲突 · {} 项净距/PWHT 告警", rep.warning_count),
+        ));
+    } else {
+        rows.push((
+            "r_interf",
+            "干涉与规范",
+            "✅ 通过".into(),
+            format!("已核 {} 管口 / {} 焊缝 / {} 鞍座", rep.checked_nozzles, rep.checked_welds, rep.checked_saddles),
+        ));
+    }
+
+    // 3) TSG 21-2016 容器划类一致性（检测容积变化导致的凭证过期）
+    let saved_cat = doc.tech_spec.vessel_category.trim();
+    let max_p = doc
+        .tech_spec
+        .chambers
+        .iter()
+        .filter_map(|c| c.design_pressure_mpa)
+        .filter(|p| p.is_finite() && *p > 0.0)
+        .reduce(f64::max);
+    let mg = doc
+        .tech_spec
+        .chambers
+        .first()
+        .and_then(|c| c.medium_group.as_deref())
+        .unwrap_or("second");
+    if saved_cat.is_empty() || max_p.is_none() {
+        rows.push((
+            "r_tsg21",
+            "TSG 21 划类",
+            "⚠️ 待核定".into(),
+            "尚未填写设计压力或生成容器类别".into(),
+        ));
+    } else if let Some(p) = max_p {
+        let live_res = crate::tech_spec::classify_tsg21(mg, p, metrics.volume_m3.max(0.001));
+        if doc.tech_spec.vessel_category_source != "override" && live_res.category != saved_cat {
+            rows.push((
+                "r_tsg21",
+                "TSG 21 划类",
+                "⚠️ 已过期".into(),
+                format!("容积已变为 {:.2}m³，当前应为{}（请重核特性表）", metrics.volume_m3, live_res.label),
+            ));
+        } else {
+            rows.push((
+                "r_tsg21",
+                "TSG 21 划类",
+                "✅ 通过".into(),
+                format!("{} · p={p:.2} MPa · V={:.2} m³", crate::tech_spec::category_label(saved_cat), metrics.volume_m3),
+            ));
+        }
+    }
+
+    // 4) B-Rep 实测质量核对
+    let param_kg = estimate_metrics(doc).metal_kg;
+    if metrics.measured_bodies == 0 {
+        rows.push((
+            "r_mass",
+            "B-Rep 实测质量",
+            "⚠️ 待实测".into(),
+            format!("当前仅参数估算 {:.1} kg（点「刷新」实测）", param_kg),
+        ));
+    } else {
+        let delta_pct = if param_kg > 1e-6 {
+            ((metrics.metal_kg - param_kg) / param_kg * 100.0).abs()
+        } else {
+            0.0
+        };
+        if delta_pct <= 5.0 {
+            rows.push((
+                "r_mass",
+                "B-Rep 实测质量",
+                "✅ 通过".into(),
+                format!("实测 {:.1} kg vs 估算 {:.1} kg（偏差 {:.1}%）", metrics.metal_kg, param_kg, delta_pct),
+            ));
+        } else {
+            rows.push((
+                "r_mass",
+                "B-Rep 实测质量",
+                "⚠️ 需核对".into(),
+                format!("实测 {:.1} kg vs 估算 {:.1} kg（偏差 {:.1}% > 5%）", metrics.metal_kg, param_kg, delta_pct),
+            ));
+        }
+    }
+
+    for (idx, (rid, item, status, detail)) in rows.into_iter().enumerate() {
+        data.push(text(format!("/receipts/{idx}/id"), rid));
+        data.push(text(format!("/receipts/{idx}/item"), item));
+        data.push(text(format!("/receipts/{idx}/status"), status));
+        data.push(text(format!("/receipts/{idx}/detail"), detail));
+    }
 }
 
 fn next_step_hint(doc: &Document) -> &'static str {
@@ -1389,7 +1527,9 @@ pub fn form_target_for_row(doc: &Document, row_id: &str) -> Option<(&'static str
             "dished_head" => "insert-dished-head",
             _ => return None,
         };
-        return Some((entry, serde_json::Value::Object(c.params.clone())));
+        let mut p = c.params.clone();
+        p.insert("edit_id".to_string(), json!(c.id));
+        return Some((entry, serde_json::Value::Object(p)));
     }
     if let Some(t) = a.attachments.iter().find(|t| t.id == row_id) {
         let is_manhole = t
@@ -1416,6 +1556,7 @@ pub fn form_target_for_row(doc: &Document, row_id: &str) -> Option<(&'static str
             _ => return None,
         };
         let mut p = t.params.clone();
+        p.insert("edit_id".to_string(), json!(t.id));
         if let Some(ref pid) = t.parent_id {
             p.entry("parent_id".to_string()).or_insert_with(|| json!(pid));
         }
@@ -1492,6 +1633,8 @@ pub fn inspect(row_id: &str) -> Result<bool, PluginError> {
         }
     }
 
+    // 注意：inspect 仅由 read 入口 pv-inspect 调用，宿主禁止 read 入口写 user-storage，
+    // 因此这里不能记录 last_selected_row 偏好（该偏好的写入只能在 edit 入口进行）。
     if !found {
         push_detail(
             &mut data,

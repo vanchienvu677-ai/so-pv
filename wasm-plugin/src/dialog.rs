@@ -1128,9 +1128,17 @@ fn patch_cone(values: &Value, doc: Option<&Document>) -> Map<String, Value> {
     out
 }
 
+const ALL_MATERIALS: &[&str] = &[
+    "Q345R", "Q245R", "Q235B", "20", "Q355D", "16MnDR", "09MnNiDR",
+    "15CrMoR", "14Cr1MoR", "12Cr2Mo1R", "12Cr1MoVR", "08Ni3DR", "06Ni9DR",
+    "S30408", "S30403", "S31603", "S31608", "S32168", "S31008",
+    "S22053", "S25073", "N08810", "N06625", "N10276", "TA2", "TA10",
+    "RUBBER_LINED", "PTFE_LINED",
+];
+
 /// 纯函数分发器（便于无宿主单元测试）。
 pub fn patch_fields(entry: &str, values: &Value, doc: Option<&Document>) -> Value {
-    let map = match entry {
+    let mut map = match entry {
         "insert-head" | "insert-dished-head" | "insert-spherical-head" => {
             patch_head_common(values, doc, false)
         }
@@ -1150,6 +1158,15 @@ pub fn patch_fields(entry: &str, values: &Value, doc: Option<&Document>) -> Valu
         "pv-tech-spec" => patch_tech_spec(values, doc),
         _ => Map::new(),
     };
+    if entry.starts_with("insert-") && entry != "insert-repad" {
+        let mat_entry = map
+            .entry("material".to_string())
+            .or_insert_with(|| Value::Object(Map::new()));
+        if let Some(obj) = mat_entry.as_object_mut() {
+            obj.entry("choices".to_string())
+                .or_insert_with(|| json!(ALL_MATERIALS));
+        }
+    }
     Value::Object(map)
 }
 

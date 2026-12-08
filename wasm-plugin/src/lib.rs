@@ -36,6 +36,7 @@ mod panel;
 mod parent_resolve;
 mod parts_ext_data;
 mod process_rules_data;
+mod reconcile;
 mod repad;
 mod saddle;
 mod schema;
@@ -170,16 +171,23 @@ impl Guest for SoPv {
                 json!({ "ok": true })
             }
             "pv-inspect" => {
-                let row = p
+                let explicit_row = p
                     .get("row")
                     .or_else(|| p.get("id"))
                     .and_then(|v| v.as_str())
-                    .unwrap_or_default();
-                let open_form = p
-                    .get("open_form")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false);
-                let (found, form_opened) = panel::inspect_with_options(row, open_form)?;
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let (target_row, open_form) = match explicit_row {
+                    Some(r) => (
+                        r.to_string(),
+                        p.get("open_form").and_then(|v| v.as_bool()).unwrap_or(false),
+                    ),
+                    None => (
+                        store::pref_get_str("last_selected_row").unwrap_or_default(),
+                        true,
+                    ),
+                };
+                let (found, form_opened) = panel::inspect_with_options(&target_row, open_form)?;
                 json!({ "ok": true, "found": found, "form_opened": form_opened })
             }
             // 工作区进入钩子仅有 1,000,000 fuel / 1s 预算，走 refresh_fast 跳过 B-Rep 实测。
@@ -189,27 +197,27 @@ impl Guest for SoPv {
             }
             "pv-adopt" => adopt::scan()?,
             "pv-adopt-confirm" => adopt::confirm(&p)?,
-            "insert-shell" => geometry::with_rollback(|| geometry::insert_shell(&p))?,
-            "insert-head" => geometry::with_rollback(|| geometry::insert_head(&p))?,
-            "insert-cone" => geometry::with_rollback(|| cone::insert(&p))?,
+            "insert-shell" => geometry::with_rollback(|| reconcile::execute_insert("insert-shell", &p, geometry::insert_shell))?,
+            "insert-head" => geometry::with_rollback(|| reconcile::execute_insert("insert-head", &p, geometry::insert_head))?,
+            "insert-cone" => geometry::with_rollback(|| reconcile::execute_insert("insert-cone", &p, cone::insert))?,
             "insert-spherical-head" => {
-                geometry::with_rollback(|| geometry::insert_spherical_head(&p))?
+                geometry::with_rollback(|| reconcile::execute_insert("insert-spherical-head", &p, geometry::insert_spherical_head))?
             }
-            "insert-flat-head" => geometry::with_rollback(|| geometry::insert_flat_head(&p))?,
-            "insert-dished-head" => geometry::with_rollback(|| geometry::insert_dished_head(&p))?,
-            "insert-vessel-flange" => geometry::with_rollback(|| vessel_flange::insert(&p))?,
-            "insert-nozzle" => geometry::with_rollback(|| geometry::insert_nozzle(&p))?,
-            "insert-manhole" => geometry::with_rollback(|| manhole::insert(&p))?,
-            "insert-repad" => geometry::with_rollback(|| repad::insert(&p))?,
-            "insert-stiffener" => geometry::with_rollback(|| stiffener::insert(&p))?,
-            "insert-support" => geometry::with_rollback(|| saddle::insert(&p))?,
+            "insert-flat-head" => geometry::with_rollback(|| reconcile::execute_insert("insert-flat-head", &p, geometry::insert_flat_head))?,
+            "insert-dished-head" => geometry::with_rollback(|| reconcile::execute_insert("insert-dished-head", &p, geometry::insert_dished_head))?,
+            "insert-vessel-flange" => geometry::with_rollback(|| reconcile::execute_insert("insert-vessel-flange", &p, vessel_flange::insert))?,
+            "insert-nozzle" => geometry::with_rollback(|| reconcile::execute_insert("insert-nozzle", &p, geometry::insert_nozzle))?,
+            "insert-manhole" => geometry::with_rollback(|| reconcile::execute_insert("insert-manhole", &p, manhole::insert))?,
+            "insert-repad" => geometry::with_rollback(|| reconcile::execute_insert("insert-repad", &p, repad::insert))?,
+            "insert-stiffener" => geometry::with_rollback(|| reconcile::execute_insert("insert-stiffener", &p, stiffener::insert))?,
+            "insert-support" => geometry::with_rollback(|| reconcile::execute_insert("insert-support", &p, saddle::insert))?,
             "insert-vertical-support" => {
-                geometry::with_rollback(|| vertical_support::insert(&p))?
+                geometry::with_rollback(|| reconcile::execute_insert("insert-vertical-support", &p, vertical_support::insert))?
             }
-            "insert-coil" => geometry::with_rollback(|| coil::insert(&p))?,
-            "insert-tube-bundle" => geometry::with_rollback(|| tube_bundle::insert(&p))?,
-            "insert-internal" => geometry::with_rollback(|| internal::insert(&p))?,
-            "insert-accessory" => geometry::with_rollback(|| accessory::insert(&p))?,
+            "insert-coil" => geometry::with_rollback(|| reconcile::execute_insert("insert-coil", &p, coil::insert))?,
+            "insert-tube-bundle" => geometry::with_rollback(|| reconcile::execute_insert("insert-tube-bundle", &p, tube_bundle::insert))?,
+            "insert-internal" => geometry::with_rollback(|| reconcile::execute_insert("insert-internal", &p, internal::insert))?,
+            "insert-accessory" => geometry::with_rollback(|| reconcile::execute_insert("insert-accessory", &p, accessory::insert))?,
             "pv-sync" => geometry::with_rollback(|| geometry::sync_layout(&p))?,
             other => {
                 return Err(error::invalid("entry", format!("未知入口 {other}")));

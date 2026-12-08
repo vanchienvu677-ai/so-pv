@@ -24,6 +24,11 @@
             "icon": "icons/pv-tech-spec.svg"
           },
           {
+            "label": "编辑选中",
+            "entry": "pv-inspect",
+            "icon": "icons/pv-edit.svg"
+          },
+          {
             "label": "重排",
             "entry": "pv-sync",
             "icon": "icons/pv-sync.svg"
@@ -358,7 +363,9 @@
         "group": [
           4,
           12,
-          14
+          14,
+          17,
+          18
         ]
       }
     },
@@ -375,6 +382,39 @@
     {
       "widget": {
         "text": "焊缝清单"
+      }
+    },
+    {
+      "widget": {
+        "text": "校核凭证（Fail-Closed Receipt · 每次建模自动重验）"
+      }
+    },
+    {
+      "widget": {
+        "table": {
+          "bind": "/receipts",
+          "row_id": "id",
+          "columns": [
+            {
+              "key": "item",
+              "label": "校核项",
+              "unit": null
+            },
+            {
+              "key": "status",
+              "label": "状态",
+              "unit": null
+            },
+            {
+              "key": "detail",
+              "label": "依据与说明",
+              "unit": null
+            }
+          ],
+          "select": "none",
+          "on_select": null,
+          "on_edit": null
+        }
       }
     }
   ]
