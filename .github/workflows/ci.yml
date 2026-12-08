@@ -46,8 +46,10 @@ jobs:
           CLI_VERSION=0.58.1
           curl -fsSL -o solidcraft-cli.tar.gz "https://github.com/tangency-labs/solidcraft/releases/download/v${CLI_VERSION}/solidcraft-cli-${CLI_VERSION}-linux-x86_64.tar.gz"
           tar -xzf solidcraft-cli.tar.gz
+          ls -la "$PWD/solidcraft-${CLI_VERSION}-linux-x86_64"
           echo "$PWD/solidcraft-${CLI_VERSION}-linux-x86_64" >> "$GITHUB_PATH"
           export PATH="$PWD/solidcraft-${CLI_VERSION}-linux-x86_64:$PATH"
+          command -v solidcraft-cli || true
           solidcraft-cli --version
 
       - name: 执行 build.sh（wasm32 编译 → component 组件化 → plugin check/test）
