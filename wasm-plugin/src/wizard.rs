@@ -148,13 +148,28 @@ fn insert_head_by_type(plan: &HorizontalTankPlan, direction: &str) -> Result<Val
     }
 }
 
-/// `pv-wizard-horizontal-tank` 运行时入口：一键生成卧式双鞍座储罐。
+/// `pv-wizard-horizontal-tank` 运行时入口：一键生成卧式储罐 / 立式容器 / 填料塔器 / BEM 换热器。
 pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
     let plan = plan_horizontal_tank(params)?;
     let preview = store::is_preview();
+    let is_vertical = matches!(plan.vessel_preset.as_str(), "vertical_vessel" | "packed_tower");
 
-    // 1) 左封头 (-X)
+    if !preview {
+        let mut doc = store::open(None)?;
+        doc.assembly_mut().orientation = if is_vertical { "vertical" } else { "horizontal" }.into();
+        let _ = store::save(&mut doc);
+    }
+
+    let mut created_bodies: Vec<String> = Vec::new();
+    let mut push_body = |v: &Value| {
+        if let Some(b) = v.get("body").and_then(|x| x.as_str()).filter(|s| !s.is_empty()) {
+            created_bodies.push(b.to_string());
+        }
+    };
+
+    // 1) 左/下封头 (-X)
     let left_head = insert_head_by_type(&plan, "-X")?;
+    push_body(&left_head);
     // 2) 筒节
     let shell = geometry::insert_shell(&json!({
         "diameter_basis": "ID",
@@ -164,13 +179,15 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
         "longitudinal_seam_angle_deg": 45.0,
         "material": plan.material,
     }))?;
+    push_body(&shell);
     let shell_id = shell
         .get("id")
         .and_then(|v| v.as_str())
         .unwrap_or("shell_1")
         .to_string();
-    // 3) 右封头 (+X)
+    // 3) 右/上封头 (+X)
     let right_head = insert_head_by_type(&plan, "+X")?;
+    push_body(&right_head);
 
     let mut created_ids = vec![
         left_head.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string(),
@@ -178,13 +195,25 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
         right_head.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string(),
     ];
 
-    // 实时预览模式只生成主体包络（左封头 + 筒节 + 右封头），确保 300 ms 防抖流畅
+    // 实时预览模式只生成主体包络（封头 + 筒节 + 封头），立式样板同步立起沿 +Z 预览
     if preview {
+        if is_vertical && !created_bodies.is_empty() {
+            let _ = store::cmd(
+                "solid.move",
+                json!({
+                    "bodies": created_bodies,
+                    "origin": [0.0, 0.0, 0.0],
+                    "axis": [0.0, 1.0, 0.0],
+                    "angle": -90.0,
+                }),
+            );
+        }
         return Ok(json!({
             "ok": true,
             "preview": true,
             "vessel_tag": plan.vessel_tag,
             "shell_id": shell_id,
+            "orientation": if is_vertical { "vertical" } else { "horizontal" },
             "components_created": created_ids.len(),
             "created_ids": created_ids,
         }));
@@ -201,6 +230,7 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
                 "with_access_hole": true,
                 "material": plan.saddle_material,
             }))?;
+            push_body(&vs);
             if let Some(id) = vs.get("id").and_then(|v| v.as_str()) {
                 created_ids.push(id.to_string());
             }
@@ -214,6 +244,7 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
                         "axial_ref": "left_tl",
                         "material": plan.material,
                     }))?;
+                    push_body(&it);
                     if let Some(id) = it.get("id").and_then(|v| v.as_str()) {
                         created_ids.push(id.to_string());
                     }
@@ -227,6 +258,7 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
                     "platform_width_mm": 800.0,
                     "platform_arc_deg": 180.0,
                 }))?;
+                push_body(&plat);
                 if let Some(id) = plat.get("id").and_then(|v| v.as_str()) {
                     created_ids.push(id.to_string());
                 }
@@ -238,6 +270,7 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
                     "axial_ref": "left_tl",
                     "ladder_length_mm": (l * 0.72).clamp(1500.0, 12000.0).round(),
                 }))?;
+                push_body(&lad);
                 if let Some(id) = lad.get("id").and_then(|v| v.as_str()) {
                     created_ids.push(id.to_string());
                 }
@@ -266,6 +299,7 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
                 "material": plan.saddle_material,
             }))?;
             for s in [&s_left, &s_right] {
+                push_body(s);
                 if let Some(id) = s.get("id").and_then(|v| v.as_str()) {
                     created_ids.push(id.to_string());
                 }
@@ -281,6 +315,7 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
                     "baffle_count": 5,
                     "material": plan.material,
                 }))?;
+                push_body(&tb);
                 if let Some(id) = tb.get("id").and_then(|v| v.as_str()) {
                     created_ids.push(id.to_string());
                 }
@@ -313,6 +348,7 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
                 "with_bolt_holes": plan.with_bolt_holes,
                 "material": plan.material,
             }))?;
+            push_body(&n);
             if let Some(id) = n.get("id").and_then(|v| v.as_str()) {
                 created_ids.push(id.to_string());
             }
@@ -332,10 +368,24 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
                 "with_bolt_holes": plan.with_bolt_holes,
                 "material": plan.material,
             }))?;
+            push_body(&mh);
             if let Some(id) = mh.get("id").and_then(|v| v.as_str()) {
                 created_ids.push(id.to_string());
             }
         }
+    }
+
+    // 立式样板：将整机全部实体一次性绕世界原点 Y 轴旋转 -90°（+X → +Z 竖直立起）
+    if is_vertical && !created_bodies.is_empty() {
+        let _ = store::cmd(
+            "solid.move",
+            json!({
+                "bodies": created_bodies,
+                "origin": [0.0, 0.0, 0.0],
+                "axis": [0.0, 1.0, 0.0],
+                "angle": -90.0,
+            }),
+        );
     }
 
     // 6) 写入技术特性表并自动推导 TSG 21-2016 容器类别
@@ -356,6 +406,7 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
         "preview": false,
         "vessel_tag": plan.vessel_tag,
         "vessel_name": plan.vessel_name,
+        "orientation": if is_vertical { "vertical" } else { "horizontal" },
         "shell_id": shell_id,
         "saddle_a_mm": plan.saddle_a_mm,
         "vessel_category": ts_reply.get("vessel_category").cloned().unwrap_or(Value::Null),
