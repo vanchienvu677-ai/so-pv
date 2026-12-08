@@ -51,6 +51,45 @@ struct AccessoryInput {
     if_revision: Option<u64>,
 }
 
+fn cut_bolt_ring(
+    body: &str,
+    center: [f64; 3],
+    axis: [f64; 3],
+    u_vec: [f64; 3],
+    v_vec: [f64; 3],
+    bolt_circle_r: f64,
+    hole_r: f64,
+    count: usize,
+    cut_height: f64,
+) -> Result<(), PluginError> {
+    let n = count.max(4);
+    let base_off = [
+        center[0] - axis[0] * 4.0,
+        center[1] - axis[1] * 4.0,
+        center[2] - axis[2] * 4.0,
+    ];
+    for i in 0..n {
+        let th = 2.0 * PI * (i as f64 + 0.5) / (n as f64);
+        let hb = [
+            base_off[0] + bolt_circle_r * (th.cos() * u_vec[0] + th.sin() * v_vec[0]),
+            base_off[1] + bolt_circle_r * (th.cos() * u_vec[1] + th.sin() * v_vec[1]),
+            base_off[2] + bolt_circle_r * (th.cos() * u_vec[2] + th.sin() * v_vec[2]),
+        ];
+        cmd(
+            "solid.cylinder",
+            json!({
+                "radius": hole_r,
+                "height": cut_height + 8.0,
+                "base": hb,
+                "axis": axis,
+                "operation": "cut",
+                "targets": [body],
+            }),
+        )?;
+    }
+    Ok(())
+}
+
 fn extrude_radial_plate(
     sk_name: &str,
     r_in: f64,
@@ -480,6 +519,9 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     "touching": "one_body",
                     "keep_tools": false,
                 }))?;
+                // 液位计上下配对法兰均布 4×Ø14 螺栓孔（K=65）
+                cut_bolt_ring(&bname, [x1, d[1] * (r_out + 110.0), d[2] * (r_out + 110.0)], d, u, v, 32.5, 7.0, 4, 14.0)?;
+                cut_bolt_ring(&bname, [x2, d[1] * (r_out + 110.0), d[2] * (r_out + 110.0)], d, u, v, 32.5, 7.0, 4, 14.0)?;
             }
             params.insert("dn".into(), json!(dn));
             params.insert("center_distance_mm".into(), json!(cdist));
@@ -556,6 +598,12 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     "operation": "join",
                     "keep_tools": false,
                 }))?;
+                let n_in = if sv.inlet_dn_mm >= 100 { 8 } else { 4 };
+                let hr_in = if sv.inlet_dn_mm >= 50 { 9.0 } else { 7.0 };
+                cut_bolt_ring(&bname, mount_base, d, u, v, flg_in_r * 0.76, hr_in, n_in, 20.0)?;
+                let n_out = if sv.outlet_dn_mm >= 100 { 8 } else { 4 };
+                let hr_out = if sv.outlet_dn_mm >= 50 { 9.0 } else { 7.0 };
+                cut_bolt_ring(&bname, out_end, u, d, v, flg_out_r * 0.76, hr_out, n_out, 20.0)?;
             }
             params.insert("standard".into(), json!(sv.standard));
             params.insert("dn".into(), json!(sv.inlet_dn_mm));
@@ -605,6 +653,12 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     "operation": "join",
                     "keep_tools": false,
                 }))?;
+                let n_b = if rec.dn_mm >= 100 { 8 } else { 4 };
+                let hr_b = if rec.dn_mm >= 50 { 9.0 } else { 7.0 };
+                cut_bolt_ring(&bname, mount_base, d, u, v, flg_r * 0.78, hr_b, n_b, 22.0)?;
+                if !is_br {
+                    cut_bolt_ring(&bname, pt(rec.total_height_mm - 22.0), d, u, v, flg_r * 0.78, hr_b, n_b, 22.0)?;
+                }
             }
             params.insert("standard".into(), json!(rec.standard));
             params.insert("dn".into(), json!(rec.dn_mm));

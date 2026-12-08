@@ -129,7 +129,7 @@ pub fn plan_horizontal_tank(params: &Value) -> Result<HorizontalTankPlan, Plugin
         with_bolt_holes: params
             .get("with_bolt_holes")
             .and_then(|v| v.as_bool())
-            .unwrap_or(false),
+            .unwrap_or(true),
     })
 }
 
