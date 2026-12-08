@@ -2376,8 +2376,8 @@ mod lookup_tests {
 
         // 大口径容器法兰 DN2400~DN3000 + ASME B16.47 DN800 + GB/T 9124.2 + PL/SO/SW
         assert_eq!(vessel_flange_dims("NB/T 47023-2012", 1.6, 3000.0).unwrap().od_mm, 3490.0);
-        // NB/T 47022 乙型平焊为有限档位系列（见 vessel_flange.rs 文档头 DN300~2000），
-        // 系列内命中即可，超系列（如 DN2600@PN1.0）应返回 None 而非外推值
+        // NB/T 47022 乙型平焊为有限档位系列（档位以实现表为准），
+        // 系列内命中即可，未收录档位（如 DN2600@PN1.0）应返回 None 而非外推值
         assert!(vessel_flange_dims("NB/T 47022-2012", 1.0, 1500.0).is_some());
         assert!(vessel_flange_dims("NB/T 47022-2012", 1.0, 2600.0).is_none());
         let b47 = flange_dims("GB/T 9124.2-2019", "Class 300", 800.0, 813.0);
