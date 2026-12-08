@@ -1314,10 +1314,11 @@ fn project(
         format!(" · {}", crate::tech_spec::category_label(&doc.tech_spec.vessel_category))
     };
 
+    let next_hint = next_step_hint(doc);
     data.push(text(
         "/status/message".into(),
         format!(
-            "{} · {}{cat_note} · 总长 {:.0}mm · {:.2}m³ · {:.1}kg{measure_note} · {issue_note}{unmanaged_note}",
+            "{} · {}{cat_note} · 总长 {:.0}mm · {:.2}m³ · {:.1}kg{measure_note} · {issue_note}{unmanaged_note} · {next_hint}",
             doc.tech_spec.vessel_name,
             doc.tech_spec.design_code,
             metrics.total_length_mm,
@@ -1326,6 +1327,43 @@ fn project(
         ),
     ));
     data
+}
+
+fn next_step_hint(doc: &Document) -> &'static str {
+    let Some(a) = doc.assembly() else {
+        return "下一步：点「筒节」或「卧式储罐向导」开始建模";
+    };
+    if a.main_components.is_empty() {
+        return "下一步：点「筒节」或「卧式储罐向导」开始建模";
+    }
+    let head_count = a
+        .main_components
+        .iter()
+        .filter(|c| {
+            matches!(
+                c.kind.as_str(),
+                "elliptical_head" | "spherical_head" | "dished_head" | "flat_head"
+            )
+        })
+        .count();
+    if head_count < 2 {
+        return "下一步：补齐左右/上下封头";
+    }
+    let has_support = a
+        .attachments
+        .iter()
+        .any(|t| matches!(t.kind.as_str(), "saddle" | "vertical_support"));
+    if !has_support {
+        return "下一步：安装支座落地";
+    }
+    if doc.tech_spec.chambers.is_empty() {
+        return "下一步：填写「技术特性表」确定压力等级与划类";
+    }
+    let has_nozzle = a.attachments.iter().any(|t| t.kind == "nozzle_manhole");
+    if !has_nozzle {
+        return "下一步：开管口/人孔或添加附件";
+    }
+    "下一步：运行「模型自检 / 干涉」并导出 BOM"
 }
 
 /// 将结构树中选中的行映射为其所属建模/特性表入口与预填参数，供 `forms@0.1` 打开原生表单。

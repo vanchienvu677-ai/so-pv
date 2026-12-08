@@ -24,6 +24,8 @@ struct SaddleInput {
     end_kind: Option<String>,
     #[serde(default)]
     ref_end: Option<String>,
+    #[serde(default)]
+    pair_symmetric: Option<bool>,
     a_mm: f64,
     #[serde(default)]
     wrap_angle_deg: Option<f64>,
@@ -309,158 +311,164 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         ));
     }
 
-    let x_center = resolve_axial_x(&slot, &ref_end, input.a_mm, "父筒节")?;
+    let pair_mode = input.pair_symmetric.unwrap_or(false);
+    let specs: Vec<(&str, &str)> = if pair_mode {
+        vec![("left_tl", "fixed"), ("right_tl", "sliding")]
+    } else {
+        vec![(ref_end.as_str(), end_kind.as_str())]
+    };
 
-    let id = doc.next_id("saddle");
-    control::progress(
-        0.15,
-        &format!(
-            "创建鞍座 {id}：{} {} A={:.0}",
-            saddle_type, end_kind, input.a_mm
-        ),
-    );
-
-    let (comp_id, comp_name, body) = create_component(&format!("SADDLE_{saddle_type}"))?;
-
-    // 1) 底板
-    let sk_base = format!("Sk_SaddleBase_{comp_id}");
-    sketch_polygon(&sk_base, &base_profile(center_h, base_t, base_w))?;
-    extrude(&sk_base, width, 0.0, "new", &body)?;
-
-    // 2) 两块腹板：薄板贴支座两端，弧顶略探入弧板 1 mm
-    let web_radius = r_arc_in + 1.0;
-    let web_pts = web_profile(web_radius, half, bottom_half, bottom_y - 2.0);
-    let sk_web_l = format!("Sk_SaddleWebL_{comp_id}");
-    sketch_polygon(&sk_web_l, &web_pts)?;
-    extrude(&sk_web_l, web_t, 0.0, "join", &body)?;
-    let sk_web_r = format!("Sk_SaddleWebR_{comp_id}");
-    sketch_polygon(&sk_web_r, &web_pts)?;
-    extrude(&sk_web_r, web_t, width - web_t, "join", &body)?;
-
-    // 3) 弧板：环形扇区，沿 +X 拉伸一个支座宽度
-    let sk_arc = format!("Sk_SaddleArc_{comp_id}");
-    sketch_polygon(&sk_arc, &band_profile(r_arc_in, r_arc_out, half))?;
-    extrude(&sk_arc, width, 0.0, "join", &body)?;
-
-    // 4) 纵向筋板（NB/T 47065.1-2018：4 筋或 6 筋，夹在两腹板之间）
-    if !store::is_preview() {
-        let rib_n = std_dims.rib_count.max(2) as usize;
-        let rib_t = std_dims.rib_thk_mm;
-        let rib_span_x = (width - 2.0 * web_t + 2.0).max(20.0);
-        let rib_x0 = web_t - 1.0;
-        let span_y = bottom_half * 1.65;
-        for i in 0..rib_n {
-            let z_c = if rib_n == 1 {
-                0.0
-            } else {
-                -span_y * 0.5 + span_y * (i as f64) / ((rib_n - 1) as f64)
-            };
-            let y_top = -((r_arc_in * r_arc_in - z_c * z_c).max(100.0).sqrt()) + 2.0;
-            let y_bot = bottom_y - 2.0;
-            if y_top > y_bot + 20.0 {
-                let sk_rib = format!("Sk_SaddleRib_{comp_id}_{i}");
-                sketch_polygon(
-                    &sk_rib,
-                    &[
-                        [y_bot, z_c - rib_t / 2.0],
-                        [y_bot, z_c + rib_t / 2.0],
-                        [y_top, z_c + rib_t / 2.0],
-                        [y_top, z_c - rib_t / 2.0],
-                    ],
-                )?;
-                extrude(&sk_rib, rib_span_x, rib_x0, "join", &body)?;
-            }
-        }
-
-        // 5) 底板地脚螺栓孔（2孔或4孔）
-        let bolt_r = std_dims.bolt_hole_mm / 2.0;
-        let z_off = (std_dims.bolt_pitch_mm / 2.0).min(base_w / 2.0 - 25.0);
-        let x_offsets: Vec<f64> = if std_dims.bolt_x_pitch_mm > 1.0 {
-            let xo = (std_dims.bolt_x_pitch_mm / 2.0).min(width / 2.0 - 25.0);
-            vec![width / 2.0 - xo, width / 2.0 + xo]
-        } else {
-            vec![width / 2.0]
-        };
-        for &bx in &x_offsets {
-            for &bz in &[-z_off, z_off] {
-                cmd(
-                    "solid.cylinder",
-                    json!({
-                        "radius": bolt_r,
-                        "height": base_t + 20.0,
-                        "base": [bx, -center_h - 10.0, bz],
-                        "axis": [0.0, 1.0, 0.0],
-                        "operation": "cut",
-                        "targets": [body],
-                    }),
-                )?;
-            }
-        }
-    }
-
-    // 6) 耐磨板：同轴带，内径 = 筒体外径，宽 b4、包角 +12°
-    if with_wear {
-        let wear_w = if use_std { std_dims.wear_width_mm.max(width + 20.0) } else { width + 20.0 };
-        let wear_off = (width - wear_w) / 2.0;
-        let sk_wear = format!("Sk_SaddleWear_{comp_id}");
-        sketch_polygon(&sk_wear, &band_profile(r_od, r_od + wear_t, half + 6.0))?;
-        extrude(&sk_wear, wear_w, wear_off, "join", &body)?;
-    }
-
-    control::progress(0.85, "支座就位");
-    let dx = x_center - width / 2.0;
-    cmd(
-        "solid.move",
-        json!({ "bodies": [body], "translate": [dx, 0.0, 0.0] }),
-    )?;
-    track_move(&body, dx);
     let preview = store::is_preview();
-    if !preview {
-        cmd(
-            "material.assign",
-            json!({ "bodies": [body], "material": host_material }),
-        )?;
-    }
-
-    let mut params = Map::new();
-    params.insert("saddle_type".into(), json!(saddle_type));
-    params.insert("end_kind".into(), json!(end_kind));
-    params.insert("ref_end".into(), json!(ref_end));
-    params.insert("a_mm".into(), json!(input.a_mm));
-    // 拓扑重排（pv-sync）按这两个键推导目标 X，与插管口一致。
-    params.insert("axial_ref".into(), json!(ref_end));
-    params.insert("axial_pos_mm".into(), json!(input.a_mm));
-    params.insert("wrap_angle_deg".into(), json!(wrap));
-    params.insert("center_height_mm".into(), json!(center_h));
-    params.insert(
-        "center_height_ref".into(),
-        json!("base_bottom_to_shell_center_line"),
-    );
-    params.insert("saddle_width_mm".into(), json!(width));
-    params.insert("web_thickness_mm".into(), json!(web_t));
-    params.insert("arc_plate_thickness_mm".into(), json!(arc_t));
-    params.insert("base_plate_thickness_mm".into(), json!(base_t));
-    params.insert("base_width_mm".into(), json!(base_w));
-    params.insert("with_wear_plate".into(), json!(with_wear));
-    params.insert("wear_plate".into(), json!(with_wear));
-    params.insert("wear_plate_thickness_mm".into(), json!(wear_t));
-    params.insert("shell_od_mm".into(), json!(2.0 * r_od));
-    params.insert("material".into(), json!(grade));
-    params.insert("body".into(), json!(body));
-    params.insert("component_name".into(), json!(comp_name));
-    params.insert("abs_x_mm".into(), json!(x_center));
-    params.insert("rib_count".into(), json!(std_dims.rib_count));
-    params.insert("bolt_hole_mm".into(), json!(std_dims.bolt_hole_mm));
     let rep = if use_std { "standard_nb_t_47065_1" } else { "custom" };
-    params.insert("representation".into(), json!(rep));
-    params.insert(
-        "standard_ref".into(),
-        json!("NB/T 47065.1-2018"),
-    );
+    let mut created_ids = Vec::with_capacity(specs.len());
+    let mut first_id = String::new();
+    let mut first_comp = String::new();
+    let mut first_body = String::new();
+    let mut first_x = 0.0_f64;
 
-    {
-        let assembly = doc.assembly_mut();
-        assembly.attachments.push(Attachment {
+    for (idx, (cur_ref, cur_end)) in specs.iter().enumerate() {
+        let x_center = resolve_axial_x(&slot, cur_ref, input.a_mm, "父筒节")?;
+        let id = doc.next_id("saddle");
+        control::progress(
+            (0.15 + 0.35 * (idx as f64)) as f32,
+            &format!(
+                "创建鞍座 {id}：{} {} A={:.0}",
+                saddle_type, cur_end, input.a_mm
+            ),
+        );
+
+        let (comp_id, comp_name, body) = create_component(&format!("SADDLE_{saddle_type}"))?;
+
+        // 1) 底板
+        let sk_base = format!("Sk_SaddleBase_{comp_id}");
+        sketch_polygon(&sk_base, &base_profile(center_h, base_t, base_w))?;
+        extrude(&sk_base, width, 0.0, "new", &body)?;
+
+        // 2) 两块腹板：薄板贴支座两端，弧顶略探入弧板 1 mm
+        let web_radius = r_arc_in + 1.0;
+        let web_pts = web_profile(web_radius, half, bottom_half, bottom_y - 2.0);
+        let sk_web_l = format!("Sk_SaddleWebL_{comp_id}");
+        sketch_polygon(&sk_web_l, &web_pts)?;
+        extrude(&sk_web_l, web_t, 0.0, "join", &body)?;
+        let sk_web_r = format!("Sk_SaddleWebR_{comp_id}");
+        sketch_polygon(&sk_web_r, &web_pts)?;
+        extrude(&sk_web_r, web_t, width - web_t, "join", &body)?;
+
+        // 3) 弧板：环形扇区，沿 +X 拉伸一个支座宽度
+        let sk_arc = format!("Sk_SaddleArc_{comp_id}");
+        sketch_polygon(&sk_arc, &band_profile(r_arc_in, r_arc_out, half))?;
+        extrude(&sk_arc, width, 0.0, "join", &body)?;
+
+        // 4) 纵向筋板（NB/T 47065.1-2018：4 筋或 6 筋，夹在两腹板之间）
+        if !preview {
+            let rib_n = std_dims.rib_count.max(2) as usize;
+            let rib_t = std_dims.rib_thk_mm;
+            let rib_span_x = (width - 2.0 * web_t + 2.0).max(20.0);
+            let rib_x0 = web_t - 1.0;
+            let span_y = bottom_half * 1.65;
+            for i in 0..rib_n {
+                let z_c = if rib_n == 1 {
+                    0.0
+                } else {
+                    -span_y * 0.5 + span_y * (i as f64) / ((rib_n - 1) as f64)
+                };
+                let y_top = -((r_arc_in * r_arc_in - z_c * z_c).max(100.0).sqrt()) + 2.0;
+                let y_bot = bottom_y - 2.0;
+                if y_top > y_bot + 20.0 {
+                    let sk_rib = format!("Sk_SaddleRib_{comp_id}_{i}");
+                    sketch_polygon(
+                        &sk_rib,
+                        &[
+                            [y_bot, z_c - rib_t / 2.0],
+                            [y_bot, z_c + rib_t / 2.0],
+                            [y_top, z_c + rib_t / 2.0],
+                            [y_top, z_c - rib_t / 2.0],
+                        ],
+                    )?;
+                    extrude(&sk_rib, rib_span_x, rib_x0, "join", &body)?;
+                }
+            }
+
+            // 5) 底板地脚螺栓孔（2孔或4孔）
+            let bolt_r = std_dims.bolt_hole_mm / 2.0;
+            let z_off = (std_dims.bolt_pitch_mm / 2.0).min(base_w / 2.0 - 25.0);
+            let x_offsets: Vec<f64> = if std_dims.bolt_x_pitch_mm > 1.0 {
+                let xo = (std_dims.bolt_x_pitch_mm / 2.0).min(width / 2.0 - 25.0);
+                vec![width / 2.0 - xo, width / 2.0 + xo]
+            } else {
+                vec![width / 2.0]
+            };
+            for &bx in &x_offsets {
+                for &bz in &[-z_off, z_off] {
+                    cmd(
+                        "solid.cylinder",
+                        json!({
+                            "radius": bolt_r,
+                            "height": base_t + 20.0,
+                            "base": [bx, -center_h - 10.0, bz],
+                            "axis": [0.0, 1.0, 0.0],
+                            "operation": "cut",
+                            "targets": [body],
+                        }),
+                    )?;
+                }
+            }
+        }
+
+        // 6) 耐磨板：同轴带，内径 = 筒体外径，宽 b4、包角 +12°
+        if with_wear {
+            let wear_w = if use_std { std_dims.wear_width_mm.max(width + 20.0) } else { width + 20.0 };
+            let wear_off = (width - wear_w) / 2.0;
+            let sk_wear = format!("Sk_SaddleWear_{comp_id}");
+            sketch_polygon(&sk_wear, &band_profile(r_od, r_od + wear_t, half + 6.0))?;
+            extrude(&sk_wear, wear_w, wear_off, "join", &body)?;
+        }
+
+        let dx = x_center - width / 2.0;
+        cmd(
+            "solid.move",
+            json!({ "bodies": [body], "translate": [dx, 0.0, 0.0] }),
+        )?;
+        track_move(&body, dx);
+        if !preview {
+            cmd(
+                "material.assign",
+                json!({ "bodies": [body], "material": host_material }),
+            )?;
+        }
+
+        let mut params = Map::new();
+        params.insert("saddle_type".into(), json!(saddle_type));
+        params.insert("end_kind".into(), json!(cur_end));
+        params.insert("ref_end".into(), json!(cur_ref));
+        params.insert("a_mm".into(), json!(input.a_mm));
+        params.insert("axial_ref".into(), json!(cur_ref));
+        params.insert("axial_pos_mm".into(), json!(input.a_mm));
+        params.insert("wrap_angle_deg".into(), json!(wrap));
+        params.insert("center_height_mm".into(), json!(center_h));
+        params.insert(
+            "center_height_ref".into(),
+            json!("base_bottom_to_shell_center_line"),
+        );
+        params.insert("saddle_width_mm".into(), json!(width));
+        params.insert("web_thickness_mm".into(), json!(web_t));
+        params.insert("arc_plate_thickness_mm".into(), json!(arc_t));
+        params.insert("base_plate_thickness_mm".into(), json!(base_t));
+        params.insert("base_width_mm".into(), json!(base_w));
+        params.insert("with_wear_plate".into(), json!(with_wear));
+        params.insert("wear_plate".into(), json!(with_wear));
+        params.insert("wear_plate_thickness_mm".into(), json!(wear_t));
+        params.insert("shell_od_mm".into(), json!(2.0 * r_od));
+        params.insert("material".into(), json!(grade));
+        params.insert("body".into(), json!(body));
+        params.insert("component_name".into(), json!(comp_name));
+        params.insert("abs_x_mm".into(), json!(x_center));
+        params.insert("rib_count".into(), json!(std_dims.rib_count));
+        params.insert("bolt_hole_mm".into(), json!(std_dims.bolt_hole_mm));
+        params.insert("representation".into(), json!(rep));
+        params.insert("standard_ref".into(), json!("NB/T 47065.1-2018"));
+
+        doc.assembly_mut().attachments.push(Attachment {
             id: id.clone(),
             kind: "saddle".into(),
             parent_id: Some(input.parent_id.clone()),
@@ -468,6 +476,13 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             params,
             extra: Map::new(),
         });
+        if idx == 0 {
+            first_id = id.clone();
+            first_comp = comp_name;
+            first_body = body;
+            first_x = x_center;
+        }
+        created_ids.push(id);
     }
 
     let (revision, _) = store::commit_or_preview(&mut doc)?;
@@ -475,11 +490,13 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         "ok": true,
         "preview": preview,
         "kind": "saddle",
-        "id": id,
+        "id": first_id,
+        "ids": created_ids,
+        "paired": pair_mode,
         "parent_id": input.parent_id,
-        "component": comp_name,
-        "body": body,
-        "x_mm": x_center,
+        "component": first_comp,
+        "body": first_body,
+        "x_mm": first_x,
         "a_mm": input.a_mm,
         "wrap_angle_deg": wrap,
         "center_height_mm": center_h,

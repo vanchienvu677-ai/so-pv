@@ -45,6 +45,65 @@ fn is_head_kind(kind: &str) -> bool {
     )
 }
 
+fn max_design_pressure_mpa(doc: Option<&Document>) -> Option<f64> {
+    doc?.tech_spec
+        .chambers
+        .iter()
+        .filter_map(|c| c.design_pressure_mpa)
+        .filter(|p| p.is_finite() && *p > 0.0)
+        .reduce(f64::max)
+}
+
+fn recommended_pn_rating(p_mpa: f64) -> &'static str {
+    if p_mpa <= 0.6 {
+        "PN6"
+    } else if p_mpa <= 1.0 {
+        "PN10"
+    } else if p_mpa <= 1.6 {
+        "PN16"
+    } else if p_mpa <= 2.5 {
+        "PN25"
+    } else if p_mpa <= 4.0 {
+        "PN40"
+    } else if p_mpa <= 6.3 {
+        "PN63"
+    } else if p_mpa <= 10.0 {
+        "PN100"
+    } else {
+        "PN160"
+    }
+}
+
+fn recommended_class_rating(p_mpa: f64) -> &'static str {
+    if p_mpa <= 1.6 {
+        "Class 150"
+    } else if p_mpa <= 4.0 {
+        "Class 300"
+    } else if p_mpa <= 10.0 {
+        "Class 600"
+    } else if p_mpa <= 15.0 {
+        "Class 900"
+    } else {
+        "Class 1500"
+    }
+}
+
+fn next_tag(doc: Option<&Document>, prefix: &str) -> String {
+    let mut max_n: u32 = 0;
+    if let Some(a) = doc.and_then(|d| d.assembly()) {
+        for att in &a.attachments {
+            if let Some(tag) = att.params.get("tag").and_then(|v| v.as_str()) {
+                if let Some(rest) = tag.strip_prefix(prefix) {
+                    if let Ok(n) = rest.parse::<u32>() {
+                        max_n = max_n.max(n);
+                    }
+                }
+            }
+        }
+    }
+    format!("{prefix}{}", max_n + 1)
+}
+
 fn main_di_mm(c: &MainComponent) -> f64 {
     let d = c
         .params
@@ -180,33 +239,43 @@ fn patch_nozzle(values: &Value, doc: Option<&Document>) -> Map<String, Value> {
     let with_flange = bool_val(values, "with_flange").unwrap_or(true);
     let flange_std = str_val(values, "flange_standard").unwrap_or("HG/T 20592-2009");
     let is_class_std = flange_std.contains("20615") || flange_std.contains("9124.2") || flange_std.contains("B16") || flange_std.contains("ASME");
-    let cur_rating = str_val(values, "pressure_rating").unwrap_or(if is_class_std {
-        "Class 150"
+    let next_n = next_tag(doc, "N");
+    if str_val(values, "tag").is_none() {
+        out.insert("tag".into(), json!({ "default": next_n, "value": next_n }));
+    }
+
+    let design_p = max_design_pressure_mpa(doc);
+    let rec_rating = if is_class_std {
+        design_p.map(recommended_class_rating).unwrap_or("Class 150")
     } else {
-        "PN16"
-    });
+        design_p.map(recommended_pn_rating).unwrap_or("PN16")
+    };
+    let cur_rating = str_val(values, "pressure_rating").unwrap_or(rec_rating);
 
     let effective_rating: &str;
     let mut rating_patch = Map::new();
     rating_patch.insert("visible".into(), json!(with_flange));
     if is_class_std {
         rating_patch.insert("choices".into(), json!(CLASS_RATINGS));
-        rating_patch.insert("default".into(), json!("Class 150"));
+        rating_patch.insert("default".into(), json!(rec_rating));
         if !CLASS_RATINGS.contains(&cur_rating) {
-            rating_patch.insert("value".into(), json!("Class 150"));
-            effective_rating = "Class 150";
+            rating_patch.insert("value".into(), json!(rec_rating));
+            effective_rating = rec_rating;
         } else {
             effective_rating = cur_rating;
         }
     } else {
         rating_patch.insert("choices".into(), json!(PN_RATINGS));
-        rating_patch.insert("default".into(), json!("PN16"));
+        rating_patch.insert("default".into(), json!(rec_rating));
         if !PN_RATINGS.contains(&cur_rating) {
-            rating_patch.insert("value".into(), json!("PN16"));
-            effective_rating = "PN16";
+            rating_patch.insert("value".into(), json!(rec_rating));
+            effective_rating = rec_rating;
         } else {
             effective_rating = cur_rating;
         }
+    }
+    if let Some(p) = design_p {
+        rating_patch.insert("hint".into(), json!(format!("按技术特性表设计压力 {p:.2} MPa 推荐 {rec_rating}")));
     }
     out.insert("pressure_rating".into(), Value::Object(rating_patch));
 
@@ -263,7 +332,16 @@ fn patch_manhole(values: &Value, doc: Option<&Document>) -> Map<String, Value> {
 
     let std_name = str_val(values, "standard").unwrap_or("HG/T 21518-2014");
     let dn = num_val(values, "dn").unwrap_or(500.0);
-    let rating = str_val(values, "pressure_rating").unwrap_or("PN16");
+    let tag_prefix = if dn <= 250.0 { "H" } else { "M" };
+    let next_m = next_tag(doc, tag_prefix);
+    if str_val(values, "tag").is_none() {
+        out.insert("tag".into(), json!({ "default": next_m, "value": next_m }));
+    }
+    let rec_pn = max_design_pressure_mpa(doc).map(recommended_pn_rating).unwrap_or("PN16");
+    let rating = str_val(values, "pressure_rating").unwrap_or(rec_pn);
+    if let Some(p) = max_design_pressure_mpa(doc) {
+        out.insert("pressure_rating".into(), json!({ "default": rec_pn, "hint": format!("按设计压力 {p:.2} MPa 推荐 {rec_pn}") }));
+    }
     let mdims = catalog::manhole_dims(std_name, dn, rating);
     let rec_proj = (mdims.flange_thk_mm + mdims.cover_thk_mm + 160.0).max(250.0);
     out.insert(
@@ -379,6 +457,13 @@ fn patch_support(values: &Value, doc: Option<&Document>) -> Map<String, Value> {
     let mut out = Map::new();
     let candidates = collect_parent_choices(doc, &["shell"]);
     let selected_parent_id = patch_parent_id(&mut out, values, &candidates, str_val(values, "parent_id"));
+
+    let pair_mode = bool_val(values, "pair_symmetric").unwrap_or(false);
+    out.insert("end_kind".into(), json!({ "visible": !pair_mode }));
+    out.insert("ref_end".into(), json!({ "visible": !pair_mode }));
+    if doc.and_then(|d| d.assembly()).map(|a| a.orientation.eq_ignore_ascii_case("vertical")).unwrap_or(false) {
+        out.insert("saddle_type".into(), json!({ "hint": "提示：当前设备为立式装配，立式设备通常使用裙座/耳座/支腿" }));
+    }
 
     let total_shell_len: f64 = candidates
         .iter()
@@ -943,9 +1028,114 @@ fn patch_coil(values: &Value, doc: Option<&Document>) -> Map<String, Value> {
     out
 }
 
+fn patch_head_common(values: &Value, doc: Option<&Document>, is_flat: bool) -> Map<String, Value> {
+    let mut out = Map::new();
+    let Some(a) = doc.and_then(|d| d.assembly()) else {
+        return out;
+    };
+    let last_shell = a
+        .main_components
+        .iter()
+        .rev()
+        .find(|c| c.kind == "shell")
+        .or_else(|| a.main_components.last());
+    let has_left_head = a.main_components.iter().any(|c| {
+        is_head_kind(&c.kind)
+            && c.params
+                .get("direction")
+                .and_then(|v| v.as_str())
+                .map(|s| s.eq_ignore_ascii_case("-X"))
+                .unwrap_or(false)
+    });
+    let has_right_head = a.main_components.iter().any(|c| {
+        is_head_kind(&c.kind)
+            && c.params
+                .get("direction")
+                .and_then(|v| v.as_str())
+                .map(|s| !s.eq_ignore_ascii_case("-X"))
+                .unwrap_or(true)
+    });
+    let rec_dir = if !has_left_head {
+        "-X"
+    } else if !has_right_head {
+        "+X"
+    } else {
+        "+X"
+    };
+
+    if let Some(sh) = last_shell {
+        let basis = sh
+            .params
+            .get("diameter_basis")
+            .and_then(|v| v.as_str())
+            .unwrap_or("ID");
+        let dia = sh.params.get("diameter_mm").and_then(|v| v.as_f64());
+        let thk = sh
+            .params
+            .get("nominal_thickness_mm")
+            .or_else(|| sh.params.get("thickness_mm"))
+            .and_then(|v| v.as_f64());
+        let mat = sh.params.get("material").and_then(|v| v.as_str()).unwrap_or("Q345R");
+        prefill_str(&mut out, values, "diameter_basis", basis);
+        prefill_f64(&mut out, values, "diameter_mm", dia);
+        prefill_f64(&mut out, values, if is_flat { "thickness_mm" } else { "nominal_thickness_mm" }, thk);
+        prefill_str(&mut out, values, "material", mat);
+        let dir_note = if !has_left_head {
+            "左端尚未封口，已默认 -X"
+        } else if !has_right_head {
+            "右端尚未封口，已默认 +X"
+        } else {
+            "两端已封口"
+        };
+        let mut dp = Map::new();
+        dp.insert("default".into(), json!(rec_dir));
+        if str_val(values, "direction").is_none() {
+            dp.insert("value".into(), json!(rec_dir));
+        }
+        dp.insert(
+            "hint".into(),
+            json!(format!(
+                "自动继承 {} DN{:.0}×δ{:.0}（{mat}）· {dir_note}",
+                sh.id,
+                dia.unwrap_or(0.0),
+                thk.unwrap_or(0.0)
+            )),
+        );
+        out.insert("direction".into(), Value::Object(dp));
+    }
+    out
+}
+
+fn patch_cone(values: &Value, doc: Option<&Document>) -> Map<String, Value> {
+    let mut out = Map::new();
+    let Some(sh) = doc
+        .and_then(|d| d.assembly())
+        .and_then(|a| a.main_components.iter().rev().find(|c| c.kind == "shell"))
+    else {
+        return out;
+    };
+    let basis = sh.params.get("diameter_basis").and_then(|v| v.as_str()).unwrap_or("ID");
+    let dia = sh.params.get("diameter_mm").and_then(|v| v.as_f64());
+    let thk = sh.params.get("nominal_thickness_mm").and_then(|v| v.as_f64());
+    let mat = sh.params.get("material").and_then(|v| v.as_str()).unwrap_or("Q345R");
+    prefill_str(&mut out, values, "diameter_basis", basis);
+    prefill_f64(&mut out, values, "large_diameter_mm", dia);
+    prefill_f64(&mut out, values, "nominal_thickness_mm", thk);
+    prefill_str(&mut out, values, "material", mat);
+    if let Some(d) = dia {
+        out.insert("large_diameter_mm".into(), json!({ "default": d, "value": d, "hint": format!("自动继承 {} 大端直径 DN{d:.0}", sh.id) }));
+    }
+    out
+}
+
 /// 纯函数分发器（便于无宿主单元测试）。
 pub fn patch_fields(entry: &str, values: &Value, doc: Option<&Document>) -> Value {
     let map = match entry {
+        "insert-head" | "insert-dished-head" | "insert-spherical-head" => {
+            patch_head_common(values, doc, false)
+        }
+        "insert-flat-head" => patch_head_common(values, doc, true),
+        "insert-cone" => patch_cone(values, doc),
         "insert-nozzle" => patch_nozzle(values, doc),
         "insert-manhole" => patch_manhole(values, doc),
         "insert-vessel-flange" => patch_vessel_flange(values, doc),
