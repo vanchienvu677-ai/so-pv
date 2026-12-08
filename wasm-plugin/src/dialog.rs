@@ -758,6 +758,191 @@ fn patch_vertical_support(values: &Value, doc: Option<&Document>) -> Map<String,
     out
 }
 
+fn patch_accessory(values: &Value, doc: Option<&Document>) -> Map<String, Value> {
+    let mut out = Map::new();
+    let allowed = [
+        "shell",
+        "elliptical_head",
+        "spherical_head",
+        "dished_head",
+        "flat_head",
+    ];
+    let candidates = collect_parent_choices(doc, &allowed);
+    let selected_parent_id = patch_parent_id(&mut out, values, &candidates, str_val(values, "parent_id"));
+    let parent = selected_parent_id
+        .as_deref()
+        .and_then(|pid| candidates.iter().find(|c| c.id == pid));
+    let parent_di = parent.map(|c| main_di_mm(c)).filter(|&d| d > 0.0);
+
+    let atype = str_val(values, "accessory_type").unwrap_or("lifting_lug");
+    let uses_dn = matches!(
+        atype,
+        "sight_glass" | "level_gauge" | "safety_valve" | "breather_valve" | "flame_arrestor"
+    );
+    let uses_standoff = matches!(atype, "nameplate" | "platform" | "ladder");
+    out.insert("dn".into(), json!({ "visible": uses_dn }));
+    out.insert(
+        "standoff_mm".into(),
+        json!({
+            "visible": uses_standoff,
+            "default": match atype { "platform" => 50.0, "ladder" => 200.0, _ => 100.0 },
+            "hint": match atype {
+                "platform" => "平台内缘距筒壁保温间隙，推荐 50 mm",
+                "ladder" => "GB 4053.1 梯子踏棍中心距筒壁 ≥ 150 mm，推荐 200 mm",
+                _ => "铭牌支架伸出高度（含保温层），推荐 100 mm",
+            }
+        }),
+    );
+
+    match atype {
+        "platform" => {
+            let w = num_val(values, "platform_width_mm").unwrap_or(800.0);
+            let arc = num_val(values, "platform_arc_deg").unwrap_or(180.0);
+            let di = parent_di.unwrap_or(1600.0);
+            let r_in = di * 0.5 + 60.0;
+            let r_ext = r_in + w;
+            let area = 0.5 * (r_ext * r_ext - r_in * r_in) * arc.to_radians() * 1e-6;
+            out.insert(
+                "platform_width_mm".into(),
+                json!({
+                    "hint": format!("GB 4053.3 估算平台面积 ≈ {area:.2} m² · 配 H=1050 护栏、踢脚板与下部牛腿")
+                }),
+            );
+        }
+        "ladder" => {
+            let len = num_val(values, "ladder_length_mm").unwrap_or(3600.0);
+            let rungs = (len / 300.0).floor().max(2.0) as usize;
+            let cage_note = if len > 3000.0 {
+                "梯高 > 3 m，GB 4053.1 强制要求配 Ø700 安全护笼"
+            } else {
+                "梯高 ≤ 3 m，可不设护笼"
+            };
+            out.insert(
+                "ladder_length_mm".into(),
+                json!({ "hint": format!("梯宽 450 mm · 踏棍 {rungs} 根（步距 300 mm）· {cage_note}") }),
+            );
+        }
+        "safety_valve" => {
+            let dn = num_val(values, "dn").unwrap_or(50.0).round() as u32;
+            let pn = values.get("pn_bar").and_then(|v| v.as_u64()).unwrap_or(16) as u32;
+            if let Some(sv) = crate::fittings_safety_data::find_safety_valve(dn, pn) {
+                out.insert(
+                    "dn".into(),
+                    json!({
+                        "visible": true,
+                        "hint": format!(
+                            "{}：入口 DN{} × 出口 DN{} · 约 {:.1} kg",
+                            sv.standard, sv.inlet_dn_mm, sv.outlet_dn_mm, sv.unit_weight_kg
+                        )
+                    }),
+                );
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+fn patch_internal(values: &Value, doc: Option<&Document>) -> Map<String, Value> {
+    let mut out = Map::new();
+    let candidates = collect_parent_choices(doc, &["shell"]);
+    let selected_parent_id = patch_parent_id(&mut out, values, &candidates, str_val(values, "parent_id"));
+    let parent_di = selected_parent_id
+        .as_deref()
+        .and_then(|pid| candidates.iter().find(|c| c.id == pid))
+        .map(|c| main_di_mm(c))
+        .filter(|&d| d > 0.0);
+
+    let itype = str_val(values, "internal_type").unwrap_or("demister");
+    let is_ins = itype == "insulation_ring";
+    let is_ring = matches!(itype, "insulation_ring" | "tray_support_ring");
+    let needs_angle = matches!(itype, "impingement_plate" | "vortex_breaker");
+
+    out.insert("insulation_thickness_mm".into(), json!({ "visible": is_ins }));
+    out.insert("angle_deg".into(), json!({ "visible": needs_angle }));
+    out.insert("diameter_mm".into(), json!({ "visible": !is_ring }));
+    out.insert("height_mm".into(), json!({ "visible": !is_ring }));
+    out.insert("thickness_mm".into(), json!({ "visible": true }));
+
+    if let Some(di) = parent_di {
+        let hint = match itype {
+            "demister" => format!("HG/T 21618 丝网除沫器：默认外径取筒体内径 DN{di:.0}，厚 100~150 mm"),
+            "insulation_ring" => format!("筒体外壁保温支撑圈（DN{di:.0}），填保温层厚度自动定圈宽"),
+            "tray_support_ring" => format!("JB/T 1205 塔板支承圈（DN{di:.0}），自动贴合筒体内壁"),
+            "impingement_plate" => "防冲板：常设在气液入口正对面，外径约接管外径 1.2~1.5 倍".into(),
+            "vortex_breaker" => "防涡板：十字挡板，常设于底部排液口上方".into(),
+            _ => format!("自动匹配父筒节内径 DN{di:.0}，留空按标准取值"),
+        };
+        out.insert("internal_type".into(), json!({ "hint": hint }));
+    }
+    out
+}
+
+fn patch_stiffener(values: &Value, doc: Option<&Document>) -> Map<String, Value> {
+    let mut out = Map::new();
+    let candidates = collect_parent_choices(doc, &["shell"]);
+    let selected_parent_id = patch_parent_id(&mut out, values, &candidates, str_val(values, "parent_id"));
+    let parent_di = selected_parent_id
+        .as_deref()
+        .and_then(|pid| candidates.iter().find(|c| c.id == pid))
+        .map(|c| main_di_mm(c))
+        .filter(|&d| d > 0.0);
+
+    let is_tee = !str_val(values, "profile_type")
+        .unwrap_or("tee")
+        .eq_ignore_ascii_case("flat");
+    out.insert("flange_width_mm".into(), json!({ "visible": is_tee }));
+    out.insert("flange_thickness_mm".into(), json!({ "visible": is_tee }));
+    if let Some(di) = parent_di {
+        out.insert(
+            "profile_type".into(),
+            json!({
+                "hint": format!(
+                    "GB/T 150.3 外压加强圈（DN{di:.0}）：{}",
+                    if is_tee { "T 型组合截面惯性矩高，适合大直径外压筒体" } else { "扁钢圈结构紧凑，适合中小直径" }
+                )
+            }),
+        );
+    }
+    out
+}
+
+fn patch_coil(values: &Value, doc: Option<&Document>) -> Map<String, Value> {
+    let mut out = Map::new();
+    let candidates = collect_parent_choices(doc, &["shell"]);
+    let selected_parent_id = patch_parent_id(&mut out, values, &candidates, str_val(values, "parent_id"));
+    let parent = selected_parent_id
+        .as_deref()
+        .and_then(|pid| candidates.iter().find(|c| c.id == pid));
+    let placement = str_val(values, "placement").unwrap_or("internal");
+    if let Some(p) = parent {
+        let di = main_di_mm(p);
+        let t = p
+            .params
+            .get("nominal_thickness_mm")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(10.0);
+        if di > 0.0 {
+            let rec = if placement == "external" {
+                di + 2.0 * t + 120.0
+            } else {
+                (di - 200.0).max(200.0)
+            };
+            out.insert(
+                "coil_diameter_mm".into(),
+                json!({
+                    "default": rec,
+                    "hint": format!(
+                        "父筒节 DN{di:.0}：{}推荐中心圆 Ø{rec:.0} mm",
+                        if placement == "external" { "外盘管" } else { "内盘管" }
+                    )
+                }),
+            );
+        }
+    }
+    out
+}
+
 /// 纯函数分发器（便于无宿主单元测试）。
 pub fn patch_fields(entry: &str, values: &Value, doc: Option<&Document>) -> Value {
     let map = match entry {
@@ -768,6 +953,10 @@ pub fn patch_fields(entry: &str, values: &Value, doc: Option<&Document>) -> Valu
         "insert-support" => patch_support(values, doc),
         "insert-tube-bundle" => patch_tube_bundle(values, doc),
         "insert-vertical-support" => patch_vertical_support(values, doc),
+        "insert-accessory" => patch_accessory(values, doc),
+        "insert-internal" => patch_internal(values, doc),
+        "insert-stiffener" => patch_stiffener(values, doc),
+        "insert-coil" => patch_coil(values, doc),
         "pv-tech-spec" => patch_tech_spec(values, doc),
         _ => Map::new(),
     };

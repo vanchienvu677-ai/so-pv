@@ -555,6 +555,11 @@ pub fn attachment_mass_kg(att: &Attachment) -> f64 {
                 .unwrap_or(5.0);
             (PI * (d * 0.5).powi(2) + PI * d * h) * t_p * 1e-9 * rho
         }
+        "safety_valve" | "breather_valve" | "flame_arrestor" | "platform" | "ladder" => att
+            .params
+            .get("mass_kg")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0),
         _ => 0.0,
     }
 }

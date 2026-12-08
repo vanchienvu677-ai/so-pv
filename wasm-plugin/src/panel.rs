@@ -450,6 +450,8 @@ fn kind_label(kind: &str) -> &'static str {
         "safety_valve" => "弹簧安全阀",
         "breather_valve" => "呼吸阀",
         "flame_arrestor" => "阻火器",
+        "platform" => "操作平台",
+        "ladder" => "钢直梯",
         _ => "构件",
     }
 }
@@ -596,6 +598,8 @@ fn spec_of(kind: &str, params: &serde_json::Map<String, serde_json::Value>) -> S
         "safety_valve" => format!("GB/T 12243 DN{:.0}×{:.0}", g("dn").unwrap_or(50.0), g("outlet_dn_mm").unwrap_or(80.0)),
         "breather_valve" => format!("SY/T 0511.1 DN{:.0}", g("dn").unwrap_or(100.0)),
         "flame_arrestor" => format!("GB/T 13347 DN{:.0}", g("dn").unwrap_or(100.0)),
+        "platform" => format!("GB 4053.3 W={:.0} {:.0}° ({:.2}m²)", g("platform_width_mm").unwrap_or(800.0), g("platform_arc_deg").unwrap_or(180.0), g("platform_area_m2").unwrap_or(0.0)),
+        "ladder" => format!("GB 4053.1 L={:.0}{}", g("ladder_length_mm").unwrap_or(3600.0), if params.get("with_cage").and_then(|v| v.as_bool()) == Some(true) { " 含护笼" } else { "" }),
         _ => String::new(),
     }
 }
@@ -1368,7 +1372,7 @@ pub fn form_target_for_row(doc: &Document, row_id: &str) -> Option<(&'static str
             "demister" | "impingement_plate" | "vortex_breaker" | "packing_support"
             | "insulation_ring" | "tray_support_ring" | "liquid_distributor"
             | "liquid_collector" => "insert-internal",
-            "lifting_lug" | "nameplate" | "earthing_lug" | "sight_glass" | "level_gauge" | "safety_valve" | "breather_valve" | "flame_arrestor" => {
+            "lifting_lug" | "nameplate" | "earthing_lug" | "sight_glass" | "level_gauge" | "safety_valve" | "breather_valve" | "flame_arrestor" | "platform" | "ladder" => {
                 "insert-accessory"
             }
             _ => return None,
@@ -1517,7 +1521,13 @@ fn param_key_label(key: &str) -> &str {
         "actual_tube_count" => "管数",
         "heat_transfer_area_m2" => "换热面积",
         "baffle_count" => "折流板数",
-        "total_mass_kg" => "总重",
+        "total_mass_kg" | "mass_kg" => "质量",
+        "platform_width_mm" => "平台宽度",
+        "platform_arc_deg" => "平台包角",
+        "platform_area_m2" => "平台面积",
+        "ladder_length_mm" => "梯高",
+        "rung_count" => "踏棍数",
+        "with_cage" => "含护笼",
         "opening" => "开孔",
         _ => key,
     }

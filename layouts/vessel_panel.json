@@ -19,6 +19,11 @@
             "icon": "icons/pv-init.svg"
           },
           {
+            "label": "特性表",
+            "entry": "pv-tech-spec",
+            "icon": "icons/pv-tech-spec.svg"
+          },
+          {
             "label": "重排",
             "entry": "pv-sync",
             "icon": "icons/pv-sync.svg"
@@ -32,6 +37,11 @@
             "label": "校验",
             "entry": "pv-selfcheck",
             "icon": "icons/pv-selfcheck.svg"
+          },
+          {
+            "label": "干涉",
+            "entry": "pv-check-interference",
+            "icon": "icons/pv-interference.svg"
           }
         ]
       }
@@ -169,7 +179,9 @@
     {
       "widget": {
         "group": [
+          15,
           6,
+          16,
           7,
           8
         ]
@@ -207,8 +219,8 @@
               "unit": null
             }
           ],
-          "select": "none",
-          "on_select": null,
+          "select": "single",
+          "on_select": "pv-inspect",
           "on_edit": null
         }
       }
@@ -353,6 +365,16 @@
     {
       "widget": {
         "text": "质量分布柱状图横轴：1 筒节 · 2 封头/锥段 · 3 管口/人孔/法兰 · 4 支座/加强圈 · 5 管束/盘管 · 6 内件/附件"
+      }
+    },
+    {
+      "widget": {
+        "text": "管口清单（点击行查看详情）"
+      }
+    },
+    {
+      "widget": {
+        "text": "焊缝清单"
       }
     }
   ]

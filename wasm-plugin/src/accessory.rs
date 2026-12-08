@@ -38,6 +38,14 @@ struct AccessoryInput {
     #[serde(default)]
     pn_bar: Option<u32>,
     #[serde(default)]
+    platform_width_mm: Option<f64>,
+    #[serde(default)]
+    platform_arc_deg: Option<f64>,
+    #[serde(default)]
+    ladder_length_mm: Option<f64>,
+    #[serde(default)]
+    with_cage: Option<bool>,
+    #[serde(default)]
     material: Option<String>,
     #[serde(default)]
     if_revision: Option<u64>,
@@ -88,10 +96,10 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         .map_err(|e| invalid("input", format!("参数解析失败：{e}")))?;
 
     let atype = input.accessory_type.trim().to_ascii_lowercase();
-    if !matches!(atype.as_str(), "lifting_lug" | "nameplate" | "earthing_lug" | "sight_glass" | "level_gauge" | "safety_valve" | "breather_valve" | "flame_arrestor") {
+    if !matches!(atype.as_str(), "lifting_lug" | "nameplate" | "earthing_lug" | "sight_glass" | "level_gauge" | "safety_valve" | "breather_valve" | "flame_arrestor" | "platform" | "ladder") {
         return Err(invalid(
             "accessory_type",
-            "附件类型仅支持 lifting_lug / nameplate / earthing_lug / sight_glass / level_gauge / safety_valve / breather_valve / flame_arrestor",
+            "附件类型仅支持 lifting_lug / nameplate / earthing_lug / sight_glass / level_gauge / safety_valve / breather_valve / flame_arrestor / platform / ladder",
         ));
     }
     if !(0.0..360.0).contains(&input.angle_deg) {
@@ -136,6 +144,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
 
     let default_mat = match atype.as_str() {
         "earthing_lug" | "nameplate" => "S30408",
+        "platform" | "ladder" => "Q235B",
         _ => "Q345R",
     };
     let grade = input.material.as_deref().unwrap_or(default_mat);
@@ -603,6 +612,379 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             params.insert("total_height_mm".into(), json!(rec.total_height_mm));
             params.insert("mass_kg".into(), json!(rec.unit_weight_kg));
             (cname, bname, format!("{} DN{} Ø{:.0}×H{:.0}", rec.standard, rec.dn_mm, rec.outer_dia_mm, rec.total_height_mm))
+        }
+        "platform" => {
+            if is_head {
+                return Err(invalid("parent_id", "操作平台仅支持安装在筒节（shell）上"));
+            }
+            let width = input.platform_width_mm.unwrap_or(800.0);
+            if !(600.0..=1500.0).contains(&width) {
+                return Err(invalid("platform_width_mm", "GB 4053.3 平台宽度需在 600 ~ 1500 mm 之间"));
+            }
+            let arc_deg = input.platform_arc_deg.unwrap_or(180.0);
+            if !(45.0..=360.0).contains(&arc_deg) {
+                return Err(invalid("platform_arc_deg", "平台包角需在 45° ~ 360° 之间"));
+            }
+            let gap = input.standoff_mm.unwrap_or(50.0).clamp(20.0, 200.0);
+            let r_in = r_out + gap;
+            let r_ext = r_in + width;
+            let deck_t = 6.0;
+            let rail_h = 1050.0;
+            let arc_rad = arc_deg.to_radians();
+            let full_ring = arc_deg >= 355.0;
+            control::progress(0.2, &format!("创建操作平台 {id}：GB 4053.3 W={width:.0} {arc_deg:.0}°"));
+            let (comp_id, cname, bname) = create_component(&format!("PLATFORM_W{width:.0}_{arc_deg:.0}D"))?;
+
+            let a_start = input.angle_deg - arc_deg * 0.5;
+            let yz_at = |ang: f64, r: f64| {
+                let dr = radial_dir(ang);
+                [dr[1] * r, dr[2] * r]
+            };
+            let pt3_at = |x: f64, ang: f64, r: f64| {
+                let dr = radial_dir(ang);
+                [x, dr[1] * r, dr[2] * r]
+            };
+
+            // 1. 平台花纹钢板/格栅踏板
+            if full_ring {
+                cmd("solid.cylinder", json!({
+                    "radius": r_ext,
+                    "height": deck_t,
+                    "base": [x_abs, 0.0, 0.0],
+                    "axis": [1.0, 0.0, 0.0],
+                    "operation": "new",
+                    "body_name": bname,
+                }))?;
+                cmd("solid.cylinder", json!({
+                    "radius": r_in,
+                    "height": deck_t + 20.0,
+                    "base": [x_abs - 10.0, 0.0, 0.0],
+                    "axis": [1.0, 0.0, 0.0],
+                    "operation": "cut",
+                    "targets": [bname],
+                }))?;
+            } else {
+                let segs = ((arc_deg / 15.0).ceil() as usize).clamp(4, 24);
+                let mut pts = Vec::with_capacity((segs + 1) * 2);
+                for i in 0..=segs {
+                    let ang = a_start + arc_deg * (i as f64) / (segs as f64);
+                    pts.push(yz_at(ang, r_ext));
+                }
+                for i in (0..=segs).rev() {
+                    let ang = a_start + arc_deg * (i as f64) / (segs as f64);
+                    pts.push(yz_at(ang, r_in));
+                }
+                let sk = format!("Sk_PlatDeck_{comp_id}");
+                cmd("sketch.create", json!({ "plane": "YZ", "name": sk }))?;
+                cmd("sketch.line", json!({ "points": pts, "closed": true }))?;
+                let mut ex = json!({
+                    "sketch": sk,
+                    "distance": deck_t,
+                    "direction": "positive",
+                    "operation": "new",
+                    "body_name": bname,
+                });
+                if x_abs.abs() > 1e-9 {
+                    ex["start_offset"] = json!(x_abs);
+                }
+                cmd("solid.extrude", ex)?;
+            }
+
+            let arc_len_out = r_ext * arc_rad;
+            let n_spans = (arc_len_out / 1000.0).ceil().clamp(2.0, 16.0) as usize;
+            let n_brackets = (arc_len_out / 1200.0).ceil().clamp(2.0, 8.0) as usize;
+
+            if !preview {
+                let mut tools: Vec<String> = Vec::new();
+                let post_r = r_ext - 20.0;
+                let post_count = if full_ring { n_spans } else { n_spans + 1 };
+                let mut post_angles = Vec::with_capacity(post_count);
+                for i in 0..post_count {
+                    let ang = a_start + arc_deg * (i as f64) / (n_spans as f64);
+                    post_angles.push(ang);
+                    let pb = format!("{bname}_p{i}");
+                    cmd("solid.cylinder", json!({
+                        "radius": 19.0,
+                        "height": rail_h,
+                        "base": pt3_at(x_abs + deck_t - 1.0, ang, post_r),
+                        "axis": [1.0, 0.0, 0.0],
+                        "operation": "new",
+                        "body_name": pb,
+                    }))?;
+                    tools.push(pb);
+                }
+
+                // 2. 顶部扶手（H=1050）与中间横杆（H=525）
+                for i in 0..n_spans {
+                    let a0 = post_angles[i];
+                    let a1 = if full_ring { post_angles[(i + 1) % post_count] } else { post_angles[i + 1] };
+                    for &(h_off, rad, tag) in &[(rail_h, 16.0, "tr"), (525.0, 12.5, "mr")] {
+                        let p0 = pt3_at(x_abs + deck_t + h_off, a0, post_r);
+                        let p1 = pt3_at(x_abs + deck_t + h_off, a1, post_r);
+                        let dv = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+                        let seg_l = (dv[0] * dv[0] + dv[1] * dv[1] + dv[2] * dv[2]).sqrt();
+                        if seg_l > 1.0 {
+                            let rb = format!("{bname}_{tag}{i}");
+                            cmd("solid.cylinder", json!({
+                                "radius": rad,
+                                "height": seg_l,
+                                "base": p0,
+                                "axis": [dv[0] / seg_l, dv[1] / seg_l, dv[2] / seg_l],
+                                "operation": "new",
+                                "body_name": rb,
+                            }))?;
+                            tools.push(rb);
+                        }
+                    }
+                }
+
+                // 3. 踢脚板（H=100 mm，沿外缘）
+                let kick_b = format!("{bname}_kick");
+                if full_ring {
+                    cmd("solid.cylinder", json!({
+                        "radius": r_ext,
+                        "height": 100.0,
+                        "base": [x_abs + deck_t - 1.0, 0.0, 0.0],
+                        "axis": [1.0, 0.0, 0.0],
+                        "operation": "new",
+                        "body_name": kick_b,
+                    }))?;
+                    cmd("solid.cylinder", json!({
+                        "radius": r_ext - 6.0,
+                        "height": 120.0,
+                        "base": [x_abs + deck_t - 10.0, 0.0, 0.0],
+                        "axis": [1.0, 0.0, 0.0],
+                        "operation": "cut",
+                        "targets": [kick_b],
+                    }))?;
+                } else {
+                    let segs = ((arc_deg / 15.0).ceil() as usize).clamp(4, 24);
+                    let mut kpts = Vec::with_capacity((segs + 1) * 2);
+                    for i in 0..=segs {
+                        let ang = a_start + arc_deg * (i as f64) / (segs as f64);
+                        kpts.push(yz_at(ang, r_ext));
+                    }
+                    for i in (0..=segs).rev() {
+                        let ang = a_start + arc_deg * (i as f64) / (segs as f64);
+                        kpts.push(yz_at(ang, r_ext - 6.0));
+                    }
+                    let sk_k = format!("Sk_PlatKick_{comp_id}");
+                    cmd("sketch.create", json!({ "plane": "YZ", "name": sk_k }))?;
+                    cmd("sketch.line", json!({ "points": kpts, "closed": true }))?;
+                    let mut ex_k = json!({
+                        "sketch": sk_k,
+                        "distance": 100.0,
+                        "direction": "positive",
+                        "operation": "new",
+                        "body_name": kick_b,
+                    });
+                    if (x_abs + deck_t - 1.0).abs() > 1e-9 {
+                        ex_k["start_offset"] = json!(x_abs + deck_t - 1.0);
+                    }
+                    cmd("solid.extrude", ex_k)?;
+                }
+                tools.push(kick_b);
+
+                // 4. 平台下部径向支撑牛腿
+                for i in 0..n_brackets {
+                    let ang = if full_ring {
+                        a_start + 360.0 * (i as f64) / (n_brackets as f64)
+                    } else if n_brackets == 1 {
+                        input.angle_deg
+                    } else {
+                        a_start + arc_deg * (i as f64) / ((n_brackets - 1) as f64)
+                    };
+                    let norm_ang = ang.rem_euclid(360.0);
+                    let bb = format!("{bname}_brk{i}");
+                    extrude_radial_plate(
+                        &format!("Sk_PlatBrk_{comp_id}_{i}"),
+                        r_out - 2.0,
+                        r_ext - 40.0,
+                        6.0,
+                        norm_ang,
+                        x_abs - 300.0,
+                        302.0,
+                        "new",
+                        &bb,
+                    )?;
+                    tools.push(bb);
+                }
+
+                cmd("solid.combine", json!({
+                    "target": bname,
+                    "tools": tools,
+                    "operation": "join",
+                    "touching": "one_body",
+                    "keep_tools": false,
+                }))?;
+            }
+
+            let area_m2 = 0.5 * (r_ext * r_ext - r_in * r_in) * arc_rad * 1e-6;
+            let mass_kg = area_m2 * 58.0 + (arc_len_out * 1e-3) * 18.0 + (n_brackets as f64) * 12.0;
+            params.insert("standard".into(), json!("GB 4053.3-2009"));
+            params.insert("platform_width_mm".into(), json!(width));
+            params.insert("platform_arc_deg".into(), json!(arc_deg));
+            params.insert("platform_area_m2".into(), json!((area_m2 * 100.0).round() / 100.0));
+            params.insert("rail_height_mm".into(), json!(rail_h));
+            params.insert("bracket_count".into(), json!(n_brackets));
+            params.insert("mass_kg".into(), json!((mass_kg * 10.0).round() / 10.0));
+            (cname, bname, format!("GB 4053.3 W={width:.0} {arc_deg:.0}° ({area_m2:.2}m²)"))
+        }
+        "ladder" => {
+            if is_head {
+                return Err(invalid("parent_id", "钢直梯仅支持安装在筒节（shell）上"));
+            }
+            let len = input.ladder_length_mm.unwrap_or(3600.0);
+            if !(600.0..=15000.0).contains(&len) {
+                return Err(invalid("ladder_length_mm", "GB 4053.1 钢直梯高度需在 600 ~ 15000 mm 之间"));
+            }
+            let standoff = input.standoff_mm.unwrap_or(200.0).clamp(150.0, 400.0);
+            let with_cage = input.with_cage.unwrap_or(len > 3000.0);
+            let half_w = 225.0; // GB 4053.1 梯宽 450 mm
+            let rung_pitch = 300.0;
+            let rung_count = (len / rung_pitch).floor().max(2.0) as usize;
+            let r_lad = r_out + standoff;
+            let tang = [0.0, d[2], -d[1]];
+            let pt_rt = |x: f64, r: f64, s: f64| [
+                x,
+                d[1] * r + tang[1] * s,
+                d[2] * r + tang[2] * s,
+            ];
+            control::progress(0.2, &format!("创建钢直梯 {id}：GB 4053.1 L={len:.0}"));
+            let (_cid, cname, bname) = create_component(&format!("LADDER_L{len:.0}"))?;
+
+            // 1. 左梯梁
+            cmd("solid.cylinder", json!({
+                "radius": 18.0,
+                "height": len,
+                "base": pt_rt(x_abs, r_lad, -half_w),
+                "axis": [1.0, 0.0, 0.0],
+                "operation": "new",
+                "body_name": bname,
+            }))?;
+
+            if !preview {
+                let mut tools: Vec<String> = Vec::new();
+                // 右梯梁
+                let rrail = format!("{bname}_rr");
+                cmd("solid.cylinder", json!({
+                    "radius": 18.0,
+                    "height": len,
+                    "base": pt_rt(x_abs, r_lad, half_w),
+                    "axis": [1.0, 0.0, 0.0],
+                    "operation": "new",
+                    "body_name": rrail,
+                }))?;
+                tools.push(rrail);
+
+                // 2. Ø20 踏棍（300 mm 步距，几何渲染上限 24 根）
+                let render_rungs = rung_count.min(24);
+                for i in 0..render_rungs {
+                    let xr = x_abs + (i as f64 + 0.5) * len / (render_rungs as f64);
+                    let rb = format!("{bname}_rg{i}");
+                    cmd("solid.cylinder", json!({
+                        "radius": 10.0,
+                        "height": half_w * 2.0,
+                        "base": pt_rt(xr, r_lad, -half_w),
+                        "axis": tang,
+                        "operation": "new",
+                        "body_name": rb,
+                    }))?;
+                    tools.push(rb);
+                }
+
+                // 3. 撑脚拉杆（每 1500 mm 一对，首尾必设）
+                let n_ties = ((len / 1500.0).ceil() as usize + 1).clamp(2, 10);
+                for i in 0..n_ties {
+                    let xt = x_abs + len * (i as f64) / ((n_ties - 1) as f64);
+                    for &(side, stag) in &[(-half_w, "l"), (half_w, "r")] {
+                        let tb = format!("{bname}_tie{i}{stag}");
+                        cmd("solid.cylinder", json!({
+                            "radius": 12.0,
+                            "height": standoff + 4.0,
+                            "base": pt_rt(xt, r_out - 2.0, side),
+                            "axis": d,
+                            "operation": "new",
+                            "body_name": tb,
+                        }))?;
+                        tools.push(tb);
+                    }
+                }
+
+                // 4. GB 4053.1 Ø700 安全护笼（自 2100 mm 起至梯顶 +1050 mm）
+                if with_cage && len > 2100.0 {
+                    let x_c0 = x_abs + 2100.0;
+                    let x_c1 = x_abs + len + 1050.0;
+                    let cage_h = (x_c1 - x_c0).max(600.0);
+                    let r_cage = 350.0;
+                    let r_center = r_lad + r_cage;
+                    let hoop_angles: [f64; 7] = [-90.0, -60.0, -30.0, 0.0, 30.0, 60.0, 90.0];
+                    let cage_pt = |x: f64, deg: f64| {
+                        let rad = deg.to_radians();
+                        pt_rt(x, r_center + r_cage * rad.cos(), r_cage * rad.sin())
+                    };
+                    // 5 根立杆（沿外半圆均布）
+                    for (idx, &deg) in [-60.0, -30.0, 0.0, 30.0, 60.0].iter().enumerate() {
+                        let vb = format!("{bname}_cv{idx}");
+                        cmd("solid.cylinder", json!({
+                            "radius": 10.0,
+                            "height": cage_h,
+                            "base": cage_pt(x_c0, deg),
+                            "axis": [1.0, 0.0, 0.0],
+                            "operation": "new",
+                            "body_name": vb,
+                        }))?;
+                        tools.push(vb);
+                    }
+                    // 水平护笼圈（每 1200 mm 一道，上限 8 道）
+                    let n_hoops = ((cage_h / 1200.0).ceil() as usize + 1).clamp(2, 8);
+                    for h in 0..n_hoops {
+                        let xh = x_c0 + cage_h * (h as f64) / ((n_hoops - 1) as f64);
+                        for s in 0..(hoop_angles.len() - 1) {
+                            let p0 = cage_pt(xh, hoop_angles[s]);
+                            let p1 = cage_pt(xh, hoop_angles[s + 1]);
+                            let dv = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+                            let seg_l = (dv[0] * dv[0] + dv[1] * dv[1] + dv[2] * dv[2]).sqrt();
+                            if seg_l > 1.0 {
+                                let hb = format!("{bname}_ch{h}_{s}");
+                                cmd("solid.cylinder", json!({
+                                    "radius": 10.0,
+                                    "height": seg_l,
+                                    "base": p0,
+                                    "axis": [dv[0] / seg_l, dv[1] / seg_l, dv[2] / seg_l],
+                                    "operation": "new",
+                                    "body_name": hb,
+                                }))?;
+                                tools.push(hb);
+                            }
+                        }
+                    }
+                }
+
+                cmd("solid.combine", json!({
+                    "target": bname,
+                    "tools": tools,
+                    "operation": "join",
+                    "touching": "one_body",
+                    "keep_tools": false,
+                }))?;
+            }
+
+            let cage_len_m = if with_cage && len > 2100.0 {
+                (len + 1050.0 - 2100.0).max(0.0) * 1e-3
+            } else {
+                0.0
+            };
+            let mass_kg = (len * 1e-3) * 16.0 + cage_len_m * 22.0;
+            params.insert("standard".into(), json!("GB 4053.1-2009"));
+            params.insert("ladder_length_mm".into(), json!(len));
+            params.insert("ladder_width_mm".into(), json!(450.0));
+            params.insert("standoff_mm".into(), json!(standoff));
+            params.insert("rung_count".into(), json!(rung_count));
+            params.insert("with_cage".into(), json!(with_cage));
+            params.insert("mass_kg".into(), json!((mass_kg * 10.0).round() / 10.0));
+            let cage_tag = if with_cage { " (含Ø700护笼)" } else { "" };
+            (cname, bname, format!("GB 4053.1 L={len:.0}mm{cage_tag}"))
         }
         _ => unreachable!(),
     };
