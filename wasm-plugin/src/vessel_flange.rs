@@ -10,9 +10,9 @@ use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
 use crate::error::invalid;
 use crate::geometry::create_component;
+use crate::parent_resolve::{resolve_axial_x, resolve_parent};
 use crate::schema::Attachment;
 use crate::store::{self, cmd};
-use crate::topology;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::f64::consts::PI;
@@ -50,8 +50,8 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         .unwrap_or("NB/T 47023-2012")
         .to_string();
     let pn_mpa = input.pressure_mpa.unwrap_or(1.6);
-    if !(0.25..=4.0).contains(&pn_mpa) {
-        return Err(invalid("pressure_mpa", "设备法兰公称压力需在 0.25 ~ 4.0 MPa 之间"));
+    if !(0.25..=6.4).contains(&pn_mpa) {
+        return Err(invalid("pressure_mpa", "设备法兰公称压力需在 0.25 ~ 6.4 MPa 之间"));
     }
     let with_bolt_holes = input.with_bolt_holes.unwrap_or(true);
     let dir = input
@@ -62,51 +62,14 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     let sign = if dir == "-X" { -1.0 } else { 1.0 };
 
     let mut doc = store::open(input.if_revision)?;
-    let (slot, di, parent_grade) = {
-        let assembly = doc.assembly().cloned().unwrap_or_default();
-        let slots =
-            topology::layout(&assembly.main_components).map_err(|e| invalid("assembly", e))?;
-        let comp = assembly
-            .main_components
-            .iter()
-            .find(|c| c.id == input.parent_id)
-            .ok_or_else(|| invalid("parent_id", format!("找不到父主构件 {}", input.parent_id)))?;
-        if comp.kind != "shell" {
-            return Err(invalid("parent_id", "容器设备法兰当前只支持挂在筒节（shell）上"));
-        }
-        let slot = slots
-            .iter()
-            .find(|s| s.id == comp.id)
-            .cloned()
-            .ok_or_else(|| invalid("parent_id", "父件缺少串联槽位"))?;
-        let d = comp
-            .params
-            .get("diameter_mm")
-            .and_then(|v| v.as_f64())
-            .ok_or_else(|| invalid("parent_id", "父件缺少直径参数"))?;
-        let t = comp
-            .params
-            .get("nominal_thickness_mm")
-            .and_then(|v| v.as_f64())
-            .ok_or_else(|| invalid("parent_id", "父件缺少壁厚参数"))?;
-        let basis = comp
-            .params
-            .get("diameter_basis")
-            .and_then(|v| v.as_str())
-            .unwrap_or("ID");
-        let di = if basis.eq_ignore_ascii_case("OD") {
-            d - 2.0 * t
-        } else {
-            d
-        };
-        let pg = comp
-            .params
-            .get("material")
-            .and_then(|v| v.as_str())
-            .unwrap_or("Q345R")
-            .to_string();
-        (slot, di, pg)
-    };
+    let (parent, _) = resolve_parent(
+        &doc,
+        &input.parent_id,
+        &["shell"],
+        "容器设备法兰当前只支持挂在筒节（shell）上",
+    )?;
+    let di = parent.di_mm;
+    let parent_grade = parent.material;
 
     let dn = input.dn.unwrap_or(di);
     let dims = catalog::vessel_flange_dims(&std_name, pn_mpa, dn).ok_or_else(|| {
@@ -118,17 +81,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
 
     let axial_ref = input.axial_ref.as_deref().unwrap_or("right_tl").to_string();
     let axial_pos = input.axial_pos_mm.unwrap_or(0.0);
-    if axial_pos < 0.0 || axial_pos > slot.length_mm {
-        return Err(invalid(
-            "axial_pos_mm",
-            format!("轴向位置需在父筒节 0 ~ {:.1} mm 范围内", slot.length_mm),
-        ));
-    }
-    let x_abs = if axial_ref == "right_tl" {
-        slot.end_mm() - axial_pos
-    } else {
-        slot.start_mm + axial_pos
-    };
+    let x_abs = resolve_axial_x(&parent.slot, &axial_ref, axial_pos, "父筒节")?;
 
     let grade = input
         .material
@@ -176,19 +129,22 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     )?;
 
     if !preview {
-        // 长颈/乙型平焊法兰颈部过渡段
+        // 长颈/乙型平焊法兰颈部过渡段（-X 时法兰环位于 [x_abs - thk, x_abs]，颈部紧贴 x_abs 往 +X 延伸）
         let neck_h = (dims.total_height_mm - dims.thickness_mm).max(0.0);
         if neck_h > 1.0 {
             let neck_body = format!("{body}_neck");
             let x_neck = if sign < 0.0 {
-                x_abs + dims.thickness_mm - 1.0
+                x_abs - 1.0
             } else {
                 x_abs - neck_h
             };
+            let max_neck_r = (dims.bolt_circle_mm / 2.0 - dims.bolt_hole_mm / 2.0 - 4.0)
+                .max(dn / 2.0 + 6.0);
+            let neck_r = (dn / 2.0 + 36.0).min(max_neck_r);
             cmd(
                 "solid.cylinder",
                 json!({
-                    "radius": dn / 2.0 + 36.0,
+                    "radius": neck_r,
                     "height": neck_h + 1.0,
                     "base": [x_neck, 0.0, 0.0],
                     "axis": [1.0, 0.0, 0.0],

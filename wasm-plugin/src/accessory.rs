@@ -8,9 +8,9 @@ use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
 use crate::error::invalid;
 use crate::geometry::{create_component, radial_dir};
+use crate::parent_resolve::{resolve_axial_x, resolve_parent};
 use crate::schema::Attachment;
 use crate::store::{self, cmd};
-use crate::topology;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
@@ -96,62 +96,17 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     }
 
     let mut doc = store::open(input.if_revision)?;
-    let (slot, di, t_shell) = {
-        let assembly = doc.assembly().cloned().unwrap_or_default();
-        let slots =
-            topology::layout(&assembly.main_components).map_err(|e| invalid("assembly", e))?;
-        let comp = assembly
-            .main_components
-            .iter()
-            .find(|c| c.id == input.parent_id)
-            .ok_or_else(|| invalid("parent_id", format!("找不到父主构件 {}", input.parent_id)))?;
-        if comp.kind != "shell" {
-            return Err(invalid(
-                "parent_id",
-                "通用附件当前只支持挂在筒节（shell）上",
-            ));
-        }
-        let slot = slots
-            .iter()
-            .find(|s| s.id == comp.id)
-            .cloned()
-            .ok_or_else(|| invalid("parent_id", "父件缺少串联槽位"))?;
-        let d = comp
-            .params
-            .get("diameter_mm")
-            .and_then(|v| v.as_f64())
-            .ok_or_else(|| invalid("parent_id", "父件缺少直径参数"))?;
-        let t = comp
-            .params
-            .get("nominal_thickness_mm")
-            .and_then(|v| v.as_f64())
-            .ok_or_else(|| invalid("parent_id", "父件缺少壁厚参数"))?;
-        let basis = comp
-            .params
-            .get("diameter_basis")
-            .and_then(|v| v.as_str())
-            .unwrap_or("ID");
-        let di = if basis.eq_ignore_ascii_case("OD") {
-            d - 2.0 * t
-        } else {
-            d
-        };
-        (slot, di, t)
-    };
-
+    let (parent, _) = resolve_parent(
+        &doc,
+        &input.parent_id,
+        &["shell"],
+        "通用附件当前只支持挂在筒节（shell）上",
+    )?;
+    let di = parent.di_mm;
+    let t_shell = parent.thickness_mm;
     let axial_ref = input.axial_ref.as_deref().unwrap_or("left_tl").to_string();
-    let axial_pos = input.axial_pos_mm.unwrap_or(slot.length_mm * 0.5);
-    if axial_pos < 0.0 || axial_pos > slot.length_mm {
-        return Err(invalid(
-            "axial_pos_mm",
-            format!("轴向位置需在父筒节 0 ~ {:.1} mm 范围内", slot.length_mm),
-        ));
-    }
-    let x_abs = if axial_ref == "right_tl" {
-        slot.end_mm() - axial_pos
-    } else {
-        slot.start_mm + axial_pos
-    };
+    let axial_pos = input.axial_pos_mm.unwrap_or(parent.slot.length_mm * 0.5);
+    let x_abs = resolve_axial_x(&parent.slot, &axial_ref, axial_pos, "父筒节")?;
     let r_out = di / 2.0 + t_shell;
     let d = radial_dir(input.angle_deg);
 
@@ -184,6 +139,70 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             if !(0.5..=200.0).contains(&load_t) {
                 return Err(invalid("load_ton", "吊耳额定起重量需在 0.5 ~ 200 t 之间"));
             }
+            if style == "AX" {
+                let ax = catalog::ax_trunnion_lug_dims(load_t);
+                control::progress(0.2, &format!("创建轴式吊耳 {id}：AX-{load_t:.1}t"));
+                let (_cid, cname, bname) = create_component(&format!("LUG_AX_{load_t:.0}T"))?;
+                let base_pt = [x_abs, d[1] * (r_out - 4.0), d[2] * (r_out - 4.0)];
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": ax.pipe_od_mm * 0.5,
+                        "height": ax.length_l_mm + 4.0,
+                        "base": base_pt,
+                        "axis": d,
+                        "operation": "new",
+                        "body_name": bname,
+                    }),
+                )?;
+                if !preview {
+                    // 端部挡板 + 贴壁圆形加强垫板
+                    let end_b = format!("{bname}_end");
+                    let end_pt = [
+                        x_abs,
+                        d[1] * (r_out + ax.length_l_mm - ax.end_plate_thk_mm),
+                        d[2] * (r_out + ax.length_l_mm - ax.end_plate_thk_mm),
+                    ];
+                    cmd(
+                        "solid.cylinder",
+                        json!({
+                            "radius": ax.end_plate_od_mm * 0.5,
+                            "height": ax.end_plate_thk_mm,
+                            "base": end_pt,
+                            "axis": d,
+                            "operation": "new",
+                            "body_name": end_b,
+                        }),
+                    )?;
+                    let pad_b = format!("{bname}_pad");
+                    cmd(
+                        "solid.cylinder",
+                        json!({
+                            "radius": ax.pad_od_mm * 0.5,
+                            "height": ax.pad_thk_mm + 4.0,
+                            "base": base_pt,
+                            "axis": d,
+                            "operation": "new",
+                            "body_name": pad_b,
+                        }),
+                    )?;
+                    cmd(
+                        "solid.combine",
+                        json!({
+                            "target": bname,
+                            "tools": [end_b, pad_b],
+                            "operation": "join",
+                            "keep_tools": false,
+                        }),
+                    )?;
+                }
+                params.insert("lug_style".into(), json!("AX"));
+                params.insert("load_ton".into(), json!(load_t));
+                params.insert("pipe_od_mm".into(), json!(ax.pipe_od_mm));
+                params.insert("length_l_mm".into(), json!(ax.length_l_mm));
+                params.insert("standard".into(), json!("HG/T 21574-2018"));
+                (cname, bname, format!("AX-{load_t:.1}t Ø{:.0}×L{:.0}", ax.pipe_od_mm, ax.length_l_mm))
+            } else {
             let dims = catalog::lifting_lug_dims_for(&style, load_t);
             control::progress(0.2, &format!("创建吊耳 {id}：{style}-{load_t:.1}t"));
             let (comp_id, cname, bname) = create_component(&format!("LUG_{style}_{load_t:.0}T"))?;
@@ -252,6 +271,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             params.insert("load_ton".into(), json!(load_t));
             params.insert("standard".into(), json!("HG/T 21574-2018"));
             (cname, bname, format!("{style}-{load_t:.1}t"))
+            }
         }
         "nameplate" => {
             let standoff = input.standoff_mm.unwrap_or(100.0);

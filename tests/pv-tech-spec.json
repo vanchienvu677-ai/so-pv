@@ -1,0 +1,40 @@
+{
+  "entry": "pv-tech-spec",
+  "description": "录入技术特性表并按 TSG 21-2016 图 A-1/A-2 自动推导容器类别（中泰高沸塔锚点：第一组 0.7 MPa × 100 m³ → 第Ⅱ类）",
+  "params": {
+    "vessel_tag": "V-101",
+    "vessel_name": "高沸塔",
+    "design_code": "GB/T 150-2024",
+    "chamber_id": "ch_1",
+    "chamber_name": "主腔",
+    "design_pressure_mpa": 0.7,
+    "work_pressure_mpa": 0.6,
+    "design_temp_c": 120,
+    "medium": "工艺气体",
+    "medium_group": "first",
+    "toxicity_hazard": "high",
+    "chamber_volume_m3": 100.0,
+    "corrosion_allowance_mm": 2.0,
+    "weld_efficiency": 0.85,
+    "ndt_method": "RT",
+    "ndt_ratio_pct": 20,
+    "ndt_grade": "III",
+    "pwht": false,
+    "test_medium": "water",
+    "test_position": "horizontal",
+    "test_pressure_mpa": 0.9
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "vessel_tag": "V-101",
+        "vessel_category": "II",
+        "vessel_category_source": "computed",
+        "chamber_id": "ch_1",
+        "chamber_category": "II",
+        "chamber_count": 1
+      }
+    }
+  }
+}

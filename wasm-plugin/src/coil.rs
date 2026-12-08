@@ -7,9 +7,9 @@ use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
 use crate::error::invalid;
 use crate::geometry::create_component;
+use crate::parent_resolve::resolve_parent;
 use crate::schema::Attachment;
 use crate::store::{self, cmd};
-use crate::topology;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
@@ -63,45 +63,15 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     }
 
     let mut doc = store::open(input.if_revision)?;
-    let (slot, di, t_shell) = {
-        let assembly = doc.assembly().cloned().unwrap_or_default();
-        let slots =
-            topology::layout(&assembly.main_components).map_err(|e| invalid("assembly", e))?;
-        let comp = assembly
-            .main_components
-            .iter()
-            .find(|c| c.id == input.parent_id)
-            .ok_or_else(|| invalid("parent_id", format!("找不到父主构件 {}", input.parent_id)))?;
-        if comp.kind != "shell" {
-            return Err(invalid("parent_id", "盘管当前只支持挂在筒节（shell）上"));
-        }
-        let slot = slots
-            .iter()
-            .find(|s| s.id == comp.id)
-            .cloned()
-            .ok_or_else(|| invalid("parent_id", "父件缺少串联槽位"))?;
-        let d = comp
-            .params
-            .get("diameter_mm")
-            .and_then(|v| v.as_f64())
-            .ok_or_else(|| invalid("parent_id", "父件缺少直径参数"))?;
-        let t = comp
-            .params
-            .get("nominal_thickness_mm")
-            .and_then(|v| v.as_f64())
-            .ok_or_else(|| invalid("parent_id", "父件缺少壁厚参数"))?;
-        let basis = comp
-            .params
-            .get("diameter_basis")
-            .and_then(|v| v.as_str())
-            .unwrap_or("ID");
-        let di = if basis.eq_ignore_ascii_case("OD") {
-            d - 2.0 * t
-        } else {
-            d
-        };
-        (slot, di, t)
-    };
+    let (parent, _) = resolve_parent(
+        &doc,
+        &input.parent_id,
+        &["shell"],
+        "盘管当前只支持挂在筒节（shell）上",
+    )?;
+    let slot = parent.slot;
+    let di = parent.di_mm;
+    let t_shell = parent.thickness_mm;
 
     let coil_dia = input.coil_diameter_mm.unwrap_or_else(|| {
         if placement == "external" {

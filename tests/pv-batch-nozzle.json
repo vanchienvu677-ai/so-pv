@@ -1,0 +1,21 @@
+{
+  "entry": "pv-batch-nozzle",
+  "description": "在夹具筒节 shell_1 上通过多行 CSV 批量导入 2 个管口",
+  "design": "base_shell.sc",
+  "params": {
+    "default_parent_id": "shell_1",
+    "csv_text": "位号,公称直径,方位角,轴向位置,外伸长度,压力等级\nN1,DN100,0,1200,220,PN16\nN2,DN80,90,2600,200,PN16",
+    "with_bolt_holes": false,
+    "cut_opening": false
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "total": 2,
+        "inserted": 2,
+        "failed": 0
+      }
+    }
+  }
+}

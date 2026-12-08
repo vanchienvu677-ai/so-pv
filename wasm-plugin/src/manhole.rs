@@ -8,9 +8,9 @@ use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
 use crate::error::invalid;
 use crate::geometry::{create_component, radial_dir};
+use crate::parent_resolve::{head_outer_surface_x, resolve_axial_x, resolve_parent};
 use crate::schema::{Attachment, Weld};
 use crate::store::{self, cmd};
-use crate::topology;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::f64::consts::PI;
@@ -109,89 +109,28 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     let cut_opening = input.cut_opening.unwrap_or(false);
 
     let mut doc = store::open(input.if_revision)?;
-    let (parent_kind, parent_body, slot, di, t_parent, head_dir, parent_grade) = {
-        let assembly = doc.assembly().cloned().unwrap_or_default();
-        let slots =
-            topology::layout(&assembly.main_components).map_err(|e| invalid("assembly", e))?;
-        let comp = assembly
-            .main_components
-            .iter()
-            .find(|c| c.id == input.parent_id)
-            .ok_or_else(|| invalid("parent_id", format!("找不到父主构件 {}", input.parent_id)))?;
-        if !matches!(comp.kind.as_str(), "shell" | "elliptical_head" | "spherical_head" | "dished_head" | "flat_head") {
-            return Err(invalid(
-                "parent_id",
-                "人孔支持挂在筒节（shell）或封头（elliptical/spherical/flat）上",
-            ));
-        }
-        let slot = slots
-            .iter()
-            .find(|s| s.id == comp.id)
-            .cloned()
-            .ok_or_else(|| invalid("parent_id", "父件缺少串联槽位"))?;
-        let d = comp
-            .params
-            .get("diameter_mm")
-            .and_then(|v| v.as_f64())
-            .ok_or_else(|| invalid("parent_id", "父件缺少直径参数"))?;
-        let t = comp
-            .params
-            .get("nominal_thickness_mm")
-            .or_else(|| comp.params.get("thickness_mm"))
-            .and_then(|v| v.as_f64())
-            .ok_or_else(|| invalid("parent_id", "父件缺少壁厚参数"))?;
-        let basis = comp
-            .params
-            .get("diameter_basis")
-            .and_then(|v| v.as_str())
-            .unwrap_or("ID");
-        let di = if basis.eq_ignore_ascii_case("OD") {
-            d - 2.0 * t
-        } else {
-            d
-        };
-        let dir = comp
-            .params
-            .get("direction")
-            .and_then(|v| v.as_str())
-            .unwrap_or("+X")
-            .to_string();
-        let pg = comp
-            .params
-            .get("material")
-            .and_then(|v| v.as_str())
-            .unwrap_or("Q345R")
-            .to_string();
-        let pbody = comp
-            .params
-            .get("body")
-            .and_then(|v| v.as_str())
-            .map(str::to_string);
-        (comp.kind.clone(), pbody, slot, di, t, dir, pg)
-    };
+    let (parent, _) = resolve_parent(
+        &doc,
+        &input.parent_id,
+        &["shell", "elliptical_head", "spherical_head", "dished_head", "flat_head"],
+        "人孔支持挂在筒节（shell）或封头（elliptical/spherical/dished/flat）上",
+    )?;
+    let parent_body = parent.body.clone();
+    let di = parent.di_mm;
+    let t_parent = parent.thickness_mm;
 
     let grade = input
         .material
         .as_deref()
         .filter(|s| !s.trim().is_empty())
         .map(str::to_string)
-        .unwrap_or(parent_grade);
+        .unwrap_or_else(|| parent.material.clone());
     let host_material = catalog::host_material(&grade)?;
 
     let axial_ref = input.axial_ref.as_deref().unwrap_or("left_tl").to_string();
-    let (base_pt, axis, x_abs, axial_pos_stored) = if parent_kind == "shell" {
-        let pos = input.axial_pos_mm.unwrap_or(slot.length_mm / 2.0);
-        if pos < 0.0 || pos > slot.length_mm {
-            return Err(invalid(
-                "axial_pos_mm",
-                format!("轴向位置需在父筒节 0 ~ {:.1} mm 范围内", slot.length_mm),
-            ));
-        }
-        let x = if axial_ref == "right_tl" {
-            slot.end_mm() - pos
-        } else {
-            slot.start_mm + pos
-        };
+    let (base_pt, axis, x_abs, axial_pos_stored) = if parent.kind == "shell" {
+        let pos = input.axial_pos_mm.unwrap_or(parent.slot.length_mm / 2.0);
+        let x = resolve_axial_x(&parent.slot, &axial_ref, pos, "父筒节")?;
         let d = radial_dir(input.angle_deg);
         let r_out = di / 2.0 + t_parent;
         ([x, d[1] * r_out, d[2] * r_out], d, x, pos)
@@ -204,27 +143,13 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 format!("封头偏心距需在 0 ~ {r_max:.1} mm 之间"),
             ));
         }
-        let sign = if head_dir.eq_ignore_ascii_case("-X") {
+        let sign = if parent.direction.eq_ignore_ascii_case("-X") {
             -1.0
         } else {
             1.0
         };
         let d_rad = radial_dir(input.angle_deg);
-        let tangent_x = if sign < 0.0 { slot.end_mm() } else { slot.start_mm };
-        let x_surf = if parent_kind == "flat_head" {
-            if sign < 0.0 { slot.start_mm } else { slot.end_mm() }
-        } else if parent_kind == "spherical_head" {
-            let r_s = di / 2.0 + t_parent;
-            let h2 = (slot.length_mm - di / 2.0).max(0.0);
-            let sph_x = (r_s * r_s - offset * offset).max(0.0).sqrt();
-            tangent_x + sign * (h2 + sph_x)
-        } else {
-            let a = di / 2.0 + t_parent;
-            let b = di / 4.0 + t_parent;
-            let h2 = (slot.length_mm - di / 4.0).max(0.0);
-            let ell_x = b * (1.0 - (offset / a).powi(2)).max(0.0).sqrt();
-            tangent_x + sign * (h2 + ell_x)
-        };
+        let x_surf = head_outer_surface_x(&parent, offset);
         (
             [x_surf, d_rad[1] * offset, d_rad[2] * offset],
             [sign, 0.0, 0.0],
@@ -716,23 +641,6 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             )?;
         }
 
-        // 6) 可选壳体真实布尔开孔
-        if cut_opening {
-            if let Some(ref pbody) = parent_body {
-                cmd(
-                    "solid.cylinder",
-                    json!({
-                        "radius": od / 2.0 - wall,
-                        "height": t_parent * 4.0 + 120.0,
-                        "base": pt_along(-(t_parent * 2.0 + 60.0)),
-                        "axis": axis,
-                        "operation": "cut",
-                        "targets": [pbody],
-                    }),
-                )?;
-            }
-        }
-
         cmd(
             "material.assign",
             json!({ "bodies": [body], "material": host_material }),
@@ -795,6 +703,22 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     }
 
     let (revision, _) = store::commit_or_preview(&mut doc)?;
+    // 6) 提交成功后再对父壳体执行真实布尔开孔，避免 revision 冲突时不可逆破坏父壳体
+    if cut_opening && !preview {
+        if let Some(ref pbody) = parent_body {
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": od / 2.0 - wall,
+                    "height": t_parent * 4.0 + 120.0,
+                    "base": pt_along(-(t_parent * 2.0 + 60.0)),
+                    "axis": axis,
+                    "operation": "cut",
+                    "targets": [pbody],
+                }),
+            )?;
+        }
+    }
     Ok(json!({
         "ok": true,
         "preview": preview,

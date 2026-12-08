@@ -1,0 +1,22 @@
+{
+  "entry": "pv-catalog-lookup",
+  "description": "查询 GB/T 151 换热管中心距、折流板最小厚度与拉杆标准数据",
+  "params": {
+    "kind": "hx_tube",
+    "tube_od_mm": 25,
+    "shell_dn_mm": 1200,
+    "unsupported_span_mm": 600,
+    "grade": "I"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "kind": "hx_tube",
+        "min_pitch_mm": 32.0,
+        "u_bend_min_radius_mm": 100.0,
+        "baffle_min_thickness_mm": 8.0
+      }
+    }
+  }
+}

@@ -146,6 +146,50 @@ pub fn commit_or_preview(doc: &mut Document) -> Result<(u64, bool), PluginError>
     Ok((save(doc)?, false))
 }
 
+/// 读取 `user-storage@0.1` 跨设计用户偏好（字符串）。无记录、宿主未授权或单测环境下静默返回 `None`。
+#[cfg(target_arch = "wasm32")]
+pub fn pref_get_str(key: &str) -> Option<String> {
+    let raw = crate::craft::plugin::user_storage::get(key).ok()??;
+    serde_json::from_str::<String>(&raw)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn pref_get_str(_key: &str) -> Option<String> {
+    None
+}
+
+/// 写入 `user-storage@0.1` 跨设计用户偏好（仅在非预览的 `edit` 入口调用，不产生撤销步）。
+#[cfg(target_arch = "wasm32")]
+pub fn pref_set_str(key: &str, val: &str) {
+    let trimmed = val.trim();
+    if trimmed.is_empty() || is_preview() {
+        return;
+    }
+    let _ = crate::craft::plugin::user_storage::set(key, &json!(trimmed).to_string());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn pref_set_str(_key: &str, _val: &str) {}
+
+/// 调用 `forms@0.1` 打开预填参数的宿主原生表单。
+/// 在无界面/CLI 模式下宿主返回 `PluginError::Unsupported`，本函数静默返回 `Ok(false)` 而不报错。
+#[cfg(target_arch = "wasm32")]
+pub fn open_form(entry: &str, params: &Value) -> Result<bool, PluginError> {
+    match crate::craft::plugin::forms::open(entry, &params.to_string()) {
+        Ok(()) => Ok(true),
+        Err(PluginError::Unsupported(_)) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn open_form(_entry: &str, _params: &Value) -> Result<bool, PluginError> {
+    Ok(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::ensure_revision;

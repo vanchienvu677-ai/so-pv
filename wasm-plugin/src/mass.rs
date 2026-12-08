@@ -1,0 +1,606 @@
+//! 压力容器主构件与附属件单一质量/容积/内表面积计算引擎（SSOT）。
+//!
+//! 停靠面板（`panel.rs`）与工程 BOM 导出（`export.rs`）共同调用本模块，
+//! 彻底消除两处各自维护算重公式造成的面板总重与 BOM 总重漂移。
+
+use crate::catalog;
+use crate::schema::{Attachment, MainComponent};
+use std::f64::consts::PI;
+
+/// 2:1 标准椭圆封头内表面积因子：`1 + ln(2 + sqrt(3)) / (2*sqrt(3)) ≈ 1.380173`
+pub const ELL_AREA_FACTOR: f64 = 1.380_172_998;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct MainGeoMetrics {
+    pub volume_m3: f64,
+    pub inner_area_m2: f64,
+    pub metal_kg: f64,
+}
+
+/// 统一解析主构件的折算内径 `Di`（mm）与名义壁厚 `δn`（mm）。
+pub fn main_di_tn(c: &MainComponent) -> (f64, f64) {
+    let d = c
+        .params
+        .get("diameter_mm")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0);
+    let tn = c
+        .params
+        .get("nominal_thickness_mm")
+        .or_else(|| c.params.get("thickness_mm"))
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0);
+    let basis = c
+        .params
+        .get("diameter_basis")
+        .and_then(|v| v.as_str())
+        .unwrap_or("ID");
+    let di = if basis.eq_ignore_ascii_case("OD") {
+        (d - 2.0 * tn).max(0.0)
+    } else {
+        d.max(0.0)
+    };
+    (di, tn)
+}
+
+/// 计算单件主构件的内容积（m³）、内表面积（m²）与理论金属净重（kg）。
+pub fn main_component_metrics(c: &MainComponent) -> MainGeoMetrics {
+    let (di, t) = main_di_tn(c);
+    let ri = di * 0.5;
+    let ro = ri + t;
+    let rho = catalog::density_kg_m3(
+        c.params
+            .get("material")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Q345R"),
+    );
+
+    match c.kind.as_str() {
+        "shell" => {
+            let len = c
+                .params
+                .get("length_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            MainGeoMetrics {
+                volume_m3: PI * ri * ri * len * 1e-9,
+                inner_area_m2: PI * di * len * 1e-6,
+                metal_kg: PI * (ro * ro - ri * ri) * len * 1e-9 * rho,
+            }
+        }
+        "elliptical_head" => {
+            let h2 = c
+                .params
+                .get("straight_flange_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(40.0);
+            let bi = di * 0.25;
+            let bo = bi + t;
+            let v_in = (2.0 / 3.0) * PI * ri * ri * bi + PI * ri * ri * h2;
+            let v_out = (2.0 / 3.0) * PI * ro * ro * bo + PI * ro * ro * h2;
+            MainGeoMetrics {
+                volume_m3: v_in * 1e-9,
+                inner_area_m2: (PI * ri * ri * ELL_AREA_FACTOR + PI * di * h2) * 1e-6,
+                metal_kg: (v_out - v_in).max(0.0) * 1e-9 * rho,
+            }
+        }
+        "spherical_head" => {
+            let h2 = c
+                .params
+                .get("straight_flange_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(25.0);
+            let v_in = (2.0 / 3.0) * PI * ri.powi(3) + PI * ri * ri * h2;
+            let v_out = (2.0 / 3.0) * PI * ro.powi(3) + PI * ro * ro * h2;
+            MainGeoMetrics {
+                volume_m3: v_in * 1e-9,
+                inner_area_m2: (2.0 * PI * ri * ri + PI * di * h2) * 1e-6,
+                metal_kg: (v_out - v_in).max(0.0) * 1e-9 * rho,
+            }
+        }
+        "dished_head" => {
+            let h2 = c
+                .params
+                .get("straight_flange_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(25.0);
+            let hi = di * 0.1938;
+            let v_in = PI * hi * (3.0 * ri * ri + hi * hi) / 6.0 + PI * ri * ri * h2;
+            let v_out =
+                PI * (hi + t) * (3.0 * ro * ro + (hi + t).powi(2)) / 6.0 + PI * ro * ro * h2;
+            MainGeoMetrics {
+                volume_m3: v_in * 1e-9,
+                inner_area_m2: (PI * (ri * ri + hi * hi) + PI * di * h2) * 1e-6,
+                metal_kg: (v_out - v_in).max(0.0) * 1e-9 * rho,
+            }
+        }
+        "flat_head" => MainGeoMetrics {
+            volume_m3: 0.0,
+            inner_area_m2: PI * ri * ri * 1e-6,
+            metal_kg: PI * ro * ro * t * 1e-9 * rho,
+        },
+        "cone" => {
+            let basis = c
+                .params
+                .get("diameter_basis")
+                .and_then(|v| v.as_str())
+                .unwrap_or("ID");
+            let dl = c
+                .params
+                .get("large_diameter_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(di);
+            let ds = c
+                .params
+                .get("small_diameter_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(di * 0.5);
+            let r_li = if basis.eq_ignore_ascii_case("OD") {
+                (dl - 2.0 * t).max(0.0) * 0.5
+            } else {
+                dl * 0.5
+            };
+            let r_si = if basis.eq_ignore_ascii_case("OD") {
+                (ds - 2.0 * t).max(0.0) * 0.5
+            } else {
+                ds * 0.5
+            };
+            let r_lo = r_li + t;
+            let r_so = r_si + t;
+            let len = c
+                .params
+                .get("length_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let v_in = (PI * len / 3.0) * (r_li * r_li + r_li * r_si + r_si * r_si);
+            let v_out = (PI * len / 3.0) * (r_lo * r_lo + r_lo * r_so + r_so * r_so);
+            let slant = ((r_li - r_si).powi(2) + len * len).sqrt();
+            MainGeoMetrics {
+                volume_m3: v_in * 1e-9,
+                inner_area_m2: PI * (r_li + r_si) * slant * 1e-6,
+                metal_kg: (v_out - v_in).max(0.0) * 1e-9 * rho,
+            }
+        }
+        _ => MainGeoMetrics::default(),
+    }
+}
+
+/// 便捷获取单件主构件理论金属净重（kg）。
+pub fn main_mass_kg(c: &MainComponent) -> f64 {
+    main_component_metrics(c).metal_kg
+}
+
+/// 计算单件附属件的理论金属净重（kg），面板汇总与 BOM 明细共用。
+pub fn attachment_mass_kg(att: &Attachment) -> f64 {
+    let rho = catalog::density_kg_m3(
+        att.params
+            .get("material")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Q345R"),
+    );
+    match att.kind.as_str() {
+        "nozzle_manhole" => {
+            let od = att
+                .params
+                .get("pipe_od_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let wall = att
+                .params
+                .get("pipe_thickness_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let len = att
+                .params
+                .get("projection_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0)
+                + att
+                    .params
+                    .get("inner_protrusion_mm")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.0);
+            let r_out = od * 0.5;
+            let r_in = (r_out - wall).max(0.0);
+            let metal_mm3 = PI * (r_out * r_out - r_in * r_in) * len;
+            let flg_od = att
+                .params
+                .get("flange_od_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let flg_t = att
+                .params
+                .get("flange_thickness_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let flg_mm3 = if flg_od > od && flg_t > 0.0 {
+                let r_f = flg_od * 0.5;
+                PI * (r_f * r_f - r_in * r_in).max(0.0) * flg_t
+            } else {
+                0.0
+            };
+            let cover_t = att
+                .params
+                .get("cover_thickness_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let cover_mm3 = if cover_t > 0.0 && flg_od > 0.0 {
+                PI * (flg_od * 0.5).powi(2) * cover_t
+            } else if att.params.get("with_blind").and_then(|v| v.as_bool()) == Some(true)
+                && flg_od > 0.0
+                && flg_t > 0.0
+            {
+                PI * (flg_od * 0.5).powi(2) * flg_t
+            } else {
+                0.0
+            };
+            (metal_mm3 + flg_mm3 + cover_mm3) * 1e-9 * rho
+        }
+        "repad" => {
+            let d_pad = att
+                .params
+                .get("repad_od_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let t_pad = att
+                .params
+                .get("thickness_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            0.75 * PI * (d_pad * 0.5).powi(2) * t_pad * 1e-9 * rho
+        }
+        "saddle" => {
+            let width = att
+                .params
+                .get("saddle_width_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let web_t = att
+                .params
+                .get("web_thickness_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let base_t = att
+                .params
+                .get("base_plate_thickness_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let base_w = att
+                .params
+                .get("base_width_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let h = att
+                .params
+                .get("center_height_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let r_shell = att
+                .params
+                .get("shell_od_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0)
+                * 0.5;
+            let approx_h = (h - r_shell * 0.7).max(100.0);
+            (base_w * base_t * width + 2.0 * (base_w * 0.7) * approx_h * web_t) * 1e-9 * rho
+        }
+        "stiffener_ring" => {
+            let r_shell = att
+                .params
+                .get("shell_od_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(2000.0)
+                * 0.5;
+            let web_h = att
+                .params
+                .get("web_height_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(100.0);
+            let web_t = att
+                .params
+                .get("web_thickness_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(10.0);
+            let flg_w = att
+                .params
+                .get("flange_width_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let flg_t = att
+                .params
+                .get("flange_thickness_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            (web_h * web_t + flg_w * flg_t) * 2.0 * PI * (r_shell + web_h * 0.5) * 1e-9 * rho
+        }
+        "vertical_support" => {
+            let stype = att
+                .params
+                .get("support_type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            match stype {
+                "skirt" => {
+                    let r_shell = att
+                        .params
+                        .get("shell_od_mm")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(2000.0)
+                        * 0.5;
+                    let sk_len = att
+                        .params
+                        .get("skirt_length_mm")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(2000.0);
+                    let sk_t = att
+                        .params
+                        .get("skirt_thickness_mm")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(12.0);
+                    let br_w = att
+                        .params
+                        .get("base_ring_width_mm")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(180.0);
+                    let br_t = att
+                        .params
+                        .get("base_ring_thickness_mm")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(28.0);
+                    let v_cyl = 2.0 * PI * (r_shell - sk_t * 0.5).max(50.0) * sk_t * sk_len;
+                    let v_ring = 2.0 * PI * r_shell * br_w * br_t;
+                    (v_cyl + v_ring) * 1e-9 * rho
+                }
+                "ear_lug" => {
+                    let count = att
+                        .params
+                        .get("count")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(4.0);
+                    let model = att
+                        .params
+                        .get("ear_model")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("B6");
+                    let dims = catalog::ear_lug_dims(model);
+                    let v_one = dims.base_width_mm * dims.base_depth_mm * dims.base_thk_mm
+                        + 2.0 * dims.height_mm * dims.base_depth_mm * 0.6 * dims.web_thk_mm
+                        + (dims.base_width_mm + 70.0) * (dims.height_mm + 80.0) * dims.pad_thk_mm;
+                    count * v_one * 1e-9 * rho
+                }
+                "leg" => {
+                    let count = att
+                        .params
+                        .get("count")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(4.0);
+                    let od = att
+                        .params
+                        .get("leg_od_mm")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(114.3);
+                    let len = att
+                        .params
+                        .get("leg_length_mm")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(1200.0);
+                    let r_o = od * 0.5;
+                    let r_i = (r_o - 6.0).max(0.0);
+                    count * PI * (r_o * r_o - r_i * r_i) * len * 1e-9 * rho
+                }
+                "rigid_ring" => {
+                    if let Some(m_kg) = att.params.get("mass_kg").and_then(|v| v.as_f64()) {
+                        m_kg
+                    } else {
+                        let ser = att
+                            .params
+                            .get("ring_series")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("A");
+                        let di = att
+                            .params
+                            .get("di_mm")
+                            .and_then(|v| v.as_f64())
+                            .unwrap_or(2000.0);
+                        catalog::ring_support_dims(ser, di).mass_kg
+                    }
+                }
+                "bracket" => {
+                    let count = att
+                        .params
+                        .get("count")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(4.0);
+                    let model = att
+                        .params
+                        .get("bracket_model")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("A");
+                    let di = att
+                        .params
+                        .get("di_mm")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(1600.0);
+                    let dims = catalog::bracket_support_dims(model, di);
+                    let v_one = dims.base_l_mm * dims.base_b_mm * dims.base_thk_mm
+                        + dims.height_mm * dims.base_l_mm * dims.web_thk_mm * 2.0
+                        + dims.pad_w_mm * dims.pad_h_mm * dims.pad_thk_mm;
+                    count * v_one * 1e-9 * rho
+                }
+                _ => 0.0,
+            }
+        }
+        "heating_coil" => {
+            let d_coil = att
+                .params
+                .get("coil_diameter_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let tube_od = att
+                .params
+                .get("tube_od_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(57.0);
+            let turns = att
+                .params
+                .get("turns")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let r_o = tube_od * 0.5;
+            let r_i = (r_o - 3.5).max(0.0);
+            PI * (r_o * r_o - r_i * r_i) * PI * d_coil * turns * 1e-9 * rho
+        }
+        "tube_bundle" => att
+            .params
+            .get("total_mass_kg")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0),
+        "lifting_lug" => {
+            let style = att
+                .params
+                .get("lug_style")
+                .and_then(|v| v.as_str())
+                .unwrap_or("SP");
+            let load_t = att
+                .params
+                .get("load_ton")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(5.0);
+            let dims = catalog::lifting_lug_dims_for(style, load_t);
+            let vol = dims.width_mm * dims.height_mm * dims.thickness_mm
+                + dims.pad_width_mm * dims.pad_width_mm * 0.5 * dims.pad_thk_mm;
+            vol * 1e-9 * rho
+        }
+        "vessel_flange" => {
+            let od = att
+                .params
+                .get("od_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let dn = att
+                .params
+                .get("dn")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let thk = att
+                .params
+                .get("thickness_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let total_h = att
+                .params
+                .get("total_height_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(thk);
+            let r_o = od * 0.5;
+            let r_i = dn * 0.5;
+            let v_ring = PI * (r_o * r_o - r_i * r_i).max(0.0) * thk;
+            let neck_h = (total_h - thk).max(0.0);
+            let r_neck = (r_i + 36.0).min(r_o);
+            let v_neck = PI * (r_neck * r_neck - r_i * r_i).max(0.0) * neck_h;
+            (v_ring + v_neck) * 1e-9 * rho
+        }
+        "insulation_ring" => {
+            let r_shell = att
+                .params
+                .get("shell_od_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(2000.0)
+                * 0.5;
+            let w = att
+                .params
+                .get("ring_width_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(65.0);
+            let t_r = att
+                .params
+                .get("thickness_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(6.0);
+            2.0 * PI * (r_shell + w * 0.5) * w * t_r * 1e-9 * rho
+        }
+        "tray_support_ring" => {
+            let di = att
+                .params
+                .get("diameter_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(1600.0);
+            let w = att
+                .params
+                .get("ring_width_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(65.0);
+            let t_r = att
+                .params
+                .get("thickness_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(10.0);
+            2.0 * PI * (di * 0.5 - w * 0.5).max(50.0) * w * t_r * 1e-9 * rho
+        }
+        "liquid_distributor" | "liquid_collector" => {
+            let d = att
+                .params
+                .get("diameter_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(1600.0);
+            let h = att
+                .params
+                .get("height_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(200.0);
+            let t_p = att
+                .params
+                .get("thickness_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(5.0);
+            (PI * (d * 0.5).powi(2) + PI * d * h) * t_p * 1e-9 * rho
+        }
+        _ => 0.0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{json, Map};
+
+    #[test]
+    fn shell_and_rigid_ring_mass_match_expected() {
+        let shell = MainComponent {
+            id: "shell_1".into(),
+            kind: "shell".into(),
+            component: "SHELL_1".into(),
+            params: json!({
+                "diameter_basis": "ID",
+                "diameter_mm": 2000.0,
+                "nominal_thickness_mm": 10.0,
+                "length_mm": 4000.0,
+                "material": "Q345R"
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: Map::new(),
+        };
+        let m = main_component_metrics(&shell);
+        assert!((m.metal_kg - 1982.89).abs() < 1.0);
+        assert!((m.volume_m3 - 4.0 * PI).abs() < 1e-3);
+
+        let ring = Attachment {
+            id: "vs_1".into(),
+            kind: "vertical_support".into(),
+            parent_id: Some("shell_1".into()),
+            component: None,
+            params: json!({
+                "support_type": "rigid_ring",
+                "ring_series": "A",
+                "di_mm": 2000.0
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: Map::new(),
+        };
+        assert_eq!(attachment_mass_kg(&ring), 821.0);
+    }
+}

@@ -1,0 +1,301 @@
+//! 整机一键模板向导（`pv-wizard-horizontal-tank` 卧式双鞍座储罐）。
+//!
+//! 设计约束（与规划 v1.6 §5.4 一致）：
+//! - 单表单轻量标量字段（无数组），内部串联调用既有标准件建模原语；
+//! - 实时预览（`plugin.preview == true`）仅生成「左封头 + 筒节 + 右封头」包络体，保障 300 ms 防抖流畅；
+//! - 正式执行补全双鞍座（左固定端 F + 右滑动端 S）、可选标准管口包（N1/N2/N3/M1）与技术特性表
+//!   （自动按 TSG 21-2016 图 A-1/A-2 完成容器类别推导）。
+
+use crate::craft::plugin::types::PluginError;
+use crate::error::invalid;
+use crate::geometry;
+use crate::manhole;
+use crate::saddle;
+use crate::store;
+use crate::tech_spec;
+use serde_json::{json, Value};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct HorizontalTankPlan {
+    pub vessel_tag: String,
+    pub vessel_name: String,
+    pub design_pressure_mpa: f64,
+    pub design_temp_c: f64,
+    pub medium_group: String,
+    pub diameter_mm: f64,
+    pub shell_length_mm: f64,
+    pub nominal_thickness_mm: f64,
+    pub head_type: String, // EHA / THA / EHS
+    pub material: String,
+    pub saddle_type: String,
+    pub saddle_a_mm: f64,
+    pub saddle_material: String,
+    pub with_standard_nozzles: bool,
+    pub with_bolt_holes: bool,
+}
+
+fn str_or<'a>(v: &'a Value, key: &str, default: &'a str) -> &'a str {
+    v.get(key)
+        .and_then(|x| x.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(default)
+}
+
+fn num_or(v: &Value, key: &str, default: f64) -> f64 {
+    v.get(key).and_then(|x| x.as_f64()).unwrap_or(default)
+}
+
+/// 纯函数校验与规划卧式双鞍座储罐参数（便于无宿主单元测试）。
+pub fn plan_horizontal_tank(params: &Value) -> Result<HorizontalTankPlan, PluginError> {
+    let diameter_mm = num_or(params, "diameter_mm", 2400.0);
+    let shell_length_mm = num_or(params, "shell_length_mm", 4000.0);
+    let nominal_thickness_mm = num_or(params, "nominal_thickness_mm", 14.0);
+    let design_pressure_mpa = num_or(params, "design_pressure_mpa", 1.6);
+    let design_temp_c = num_or(params, "design_temp_c", 100.0);
+
+    if !(300.0..=5000.0).contains(&diameter_mm) {
+        return Err(invalid("diameter_mm", "筒体内径应在 300 ~ 5000 mm 之间"));
+    }
+    if !(500.0..=30000.0).contains(&shell_length_mm) {
+        return Err(invalid("shell_length_mm", "筒节长度应在 500 ~ 30000 mm 之间"));
+    }
+    if !(4.0..=200.0).contains(&nominal_thickness_mm) {
+        return Err(invalid("nominal_thickness_mm", "名义壁厚应在 4 ~ 200 mm 之间"));
+    }
+    if design_pressure_mpa < 0.0 {
+        return Err(invalid("design_pressure_mpa", "设计压力不能为负"));
+    }
+
+    let head_type = str_or(params, "head_type", "EHA").to_ascii_uppercase();
+    if !matches!(head_type.as_str(), "EHA" | "THA" | "EHS") {
+        return Err(invalid("head_type", "封头型式仅支持 EHA / THA / EHS"));
+    }
+
+    let ri = diameter_mm * 0.5;
+    let recommended_a = (0.2 * shell_length_mm).min(0.5 * ri).max(200.0).round();
+    let saddle_a_mm = params
+        .get("saddle_a_mm")
+        .and_then(|v| v.as_f64())
+        .filter(|&v| v > 0.0)
+        .unwrap_or(recommended_a);
+    if saddle_a_mm * 2.0 >= shell_length_mm {
+        return Err(invalid(
+            "saddle_a_mm",
+            format!("双鞍座距切线距离 2×A={:.0} mm 不得大于等于筒长 {shell_length_mm:.0} mm", saddle_a_mm * 2.0),
+        ));
+    }
+
+    Ok(HorizontalTankPlan {
+        vessel_tag: str_or(params, "vessel_tag", "V-101").to_string(),
+        vessel_name: str_or(params, "vessel_name", "卧式储罐").to_string(),
+        design_pressure_mpa,
+        design_temp_c,
+        medium_group: str_or(params, "medium_group", "second").to_string(),
+        diameter_mm,
+        shell_length_mm,
+        nominal_thickness_mm,
+        head_type,
+        material: str_or(params, "material", "Q345R").to_string(),
+        saddle_type: str_or(params, "saddle_type", "BI").to_string(),
+        saddle_a_mm,
+        saddle_material: str_or(params, "saddle_material", "Q235B").to_string(),
+        with_standard_nozzles: params
+            .get("with_standard_nozzles")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true),
+        with_bolt_holes: params
+            .get("with_bolt_holes")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+    })
+}
+
+fn insert_head_by_type(plan: &HorizontalTankPlan, direction: &str) -> Result<Value, PluginError> {
+    let req = json!({
+        "diameter_basis": "ID",
+        "diameter_mm": plan.diameter_mm,
+        "nominal_thickness_mm": plan.nominal_thickness_mm,
+        "direction": direction,
+        "material": plan.material,
+    });
+    match plan.head_type.as_str() {
+        "THA" => geometry::insert_dished_head(&req),
+        "EHS" => geometry::insert_spherical_head(&req),
+        _ => geometry::insert_head(&req),
+    }
+}
+
+/// `pv-wizard-horizontal-tank` 运行时入口：一键生成卧式双鞍座储罐。
+pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
+    let plan = plan_horizontal_tank(params)?;
+    let preview = store::is_preview();
+
+    // 1) 左封头 (-X)
+    let left_head = insert_head_by_type(&plan, "-X")?;
+    // 2) 筒节
+    let shell = geometry::insert_shell(&json!({
+        "diameter_basis": "ID",
+        "diameter_mm": plan.diameter_mm,
+        "nominal_thickness_mm": plan.nominal_thickness_mm,
+        "length_mm": plan.shell_length_mm,
+        "longitudinal_seam_angle_deg": 45.0,
+        "material": plan.material,
+    }))?;
+    let shell_id = shell
+        .get("id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("shell_1")
+        .to_string();
+    // 3) 右封头 (+X)
+    let right_head = insert_head_by_type(&plan, "+X")?;
+
+    let mut created_ids = vec![
+        left_head.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        shell_id.clone(),
+        right_head.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+    ];
+
+    // 实时预览模式只生成主体包络（左封头 + 筒节 + 右封头），确保 300 ms 防抖流畅
+    if preview {
+        return Ok(json!({
+            "ok": true,
+            "preview": true,
+            "vessel_tag": plan.vessel_tag,
+            "shell_id": shell_id,
+            "components_created": created_ids.len(),
+            "created_ids": created_ids,
+        }));
+    }
+
+    // 4) 左固定端鞍座 + 右滑动端鞍座（NB/T 47065.1 查表）
+    let s_left = saddle::insert(&json!({
+        "parent_id": shell_id,
+        "saddle_type": plan.saddle_type,
+        "end_kind": "fixed",
+        "ref_end": "left_tl",
+        "a_mm": plan.saddle_a_mm,
+        "use_standard_table": true,
+        "with_wear_plate": true,
+        "material": plan.saddle_material,
+    }))?;
+    let s_right = saddle::insert(&json!({
+        "parent_id": shell_id,
+        "saddle_type": plan.saddle_type,
+        "end_kind": "sliding",
+        "ref_end": "right_tl",
+        "a_mm": plan.saddle_a_mm,
+        "use_standard_table": true,
+        "with_wear_plate": true,
+        "material": plan.saddle_material,
+    }))?;
+    for s in [&s_left, &s_right] {
+        if let Some(id) = s.get("id").and_then(|v| v.as_str()) {
+            created_ids.push(id.to_string());
+        }
+    }
+
+    // 5) 可选标准管口包（避开双鞍座与 45° 纵焊缝）
+    if plan.with_standard_nozzles {
+        let l = plan.shell_length_mm;
+        let nozzles = [
+            ("N1", 100.0, 0.0, (l * 0.25).round(), 220.0),
+            ("N2", 80.0, 180.0, (l * 0.50).round(), 220.0),
+            ("N3", 50.0, 0.0, (l * 0.78).round(), 200.0),
+        ];
+        for (tag, dn, ang, ax, proj) in nozzles {
+            let n = geometry::insert_nozzle(&json!({
+                "parent_id": shell_id,
+                "dn": dn,
+                "tag": tag,
+                "angle_deg": ang,
+                "axial_pos_mm": ax,
+                "axial_ref": "left_tl",
+                "projection_mm": proj,
+                "flange_standard": "HG/T 20592-2009",
+                "pressure_rating": "PN16",
+                "flange_type": "WN",
+                "facing": "RF",
+                "with_flange": true,
+                "with_bolt_holes": plan.with_bolt_holes,
+                "material": plan.material,
+            }))?;
+            if let Some(id) = n.get("id").and_then(|v| v.as_str()) {
+                created_ids.push(id.to_string());
+            }
+        }
+        if plan.diameter_mm >= 1000.0 && l >= 2000.0 {
+            let mh = manhole::insert(&json!({
+                "parent_id": shell_id,
+                "standard": "HG/T 21518-2014",
+                "dn": 500,
+                "pressure_rating": "PN16",
+                "tag": "M1",
+                "angle_deg": 0.0,
+                "axial_pos_mm": (l * 0.52).round(),
+                "axial_ref": "left_tl",
+                "projection_mm": 260.0,
+                "with_davit": true,
+                "with_bolt_holes": plan.with_bolt_holes,
+                "material": plan.material,
+            }))?;
+            if let Some(id) = mh.get("id").and_then(|v| v.as_str()) {
+                created_ids.push(id.to_string());
+            }
+        }
+    }
+
+    // 6) 写入技术特性表并自动推导 TSG 21-2016 容器类别
+    let ts_reply = tech_spec::update(&json!({
+        "vessel_tag": plan.vessel_tag,
+        "vessel_name": plan.vessel_name,
+        "design_code": "GB/T 150-2024",
+        "chamber_id": "ch_1",
+        "chamber_name": "主腔",
+        "design_pressure_mpa": plan.design_pressure_mpa,
+        "design_temp_c": plan.design_temp_c,
+        "medium_group": plan.medium_group,
+        "vessel_category_mode": "auto",
+    }))?;
+
+    Ok(json!({
+        "ok": true,
+        "preview": false,
+        "vessel_tag": plan.vessel_tag,
+        "vessel_name": plan.vessel_name,
+        "shell_id": shell_id,
+        "saddle_a_mm": plan.saddle_a_mm,
+        "vessel_category": ts_reply.get("vessel_category").cloned().unwrap_or(Value::Null),
+        "vessel_category_label": ts_reply.get("vessel_category_label").cloned().unwrap_or(Value::Null),
+        "components_created": created_ids.len(),
+        "created_ids": created_ids,
+        "data_revision": ts_reply.get("data_revision").cloned().unwrap_or(Value::Null),
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plans_default_horizontal_tank_and_recommends_saddle_a() {
+        let p = plan_horizontal_tank(&json!({
+            "vessel_tag": "V-301",
+            "diameter_mm": 2400.0,
+            "shell_length_mm": 4000.0
+        }))
+        .unwrap();
+        assert_eq!(p.saddle_a_mm, 600.0);
+        assert_eq!(p.head_type, "EHA");
+    }
+
+    #[test]
+    fn rejects_invalid_saddle_span() {
+        let err = plan_horizontal_tank(&json!({
+            "diameter_mm": 2000.0,
+            "shell_length_mm": 1000.0,
+            "saddle_a_mm": 600.0
+        }));
+        assert!(err.is_err());
+    }
+}

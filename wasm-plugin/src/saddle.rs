@@ -1,24 +1,17 @@
-//! 卧式容器鞍式支座（NB/T 47065.1-2018 参考，**简化几何**）。
+//! 卧式容器鞍式支座（NB/T 47065.1-2018 A/BI/BII 查表建模）。
 //!
 //! 几何路线：在 YZ 平面（垂直于筒体轴、x=+Y / y=+Z）画封闭截面，
-//! 再沿 +X 法向拉伸；这比「圆柱带求交」更直接，也让腹板与弧板同源。
-//! 已用 `solidcraft-cli run` 验证 `sketch.create(plane="YZ")` + `solid.extrude`
-//! 可用（YZ 法向为 +X，positive 即 +X），故不再保留圆柱带回退分支。
-//! 截面：底板矩形 + 左右两块腹板（梯形、弧顶贴弧板内径）+ 弧板环形扇区；
-//! 需要时再叠一条同轴耐磨板带（内径 = 筒体外径，比弧板略宽、包角略大）。
-//!
-//! 诚实标注：未按 NB/T 47065.1 的 A/BI/BII 系列尺寸表取值，
-//! 因此 `representation` 恒为 `"simplified"`，不声明标准符合性；
-//! `saddle_type` 只记录用户选型，不据此查表。
+//! 再沿 +X 法向拉伸；包含底板、双腹板（150° 大包角自动插入切线过渡肩点防自交）、
+//! 弧板、纵向筋板、地脚螺栓孔及可选耐磨板。
 
 use crate::catalog;
 use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
 use crate::error::invalid;
-use crate::geometry::{add_param, create_component, track_move};
+use crate::geometry::{create_component, track_move};
+use crate::parent_resolve::{resolve_axial_x, resolve_parent};
 use crate::schema::Attachment;
 use crate::store::{self, cmd};
-use crate::topology;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
@@ -228,52 +221,28 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     let host_material = catalog::host_material(grade)?;
 
     let mut doc = store::open(input.if_revision)?;
-    let (slot, di, shell_t, l_span) = {
-        let assembly = doc.assembly().cloned().unwrap_or_default();
-        let slots =
-            topology::layout(&assembly.main_components).map_err(|e| invalid("assembly", e))?;
-        let comp = assembly
-            .main_components
-            .iter()
-            .find(|c| c.id == input.parent_id)
-            .ok_or_else(|| invalid("parent_id", format!("找不到父主构件 {}", input.parent_id)))?;
-        if comp.kind != "shell" {
-            return Err(invalid(
-                "parent_id",
-                "鞍式支座只能挂在筒节上；请选择 type = shell 的父主构件",
-            ));
-        }
-        let slot = slots
-            .iter()
-            .find(|s| s.id == comp.id)
-            .cloned()
-            .ok_or_else(|| invalid("parent_id", "父件缺少串联槽位"))?;
-        let d = comp
-            .params
-            .get("diameter_mm")
-            .and_then(|v| v.as_f64())
-            .ok_or_else(|| invalid("parent_id", "父件缺少直径参数"))?;
-        let t = comp
-            .params
-            .get("nominal_thickness_mm")
-            .and_then(|v| v.as_f64())
-            .ok_or_else(|| invalid("parent_id", "父件缺少壁厚参数"))?;
-        let basis = comp
-            .params
-            .get("diameter_basis")
-            .and_then(|v| v.as_str())
-            .unwrap_or("ID");
-        let di = if basis.eq_ignore_ascii_case("OD") {
-            d - 2.0 * t
-        } else {
-            d
-        };
-        let span = match (slots.first(), slots.last()) {
-            (Some(first), Some(last)) => last.end_mm() - first.start_mm,
-            _ => 0.0,
-        };
-        (slot, di, t, span)
-    };
+    let (parent, slots) = resolve_parent(
+        &doc,
+        &input.parent_id,
+        &["shell"],
+        "鞍式支座只能挂在筒节上；请选择 type = shell 的父主构件",
+    )?;
+    let slot = parent.slot;
+    let di = parent.di_mm;
+    let shell_t = parent.thickness_mm;
+    // NB/T 47065.1：L 为筒体切线间长度（仅统计筒节，不含封头曲面深度）
+    let l_span = doc
+        .assembly()
+        .map(|a| {
+            a.main_components
+                .iter()
+                .zip(slots.iter())
+                .filter(|(c, _)| c.kind == "shell")
+                .map(|(_, s)| s.length_mm)
+                .sum::<f64>()
+        })
+        .filter(|&v| v > 0.0)
+        .unwrap_or(slot.length_mm);
     let ri = di / 2.0;
     let r_od = ri + shell_t;
     let std_dims = catalog::saddle_standard_dims(di, &saddle_type);
@@ -340,11 +309,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         ));
     }
 
-    let x_center = if ref_end == "right_tl" {
-        slot.end_mm() - input.a_mm
-    } else {
-        slot.start_mm + input.a_mm
-    };
+    let x_center = resolve_axial_x(&slot, &ref_end, input.a_mm, "父筒节")?;
 
     let id = doc.next_id("saddle");
     control::progress(
@@ -356,16 +321,6 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     );
 
     let (comp_id, comp_name, body) = create_component(&format!("SADDLE_{saddle_type}"))?;
-    let p_h = format!("PV_SD{comp_id}_H");
-    let p_b = format!("PV_SD{comp_id}_B");
-    let p_tw = format!("PV_SD{comp_id}_TW");
-    let p_tb = format!("PV_SD{comp_id}_TB");
-    let p_a = format!("PV_SD{comp_id}_A");
-    add_param(&p_h, center_h)?;
-    add_param(&p_b, width)?;
-    add_param(&p_tw, web_t)?;
-    add_param(&p_tb, base_t)?;
-    add_param(&p_a, input.a_mm)?;
 
     // 1) 底板
     let sk_base = format!("Sk_SaddleBase_{comp_id}");
@@ -496,7 +451,8 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     params.insert("abs_x_mm".into(), json!(x_center));
     params.insert("rib_count".into(), json!(std_dims.rib_count));
     params.insert("bolt_hole_mm".into(), json!(std_dims.bolt_hole_mm));
-    params.insert("representation".into(), json!(if use_std { "standard_nb_t_47065_1" } else { "custom" }));
+    let rep = if use_std { "standard_nb_t_47065_1" } else { "custom" };
+    params.insert("representation".into(), json!(rep));
     params.insert(
         "standard_ref".into(),
         json!("NB/T 47065.1-2018"),
@@ -529,7 +485,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         "center_height_mm": center_h,
         "center_height_semantics": "底板底面至筒体中心线",
         "wear_plate": with_wear,
-        "representation": "simplified",
+        "representation": rep,
         "data_revision": revision,
     }))
 }

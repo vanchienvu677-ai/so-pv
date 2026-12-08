@@ -11,30 +11,46 @@
 
 wit_bindgen::generate!({
     path: "wit/craft-plugin.wit",
-    world: "panel-plugin",
+    world: "panel-dialog-plugin",
 });
 
 mod accessory;
 mod adopt;
+mod batch_nozzle;
 mod catalog;
 mod coil;
 mod cone;
+mod dialog;
 mod error;
+mod export;
+mod fittings_safety_data;
+mod flange_ext_data;
 mod geometry;
+mod hx_data;
+mod interference;
 mod internal;
 mod manhole;
+mod mass;
+mod materials_data;
 mod panel;
+mod parent_resolve;
+mod parts_ext_data;
+mod process_rules_data;
 mod repad;
 mod saddle;
 mod schema;
 mod stiffener;
 mod store;
+mod tech_spec;
 mod topology;
+mod tube_bundle;
 mod vertical_support;
 mod vessel_flange;
+mod wizard;
 
 use craft::plugin::log::{self, Level};
 use craft::plugin::types::PluginError;
+use exports::craft::plugin::dialog_provider;
 use exports::craft::plugin::entry::Guest;
 use exports::craft::plugin::ui_provider;
 use serde_json::{json, Value};
@@ -64,17 +80,21 @@ fn selfcheck() -> Result<Value, PluginError> {
         .map(|a| a.len())
         .unwrap_or(0);
 
-    Ok(json!({
-        "ok": true,
-        "design_name": inspect.get("name").cloned().unwrap_or(Value::Null),
-        "units": inspect.get("units").cloned().unwrap_or(Value::Null),
-        "component_count": count,
-        "has_data": snap.document.is_some(),
-        "schema_version": snap.document.as_ref().map(|d| d.schema_version).unwrap_or(0),
-        "data_revision": snap.document.as_ref().map(|d| d.data_revision).unwrap_or(0),
-        "data_format": snap.format,
-        "layout": "external:layouts/vessel_panel.json",
-    }))
+    let measured_metrics = snap.document.as_ref().and_then(panel::measure_summary);
+    let mut out = serde_json::Map::new();
+    out.insert("ok".into(), json!(true));
+    out.insert("design_name".into(), inspect.get("name").cloned().unwrap_or(Value::Null));
+    out.insert("units".into(), inspect.get("units").cloned().unwrap_or(Value::Null));
+    out.insert("component_count".into(), json!(count));
+    out.insert("has_data".into(), json!(snap.document.is_some()));
+    out.insert("schema_version".into(), json!(snap.document.as_ref().map(|d| d.schema_version).unwrap_or(0)));
+    out.insert("data_revision".into(), json!(snap.document.as_ref().map(|d| d.data_revision).unwrap_or(0)));
+    out.insert("data_format".into(), json!(snap.format));
+    out.insert("layout".into(), json!("external:layouts/vessel_panel.json"));
+    if let Some(mm) = measured_metrics {
+        out.insert("measured_metrics".into(), mm);
+    }
+    Ok(Value::Object(out))
 }
 
 fn init(params: &Value) -> Result<Value, PluginError> {
@@ -90,7 +110,6 @@ fn init(params: &Value) -> Result<Value, PluginError> {
     let mut doc = store::open(if_revision)?;
     doc.schema_version = schema::SCHEMA_VERSION;
     let revision = store::save(&mut doc)?;
-    panel::refresh()?;
     Ok(json!({
         "ok": true,
         "created": created,
@@ -123,11 +142,27 @@ impl Guest for SoPv {
         }
         let reply = match entry.as_str() {
             "pv-init" => init(&p)?,
+            "pv-tech-spec" => tech_spec::update(&p)?,
+            "pv-wizard-horizontal-tank" => {
+                geometry::with_rollback(|| wizard::horizontal_tank(&p))?
+            }
+            "pv-batch-nozzle" => batch_nozzle::run(&p)?,
+            "pv-check-interference" => interference::run(&p)?,
+            // 原 pv-export-bom / pv-export-nozzle-table 合并（受 32 个入口上限约束）。
+            "pv-export" => {
+                match p.get("kind").and_then(|v| v.as_str()).unwrap_or("bom") {
+                    k if k.eq_ignore_ascii_case("nozzle_table") => export::run_nozzle_table(&p)?,
+                    _ => export::run_bom(&p)?,
+                }
+            }
+            "pv-catalog-lookup" => catalog::lookup(&p)?,
             "pv-selfcheck" => selfcheck()?,
             "pv-refresh" => {
                 // 监听器与手动点击共用这个入口：监听器只有 1,000,000 fuel，
                 // 不能读整份文档重建树，只写一行提示；点工具栏「刷新」才做全量重建。
-                if p.get("design").is_some() {
+                if p.get("links").is_some() {
+                    panel::refresh_links_hint()?;
+                } else if p.get("design").is_some() {
                     panel::refresh_hint()?;
                 } else {
                     panel::refresh()?;
@@ -140,14 +175,18 @@ impl Guest for SoPv {
                     .or_else(|| p.get("id"))
                     .and_then(|v| v.as_str())
                     .unwrap_or_default();
-                let found = panel::inspect(row)?;
-                json!({ "ok": true, "found": found })
+                let open_form = p
+                    .get("open_form")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let (found, form_opened) = panel::inspect_with_options(row, open_form)?;
+                json!({ "ok": true, "found": found, "form_opened": form_opened })
             }
+            // 工作区进入钩子仅有 1,000,000 fuel / 1s 预算，走 refresh_fast 跳过 B-Rep 实测。
             "pv-ws-enter" => {
-                panel::refresh()?;
+                panel::refresh_fast()?;
                 json!({ "ok": true })
             }
-            "pv-ws-exit" => json!({ "ok": true }),
             "pv-adopt" => adopt::scan()?,
             "pv-adopt-confirm" => adopt::confirm(&p)?,
             "insert-shell" => geometry::with_rollback(|| geometry::insert_shell(&p))?,
@@ -168,6 +207,7 @@ impl Guest for SoPv {
                 geometry::with_rollback(|| vertical_support::insert(&p))?
             }
             "insert-coil" => geometry::with_rollback(|| coil::insert(&p))?,
+            "insert-tube-bundle" => geometry::with_rollback(|| tube_bundle::insert(&p))?,
             "insert-internal" => geometry::with_rollback(|| internal::insert(&p))?,
             "insert-accessory" => geometry::with_rollback(|| accessory::insert(&p))?,
             "pv-sync" => geometry::with_rollback(|| geometry::sync_layout(&p))?,
@@ -179,6 +219,10 @@ impl Guest for SoPv {
             && matches!(
                 entry.as_str(),
                 "pv-init"
+                    | "pv-tech-spec"
+                    | "pv-wizard-horizontal-tank"
+                    | "pv-batch-nozzle"
+                    | "pv-adopt-confirm"
                     | "insert-shell"
                 | "insert-head"
                 | "insert-cone"
@@ -193,6 +237,7 @@ impl Guest for SoPv {
                     | "insert-support"
                     | "insert-vertical-support"
                     | "insert-coil"
+                    | "insert-tube-bundle"
                     | "insert-internal"
                     | "insert-accessory"
                     | "pv-sync"
@@ -221,6 +266,12 @@ impl ui_provider::Guest for SoPv {
 
     fn on_exit(_workspace: String) -> Result<(), PluginError> {
         Ok(())
+    }
+}
+
+impl dialog_provider::Guest for SoPv {
+    fn update_fields(entry: String, values: String) -> Result<String, PluginError> {
+        dialog::update_fields(&entry, &values)
     }
 }
 

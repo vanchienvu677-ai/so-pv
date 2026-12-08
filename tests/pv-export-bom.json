@@ -1,0 +1,17 @@
+{
+  "entry": "pv-export",
+  "description": "基于夹具筒节生成 BOM 明细表（含筒节中性层理论净下料）",
+  "design": "base_shell.sc",
+  "params": {
+    "kind": "bom",
+    "include_fasteners": true
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "row_count": 1
+      }
+    }
+  }
+}

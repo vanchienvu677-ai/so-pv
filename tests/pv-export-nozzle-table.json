@@ -1,0 +1,16 @@
+{
+  "entry": "pv-export",
+  "description": "基于夹具筒节生成管口清册与内外表面展开弧长表",
+  "design": "base_shell.sc",
+  "params": {
+    "kind": "nozzle_table"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "nozzle_count": 0
+      }
+    }
+  }
+}

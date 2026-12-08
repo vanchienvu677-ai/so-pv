@@ -52,6 +52,8 @@ struct VerticalSupportInput {
     #[serde(default)]
     bracket_model: Option<String>,
     #[serde(default)]
+    ring_series: Option<String>,
+    #[serde(default)]
     material: Option<String>,
     #[serde(default)]
     if_revision: Option<u64>,
@@ -103,10 +105,10 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         .map_err(|e| invalid("input", format!("参数解析失败：{e}")))?;
 
     let stype = input.support_type.trim().to_ascii_lowercase();
-    if !matches!(stype.as_str(), "ear_lug" | "skirt" | "leg" | "bracket") {
+    if !matches!(stype.as_str(), "ear_lug" | "skirt" | "leg" | "bracket" | "rigid_ring") {
         return Err(invalid(
             "support_type",
-            "立式支座类型只能是 ear_lug（耳座）/ skirt（裙座）/ leg（支腿）/ bracket（支承式支座）",
+            "立式支座类型只能是 ear_lug（耳座）/ skirt（裙座）/ leg（支腿）/ bracket（支承式支座）/ rigid_ring（刚性环支座）",
         ));
     }
 
@@ -831,6 +833,114 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             params.insert("start_angle_deg".into(), json!(start_ang));
             params.insert("standard".into(), json!("NB/T 47065.4-2018"));
             (cname, bname, format!("{count}×{model} H={:.0}", dims.height_mm))
+        }
+        "rigid_ring" => {
+            let series = input
+                .ring_series
+                .as_deref()
+                .unwrap_or("A")
+                .trim()
+                .to_ascii_uppercase();
+            let dims = catalog::ring_support_dims(&series, di);
+            let start_ang = input.start_angle_deg.unwrap_or(45.0);
+            control::progress(0.2, &format!("创建刚性环支座 {id}：{}-DN{:.0}", dims.series, dims.di_mm));
+            let (comp_id, cname, bname) =
+                create_component(&format!("RIGID_RING_{}_DN{:.0}", dims.series, dims.di_mm))?;
+
+            let r_ring_out = r_out + dims.ring_width_mm;
+            let x_bot = x_abs - dims.height_h_mm * 0.5;
+            let x_top = x_abs + dims.height_h_mm * 0.5 - dims.ring_thk_mm;
+
+            // 底环
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": r_ring_out,
+                    "height": dims.ring_thk_mm,
+                    "base": [x_bot, 0.0, 0.0],
+                    "axis": [1.0, 0.0, 0.0],
+                    "operation": "new",
+                    "body_name": bname,
+                }),
+            )?;
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": r_out - 2.0,
+                    "height": dims.ring_thk_mm + 20.0,
+                    "base": [x_bot - 10.0, 0.0, 0.0],
+                    "axis": [1.0, 0.0, 0.0],
+                    "operation": "cut",
+                    "targets": [bname],
+                }),
+            )?;
+
+            if !preview {
+                // 顶环
+                let top_b = format!("{bname}_top");
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": r_ring_out,
+                        "height": dims.ring_thk_mm,
+                        "base": [x_top, 0.0, 0.0],
+                        "axis": [1.0, 0.0, 0.0],
+                        "operation": "new",
+                        "body_name": top_b,
+                    }),
+                )?;
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": r_out - 2.0,
+                        "height": dims.ring_thk_mm + 20.0,
+                        "base": [x_top - 10.0, 0.0, 0.0],
+                        "axis": [1.0, 0.0, 0.0],
+                        "operation": "cut",
+                        "targets": [top_b],
+                    }),
+                )?;
+                cmd(
+                    "solid.combine",
+                    json!({
+                        "target": bname,
+                        "tools": [top_b],
+                        "operation": "join",
+                        "keep_tools": false,
+                    }),
+                )?;
+                // 环向均布支耳双筋板
+                for i in 0..dims.ear_count {
+                    let ang = (start_ang + (360.0 / dims.ear_count as f64) * (i as f64)) % 360.0;
+                    for (side_idx, s_off) in [-70.0_f64, 70.0_f64].iter().enumerate() {
+                        radial_box_yz(
+                            &format!("Sk_RRRib_{comp_id}_{i}_{side_idx}"),
+                            r_out - 2.0,
+                            r_ring_out - 2.0,
+                            s_off - dims.ring_thk_mm * 0.5,
+                            s_off + dims.ring_thk_mm * 0.5,
+                            ang,
+                            x_bot + dims.ring_thk_mm - 1.0,
+                            dims.height_h_mm - 2.0 * dims.ring_thk_mm + 2.0,
+                            "join",
+                            &bname,
+                        )?;
+                    }
+                }
+            }
+
+            params.insert("ring_series".into(), json!(dims.series));
+            params.insert("ear_count".into(), json!(dims.ear_count));
+            params.insert("height_mm".into(), json!(dims.height_h_mm));
+            params.insert("ring_width_mm".into(), json!(dims.ring_width_mm));
+            params.insert("bolt_dia_mm".into(), json!(dims.bolt_dia_mm));
+            params.insert("mass_kg".into(), json!(dims.mass_kg));
+            params.insert("standard".into(), json!("NB/T 47065.5-2018"));
+            (
+                cname,
+                bname,
+                format!("刚性环 {}{:.0} ({}支耳 M{})", dims.series, dims.di_mm, dims.ear_count, dims.bolt_dia_mm),
+            )
         }
         _ => unreachable!(),
     };

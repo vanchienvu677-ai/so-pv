@@ -10,9 +10,9 @@ use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
 use crate::error::invalid;
 use crate::geometry::{create_component, radial_dir};
+use crate::parent_resolve::{resolve_axial_x, resolve_parent};
 use crate::schema::Attachment;
 use crate::store::{self, cmd};
-use crate::topology;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
@@ -46,67 +46,32 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     let itype = input.internal_type.trim().to_ascii_lowercase();
     if !matches!(
         itype.as_str(),
-        "demister" | "impingement_plate" | "vortex_breaker" | "packing_support" | "insulation_ring"
+        "demister"
+            | "impingement_plate"
+            | "vortex_breaker"
+            | "packing_support"
+            | "insulation_ring"
+            | "tray_support_ring"
+            | "liquid_distributor"
+            | "liquid_collector"
     ) {
         return Err(invalid(
             "internal_type",
-            "内件类型只能是 demister（丝网除沫器）/ impingement_plate（防冲板）/ vortex_breaker（防涡板）/ packing_support（填料支撑格栅）/ insulation_ring（保温支撑圈）",
+            "内件类型只能是 demister / impingement_plate / vortex_breaker / packing_support / insulation_ring / tray_support_ring（塔板支承圈）/ liquid_distributor（液体分布器）/ liquid_collector（受液盘）",
         ));
     }
 
     let mut doc = store::open(input.if_revision)?;
-    let (slot, di, t_shell) = {
-        let assembly = doc.assembly().cloned().unwrap_or_default();
-        let slots =
-            topology::layout(&assembly.main_components).map_err(|e| invalid("assembly", e))?;
-        let comp = assembly
-            .main_components
-            .iter()
-            .find(|c| c.id == input.parent_id)
-            .ok_or_else(|| invalid("parent_id", format!("找不到父主构件 {}", input.parent_id)))?;
-        if comp.kind != "shell" {
-            return Err(invalid("parent_id", "内件/保温圈当前只支持挂在筒节（shell）上"));
-        }
-        let slot = slots
-            .iter()
-            .find(|s| s.id == comp.id)
-            .cloned()
-            .ok_or_else(|| invalid("parent_id", "父件缺少串联槽位"))?;
-        let d = comp
-            .params
-            .get("diameter_mm")
-            .and_then(|v| v.as_f64())
-            .ok_or_else(|| invalid("parent_id", "父件缺少直径参数"))?;
-        let t = comp
-            .params
-            .get("nominal_thickness_mm")
-            .and_then(|v| v.as_f64())
-            .ok_or_else(|| invalid("parent_id", "父件缺少壁厚参数"))?;
-        let basis = comp
-            .params
-            .get("diameter_basis")
-            .and_then(|v| v.as_str())
-            .unwrap_or("ID");
-        let di = if basis.eq_ignore_ascii_case("OD") {
-            d - 2.0 * t
-        } else {
-            d
-        };
-        (slot, di, t)
-    };
-
+    let (parent, _) = resolve_parent(
+        &doc,
+        &input.parent_id,
+        &["shell"],
+        "内件/保温圈当前只支持挂在筒节（shell）上",
+    )?;
+    let di = parent.di_mm;
+    let t_shell = parent.thickness_mm;
     let axial_ref = input.axial_ref.as_deref().unwrap_or("left_tl").to_string();
-    if input.axial_pos_mm < 0.0 || input.axial_pos_mm > slot.length_mm {
-        return Err(invalid(
-            "axial_pos_mm",
-            format!("轴向位置需在父筒节 0 ~ {:.1} mm 范围内", slot.length_mm),
-        ));
-    }
-    let x_abs = if axial_ref == "right_tl" {
-        slot.end_mm() - input.axial_pos_mm
-    } else {
-        slot.start_mm + input.axial_pos_mm
-    };
+    let x_abs = resolve_axial_x(&parent.slot, &axial_ref, input.axial_pos_mm, "父筒节")?;
 
     let default_mat = if itype == "insulation_ring" {
         "Q235B"
@@ -318,7 +283,144 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             params.insert("insulation_thickness_mm".into(), json!(ins_t));
             params.insert("ring_width_mm".into(), json!(ring_w));
             params.insert("thickness_mm".into(), json!(ring_t));
+            params.insert("shell_od_mm".into(), json!(di + 2.0 * t_shell));
             (cname, bname, format!("保温圈 {ring_w:.0}×δ{ring_t:.0}"))
+        }
+        "tray_support_ring" => {
+            // JB/T 1205 / HG/T 20585 塔板支承圈：环宽按塔径 50~75 mm，厚度 10~12 mm
+            let ring_w = input
+                .height_mm
+                .unwrap_or_else(|| if di <= 1200.0 { 50.0 } else if di <= 2400.0 { 65.0 } else { 75.0 });
+            let ring_t = input
+                .thickness_mm
+                .unwrap_or_else(|| if di <= 1600.0 { 10.0 } else { 12.0 });
+            let r_out = di / 2.0;
+            let r_in = (r_out - ring_w).max(50.0);
+            control::progress(0.25, &format!("创建塔板支承圈 {id}：宽{ring_w:.0}×δ{ring_t:.0}"));
+            let (_cid, cname, bname) = create_component(&format!("TRAY_RING_DN{di:.0}"))?;
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": r_out,
+                    "height": ring_t,
+                    "base": [x_abs - ring_t / 2.0, 0.0, 0.0],
+                    "axis": [1.0, 0.0, 0.0],
+                    "operation": "new",
+                    "body_name": bname,
+                }),
+            )?;
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": r_in,
+                    "height": ring_t + 20.0,
+                    "base": [x_abs - ring_t / 2.0 - 10.0, 0.0, 0.0],
+                    "axis": [1.0, 0.0, 0.0],
+                    "operation": "cut",
+                    "targets": [bname],
+                }),
+            )?;
+            params.insert("standard".into(), json!("JB/T 1205-2023"));
+            params.insert("diameter_mm".into(), json!(di));
+            params.insert("ring_width_mm".into(), json!(ring_w));
+            params.insert("thickness_mm".into(), json!(ring_t));
+            (cname, bname, format!("塔板支承圈 宽{ring_w:.0}×δ{ring_t:.0}"))
+        }
+        "liquid_distributor" => {
+            // 槽盘式液体分布器：环形外筒 + 底板
+            let d_dist = input.diameter_mm.unwrap_or((di - 20.0).max(200.0));
+            let h = input.height_mm.unwrap_or(200.0);
+            let thk = input.thickness_mm.unwrap_or(4.0);
+            control::progress(0.25, &format!("创建液体分布器 {id}：Ø{d_dist:.0}×H{h:.0}"));
+            let (_cid, cname, bname) = create_component(&format!("LIQ_DIST_DN{d_dist:.0}"))?;
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": d_dist / 2.0,
+                    "height": h,
+                    "base": [x_abs - h / 2.0, 0.0, 0.0],
+                    "axis": [1.0, 0.0, 0.0],
+                    "operation": "new",
+                    "body_name": bname,
+                }),
+            )?;
+            if !preview {
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": (d_dist / 2.0 - thk).max(40.0),
+                        "height": (h - thk).max(10.0),
+                        "base": [x_abs - h / 2.0 + thk, 0.0, 0.0],
+                        "axis": [1.0, 0.0, 0.0],
+                        "operation": "cut",
+                        "targets": [bname],
+                    }),
+                )?;
+            }
+            params.insert("standard".into(), json!("HG/T 21513-2014"));
+            params.insert("diameter_mm".into(), json!(d_dist));
+            params.insert("height_mm".into(), json!(h));
+            params.insert("thickness_mm".into(), json!(thk));
+            (cname, bname, format!("液体分布器 Ø{d_dist:.0}×H{h:.0}"))
+        }
+        "liquid_collector" => {
+            // 升气管受液盘/液体收集器：底盘 + 居中升气烟囱
+            let d_col = input.diameter_mm.unwrap_or((di - 16.0).max(200.0));
+            let h = input.height_mm.unwrap_or(250.0);
+            let thk = input.thickness_mm.unwrap_or(6.0);
+            control::progress(0.25, &format!("创建液体收集器/受液盘 {id}：Ø{d_col:.0}×H{h:.0}"));
+            let (_cid, cname, bname) = create_component(&format!("LIQ_COLL_DN{d_col:.0}"))?;
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": d_col / 2.0,
+                    "height": thk,
+                    "base": [x_abs - h / 2.0, 0.0, 0.0],
+                    "axis": [1.0, 0.0, 0.0],
+                    "operation": "new",
+                    "body_name": bname,
+                }),
+            )?;
+            if !preview {
+                let riser = format!("{bname}_riser");
+                let r_riser = (d_col * 0.22).clamp(40.0, 260.0);
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": r_riser,
+                        "height": h,
+                        "base": [x_abs - h / 2.0, 0.0, 0.0],
+                        "axis": [1.0, 0.0, 0.0],
+                        "operation": "new",
+                        "body_name": riser,
+                    }),
+                )?;
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": (r_riser - thk).max(20.0),
+                        "height": h + 20.0,
+                        "base": [x_abs - h / 2.0 - 10.0, 0.0, 0.0],
+                        "axis": [1.0, 0.0, 0.0],
+                        "operation": "cut",
+                        "targets": [riser],
+                    }),
+                )?;
+                cmd(
+                    "solid.combine",
+                    json!({
+                        "target": bname,
+                        "tools": [riser],
+                        "operation": "join",
+                        "keep_tools": false,
+                    }),
+                )?;
+            }
+            params.insert("standard".into(), json!("HG/T 21513-2014"));
+            params.insert("diameter_mm".into(), json!(d_col));
+            params.insert("height_mm".into(), json!(h));
+            params.insert("thickness_mm".into(), json!(thk));
+            (cname, bname, format!("受液盘 Ø{d_col:.0}×H{h:.0}"))
         }
         _ => unreachable!(),
     };

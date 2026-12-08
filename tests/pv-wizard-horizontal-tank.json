@@ -1,0 +1,29 @@
+{
+  "entry": "pv-wizard-horizontal-tank",
+  "description": "一键生成卧式双鞍座储罐（左封头 + 筒节 + 右封头 + 双鞍座 + 技术特性表与 TSG 21 分类）",
+  "params": {
+    "vessel_tag": "V-301",
+    "vessel_name": "原料缓冲罐",
+    "design_pressure_mpa": 1.6,
+    "design_temp_c": 100,
+    "medium_group": "second",
+    "diameter_mm": 2000,
+    "shell_length_mm": 3000,
+    "nominal_thickness_mm": 12,
+    "head_type": "EHA",
+    "material": "Q345R",
+    "saddle_type": "BI",
+    "with_standard_nozzles": false,
+    "with_bolt_holes": false
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "vessel_tag": "V-301",
+        "vessel_category": "II",
+        "components_created": 5
+      }
+    }
+  }
+}

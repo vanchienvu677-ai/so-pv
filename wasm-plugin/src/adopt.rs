@@ -323,7 +323,7 @@ fn guess_shell_or_flat(
                 ("diameter_mm", r2(dia)),
                 ("thickness_mm", r2(length)),
             ]),
-            missing: vec!["material", "nominal_thickness_mm"],
+            missing: vec!["material"],
             signals: vec![format!(
                 "实心圆盘 Ø{:.1} × {:.1}（{}）",
                 dia, length, flat_like.1
@@ -777,7 +777,7 @@ pub fn confirm(raw: &Value) -> Result<Value, crate::craft::plugin::types::Plugin
             return Err(invalid(
                 "items.kind",
                 format!(
-                    "暂不支持收编为 {}；本版本支持 {}（球形/平盖封头随后续版本开放）",
+                    "暂不支持收编为 {}；本版本支持 {}",
                     item.kind,
                     SUPPORTED_KINDS.join("/")
                 ),
@@ -883,13 +883,25 @@ pub fn confirm(raw: &Value) -> Result<Value, crate::craft::plugin::types::Plugin
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     let mut adopted: Vec<Value> = Vec::new();
+    let start_key = if vertical { "start_z_mm" } else { "start_x_mm" };
     for r in &mains {
         let id = doc.next_id(&prefix_for(&r.kind));
+        let mut main_params = r.params.clone();
+        if !main_params.contains_key(start_key) {
+            if let Some(len) = topology::axial_length_mm(&r.kind, &main_params) {
+                let approx_start = if r.kind == "shell" || r.kind == "flat_head" {
+                    r.center[axis_idx] - len * 0.5
+                } else {
+                    r.center[axis_idx]
+                };
+                main_params.insert(start_key.into(), json!(approx_start));
+            }
+        }
         doc.assembly_mut().main_components.push(MainComponent {
             id: id.clone(),
             kind: r.kind.clone(),
             component: r.comp_name.clone(),
-            params: r.params.clone(),
+            params: main_params,
             extra: Map::new(),
         });
         adopted.push(json!({
@@ -988,7 +1000,6 @@ pub fn confirm(raw: &Value) -> Result<Value, crate::craft::plugin::types::Plugin
     }
 
     let revision = store::save(&mut doc)?;
-    crate::panel::refresh()?;
     Ok(json!({
         "ok": true,
         "adopted": adopted,
@@ -1077,11 +1088,17 @@ fn auto_tag(assembly: Option<&crate::schema::Assembly>) -> String {
 
 // ---------- 混编冲突扫描（供 pv-sync 调用，只读报告） ----------
 
-/// 与受管串联包络轴向重叠的未纳管实体清单。零写操作：只 measure，不动几何。
-pub fn scan_conflicts(slots: &[topology::Slot]) -> Result<Vec<Value>, crate::craft::plugin::types::PluginError> {
+/// 与受管串联包络轴向重叠的未纳管实体清单（卧式查 X，立式查 Z）。零写操作：只 measure，不动几何。
+pub fn scan_conflicts(
+    slots: &[topology::Slot],
+    vertical: bool,
+) -> Result<Vec<Value>, crate::craft::plugin::types::PluginError> {
     if slots.is_empty() {
         return Ok(Vec::new());
     }
+    let axis_idx = if vertical { 2usize } else { 0usize };
+    let bbox_key = if vertical { "bbox_z_mm" } else { "bbox_x_mm" };
+    let env_key = if vertical { "envelope_z_mm" } else { "envelope_x_mm" };
     let env_start = slots.iter().map(|s| s.start_mm).fold(f64::INFINITY, f64::min);
     let env_end = slots.iter().map(|s| s.end_mm()).fold(f64::NEG_INFINITY, f64::max);
     let snap = store::load()?;
@@ -1124,12 +1141,12 @@ pub fn scan_conflicts(slots: &[topology::Slot]) -> Result<Vec<Value>, crate::cra
             let Some(max) = vec3(measure.get("bbox").and_then(|b| b.get("max"))) else {
                 continue;
             };
-            if max[0] >= env_start && min[0] <= env_end {
+            if max[axis_idx] >= env_start && min[axis_idx] <= env_end {
                 conflicts.push(json!({
                     "component": comp.name,
                     "body": body,
-                    "bbox_x_mm": [min[0], max[0]],
-                    "envelope_x_mm": [env_start, env_end],
+                    bbox_key: [min[axis_idx], max[axis_idx]],
+                    env_key: [env_start, env_end],
                     "note": "未纳管实体与受管串联包络轴向重叠；插件不处理，如需纳管请跑 pv-adopt",
                 }));
             }

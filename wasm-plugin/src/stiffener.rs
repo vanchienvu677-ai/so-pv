@@ -8,9 +8,9 @@ use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
 use crate::error::invalid;
 use crate::geometry::create_component;
+use crate::parent_resolve::{resolve_axial_x, resolve_parent};
 use crate::schema::Attachment;
 use crate::store::{self, cmd};
-use crate::topology;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
@@ -84,63 +84,16 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     }
 
     let mut doc = store::open(input.if_revision)?;
-    let (slot, di, t_shell, parent_grade) = {
-        let assembly = doc.assembly().cloned().unwrap_or_default();
-        let slots =
-            topology::layout(&assembly.main_components).map_err(|e| invalid("assembly", e))?;
-        let comp = assembly
-            .main_components
-            .iter()
-            .find(|c| c.id == input.parent_id)
-            .ok_or_else(|| invalid("parent_id", format!("找不到父主构件 {}", input.parent_id)))?;
-        if comp.kind != "shell" {
-            return Err(invalid("parent_id", "加强圈当前只支持挂在筒节（shell）上"));
-        }
-        let slot = slots
-            .iter()
-            .find(|s| s.id == comp.id)
-            .cloned()
-            .ok_or_else(|| invalid("parent_id", "父件缺少串联槽位"))?;
-        let d = comp
-            .params
-            .get("diameter_mm")
-            .and_then(|v| v.as_f64())
-            .ok_or_else(|| invalid("parent_id", "父件缺少直径参数"))?;
-        let t = comp
-            .params
-            .get("nominal_thickness_mm")
-            .and_then(|v| v.as_f64())
-            .ok_or_else(|| invalid("parent_id", "父件缺少壁厚参数"))?;
-        let basis = comp
-            .params
-            .get("diameter_basis")
-            .and_then(|v| v.as_str())
-            .unwrap_or("ID");
-        let di = if basis.eq_ignore_ascii_case("OD") {
-            d - 2.0 * t
-        } else {
-            d
-        };
-        let pg = comp
-            .params
-            .get("material")
-            .and_then(|v| v.as_str())
-            .unwrap_or("Q345R")
-            .to_string();
-        (slot, di, t, pg)
-    };
-
-    if input.axial_pos_mm < 0.0 || input.axial_pos_mm > slot.length_mm {
-        return Err(invalid(
-            "axial_pos_mm",
-            format!("轴向位置需在父筒节 0 ~ {:.1} mm 范围内", slot.length_mm),
-        ));
-    }
-    let x_abs = if axial_ref == "right_tl" {
-        slot.end_mm() - input.axial_pos_mm
-    } else {
-        slot.start_mm + input.axial_pos_mm
-    };
+    let (parent, _) = resolve_parent(
+        &doc,
+        &input.parent_id,
+        &["shell"],
+        "加强圈当前只支持挂在筒节（shell）上",
+    )?;
+    let di = parent.di_mm;
+    let t_shell = parent.thickness_mm;
+    let parent_grade = parent.material;
+    let x_abs = resolve_axial_x(&parent.slot, &axial_ref, input.axial_pos_mm, "父筒节")?;
 
     let grade = input
         .material

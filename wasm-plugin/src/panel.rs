@@ -10,13 +10,75 @@ use crate::craft::plugin::ui::{
 use crate::schema::{Attachment, Document, MainComponent};
 use crate::store;
 use crate::topology;
+use crate::mass;
 use serde::Deserialize;
 use serde_json::json;
-use std::collections::HashSet;
-use std::f64::consts::PI;
+use std::collections::{HashMap, HashSet};
 
 pub const PANEL_ID: &str = "vessel";
 const LAYOUT_JSON: &str = include_str!("../../layouts/vessel_panel.json");
+const MANIFEST_JSON: &str = include_str!("../../plugin.json");
+
+#[derive(Debug, Deserialize)]
+struct ManifestFile {
+    runtime: ManifestRuntime,
+}
+
+#[derive(Debug, Deserialize)]
+struct ManifestRuntime {
+    ui: ManifestUi,
+}
+
+#[derive(Debug, Deserialize)]
+struct ManifestUi {
+    ui_version: u32,
+    workspaces: Vec<ManifestWorkspace>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ManifestWorkspace {
+    id: String,
+    name: String,
+    icon: String,
+    applies_to: Vec<String>,
+    ribbon: Vec<ManifestRibbonTab>,
+    panels: Vec<(String, Vec<String>)>,
+    #[serde(default)]
+    builtin_panels: Vec<String>,
+    #[serde(default)]
+    on_enter: Option<String>,
+    #[serde(default)]
+    on_exit: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ManifestRibbonTab {
+    name: String,
+    groups: Vec<ManifestRibbonGroup>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ManifestRibbonGroup {
+    name: String,
+    entries: Vec<String>,
+}
+
+fn parse_dock_zone(raw: &str) -> DockZone {
+    match raw {
+        "left" => DockZone::Left,
+        "bottom" => DockZone::Bottom,
+        _ => DockZone::Right,
+    }
+}
+
+fn parse_design_kind(raw: &str) -> ui::DesignKind {
+    match raw {
+        "assembly" => ui::DesignKind::Assembly,
+        "sketch" => ui::DesignKind::Sketch,
+        "drawing" => ui::DesignKind::Drawing,
+        _ => ui::DesignKind::Part,
+    }
+}
 
 #[derive(Debug, Deserialize)]
 struct LayoutFile {
@@ -38,9 +100,34 @@ enum WidgetFile {
     Toolbar(Vec<ButtonFile>),
     Button(ButtonFile),
     Form(FormFile),
+    ItemList(ListFile),
+    ItemTree(ListFile),
     Table(TableFile),
+    Chart(ChartFile),
     Text(String),
+    Progress(String),
     EmptyState(String),
+}
+
+#[derive(Debug, Deserialize)]
+struct ListFile {
+    bind: String,
+    #[serde(default)]
+    on_select: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ChartFile {
+    kind: String,
+    series: Vec<ChartSeriesFile>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ChartSeriesFile {
+    label: String,
+    role: String,
+    x: String,
+    y: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -167,6 +254,14 @@ fn convert_widget(w: WidgetFile) -> Widget {
                 })
                 .collect(),
         }),
+        WidgetFile::ItemList(l) => Widget::ItemList(ui::ListSpec {
+            bind: l.bind,
+            on_select: l.on_select,
+        }),
+        WidgetFile::ItemTree(t) => Widget::ItemTree(ui::TreeSpec {
+            bind: t.bind,
+            on_select: t.on_select,
+        }),
         WidgetFile::Table(t) => Widget::Table(TableSpec {
             bind: t.bind,
             row_id: t.row_id,
@@ -183,15 +278,55 @@ fn convert_widget(w: WidgetFile) -> Widget {
             on_select: t.on_select,
             on_edit: t.on_edit,
         }),
+        WidgetFile::Chart(c) => Widget::Chart(ui::ChartSpec {
+            kind: match c.kind.as_str() {
+                "bar" => ui::ChartKind::Bar,
+                "scatter" => ui::ChartKind::Scatter,
+                _ => ui::ChartKind::Line,
+            },
+            series: c
+                .series
+                .into_iter()
+                .map(|s| ui::ChartSeries {
+                    label: s.label,
+                    role: parse_color_role(&s.role),
+                    x: s.x,
+                    y: s.y,
+                })
+                .collect(),
+        }),
         WidgetFile::Text(s) => Widget::Text(s),
+        WidgetFile::Progress(s) => Widget::Progress(s),
         WidgetFile::EmptyState(s) => Widget::EmptyState(s),
     }
 }
 
-/// 与 manifest `runtime.ui` 保持一致的运行时声明。
-/// 面板布局来自同一个 JSON 文件，避免两处手改漂移。
+fn parse_color_role(raw: &str) -> crate::craft::plugin::types::ColorRole {
+    use crate::craft::plugin::types::ColorRole;
+    match raw {
+        "ok" => ColorRole::Ok,
+        "warn" => ColorRole::Warn,
+        "danger" => ColorRole::Danger,
+        "dim" => ColorRole::Dim,
+        "series-1" | "series_1" => ColorRole::Series1,
+        "series-2" | "series_2" => ColorRole::Series2,
+        "series-3" | "series_3" => ColorRole::Series3,
+        "series-4" | "series_4" => ColorRole::Series4,
+        "series-5" | "series_5" => ColorRole::Series5,
+        "series-6" | "series_6" => ColorRole::Series6,
+        "series-7" | "series_7" => ColorRole::Series7,
+        "series-8" | "series_8" => ColorRole::Series8,
+        _ => ColorRole::Accent,
+    }
+}
+
+/// 与 manifest `runtime.ui` 保持单一来源的运行时声明。
+/// 面板布局来自 `layouts/vessel_panel.json`，工作区与 Ribbon 直接解析自 `plugin.json`，
+/// 彻底消除两处手改漂移。
 pub fn declarations() -> Declarations {
     let parsed: LayoutFile = serde_json::from_str(LAYOUT_JSON).expect("布局文件必须是合法 JSON");
+    let manifest: ManifestFile =
+        serde_json::from_str(MANIFEST_JSON).expect("plugin.json 必须是合法 JSON");
     let nodes: Vec<Node> = parsed
         .nodes
         .into_iter()
@@ -199,9 +334,48 @@ pub fn declarations() -> Declarations {
             widget: convert_widget(n.widget),
         })
         .collect();
+    let workspaces: Vec<WorkspaceSpec> = manifest
+        .runtime
+        .ui
+        .workspaces
+        .into_iter()
+        .map(|ws| WorkspaceSpec {
+            id: ws.id,
+            name: ws.name,
+            icon: ws.icon,
+            applies_to: ws
+                .applies_to
+                .iter()
+                .map(|k| parse_design_kind(k))
+                .collect(),
+            ribbon: ws
+                .ribbon
+                .into_iter()
+                .map(|tab| ui::RibbonTab {
+                    name: tab.name,
+                    groups: tab
+                        .groups
+                        .into_iter()
+                        .map(|g| ui::RibbonGroup {
+                            name: g.name,
+                            entries: g.entries,
+                        })
+                        .collect(),
+                })
+                .collect(),
+            panels: ws
+                .panels
+                .into_iter()
+                .map(|(zone, ids)| (parse_dock_zone(&zone), ids))
+                .collect(),
+            builtin_panels: ws.builtin_panels,
+            on_enter: ws.on_enter,
+            on_exit: ws.on_exit,
+        })
+        .collect();
 
     Declarations {
-        ui_version: 1,
+        ui_version: manifest.runtime.ui.ui_version,
         panels: vec![PanelSpec {
             id: PANEL_ID.into(),
             title: "压力容器".into(),
@@ -211,74 +385,7 @@ pub fn declarations() -> Declarations {
                 nodes,
             },
         }],
-        workspaces: vec![WorkspaceSpec {
-            id: "vessel".into(),
-            name: "压力容器".into(),
-            icon: "ws_design".into(),
-            applies_to: vec![ui::DesignKind::Part, ui::DesignKind::Assembly],
-            ribbon: vec![
-                ui::RibbonTab {
-                    name: "开始".into(),
-                    groups: vec![
-                        ui::RibbonGroup {
-                            name: "设备".into(),
-                            entries: vec!["pv-init".into(), "pv-selfcheck".into()],
-                        },
-                        ui::RibbonGroup {
-                            name: "串联".into(),
-                            entries: vec!["pv-sync".into()],
-                        },
-                    ],
-                },
-                ui::RibbonTab {
-                    name: "主构件".into(),
-                    groups: vec![ui::RibbonGroup {
-                        name: "主构件".into(),
-                        entries: vec![
-                            "insert-shell".into(),
-                            "insert-head".into(),
-                            "insert-cone".into(),
-                            "insert-dished-head".into(),
-                            "insert-spherical-head".into(),
-                            "insert-flat-head".into(),
-                        ],
-                    }],
-                },
-                ui::RibbonTab {
-                    name: "附属件".into(),
-                    groups: vec![
-                        ui::RibbonGroup {
-                            name: "管口与人孔".into(),
-                            entries: vec!["insert-nozzle".into(), "insert-manhole".into()],
-                        },
-                        ui::RibbonGroup {
-                            name: "补强与加强".into(),
-                            entries: vec!["insert-repad".into(), "insert-stiffener".into()],
-                        },
-                        ui::RibbonGroup {
-                            name: "支座".into(),
-                            entries: vec![
-                                "insert-support".into(),
-                                "insert-vertical-support".into(),
-                            ],
-                        },
-                        ui::RibbonGroup {
-                            name: "工艺件与附件".into(),
-                            entries: vec![
-                                "insert-coil".into(),
-                                "insert-internal".into(),
-                                "insert-accessory".into(),
-                                "insert-vessel-flange".into(),
-                            ],
-                        },
-                    ],
-                },
-            ],
-            panels: vec![(DockZone::Right, vec![PANEL_ID.to_string()])],
-            builtin_panels: vec!["browser".into()],
-            on_enter: Some("pv-ws-enter".into()),
-            on_exit: Some("pv-ws-exit".into()),
-        }],
+        workspaces,
     }
 }
 
@@ -328,11 +435,15 @@ fn kind_label(kind: &str) -> &'static str {
         "saddle" => "鞍座",
         "vertical_support" => "立式支座",
         "heating_coil" => "加热盘管",
+        "tube_bundle" => "换热器管束",
         "demister" => "丝网除沫器",
         "impingement_plate" => "防冲板",
         "vortex_breaker" => "防涡板",
         "packing_support" => "填料格栅",
         "insulation_ring" => "保温支撑圈",
+        "tray_support_ring" => "塔板支承圈",
+        "liquid_distributor" => "液体分布器",
+        "liquid_collector" => "受液盘",
         "lifting_lug" => "吊耳",
         "nameplate" => "铭牌支架",
         "earthing_lug" => "接地板",
@@ -389,10 +500,10 @@ fn spec_of(kind: &str, params: &serde_json::Map<String, serde_json::Value>) -> S
         ),
         "stiffener_ring" => format!(
             "{} {:.0}×{:.0} X={:.0}",
-            params
-                .get("profile_type")
-                .and_then(|v| v.as_str())
-                .unwrap_or("tee"),
+            match params.get("profile_type").and_then(|v| v.as_str()) {
+                Some("flat") => "扁钢",
+                _ => "T型钢",
+            },
             g("web_height_mm").unwrap_or(0.0),
             g("web_thickness_mm").unwrap_or(0.0),
             g("abs_x_mm").unwrap_or(0.0)
@@ -412,10 +523,13 @@ fn spec_of(kind: &str, params: &serde_json::Map<String, serde_json::Value>) -> S
         ),
         "vertical_support" => format!(
             "{} {}",
-            params
-                .get("support_type")
-                .and_then(|v| v.as_str())
-                .unwrap_or("ear_lug"),
+            match params.get("support_type").and_then(|v| v.as_str()) {
+                Some("skirt") => "裙座",
+                Some("leg") => "支腿",
+                Some("bracket") => "支承式",
+                Some("rigid_ring") => "刚性环",
+                _ => "耳座",
+            },
             params
                 .get("ear_model")
                 .and_then(|v| v.as_str())
@@ -437,16 +551,41 @@ fn spec_of(kind: &str, params: &serde_json::Map<String, serde_json::Value>) -> S
         ),
         "heating_coil" => format!(
             "{} Ø{:.0} × {:.0}圈",
-            params.get("placement").and_then(|v| v.as_str()).unwrap_or("internal"),
+            match params.get("placement").and_then(|v| v.as_str()) {
+                Some("external") => "外盘管",
+                _ => "内盘管",
+            },
             g("coil_diameter_mm").unwrap_or(0.0),
             g("turns").unwrap_or(0.0)
+        ),
+        "tube_bundle" => format!(
+            "Φ{:.0}×{:.1} × {:.0}根 ({:.1}m²)",
+            g("tube_od_mm").unwrap_or(25.0),
+            g("tube_wall_mm").unwrap_or(2.5),
+            g("actual_tube_count").unwrap_or(0.0),
+            g("heat_transfer_area_m2").unwrap_or(0.0)
         ),
         "demister" => format!("HG/T 21618 Ø{:.0}×{:.0}", g("diameter_mm").unwrap_or(0.0), g("height_mm").unwrap_or(100.0)),
         "impingement_plate" => format!("Ø{:.0}×δ{:.0}", g("diameter_mm").unwrap_or(0.0), g("thickness_mm").unwrap_or(10.0)),
         "vortex_breaker" => format!("{:.0}×{:.0}", g("diameter_mm").unwrap_or(0.0), g("height_mm").unwrap_or(120.0)),
         "packing_support" => format!("Ø{:.0}×{:.0}", g("diameter_mm").unwrap_or(0.0), g("height_mm").unwrap_or(50.0)),
         "insulation_ring" => format!("宽{:.0}×δ{:.0}", g("ring_width_mm").unwrap_or(65.0), g("thickness_mm").unwrap_or(6.0)),
+        "tray_support_ring" => format!("JB/T 1205 宽{:.0}×δ{:.0}", g("ring_width_mm").unwrap_or(65.0), g("thickness_mm").unwrap_or(10.0)),
+        "liquid_distributor" => format!("HG/T 21513 Ø{:.0}×H{:.0}", g("diameter_mm").unwrap_or(0.0), g("height_mm").unwrap_or(200.0)),
+        "liquid_collector" => format!("HG/T 21513 Ø{:.0}×H{:.0}", g("diameter_mm").unwrap_or(0.0), g("height_mm").unwrap_or(250.0)),
         "dished_head" => format!("THA DN{:.0} × δ{:.0}", g("diameter_mm").unwrap_or(0.0), g("nominal_thickness_mm").unwrap_or(0.0)),
+        "spherical_head" => format!(
+            "SHA({}) DN{:.0} × δ{:.0}",
+            params.get("direction").and_then(|v| v.as_str()).unwrap_or("+X"),
+            g("diameter_mm").unwrap_or(0.0),
+            g("nominal_thickness_mm").unwrap_or(0.0)
+        ),
+        "flat_head" => format!(
+            "FHA({}) DN{:.0} × δ{:.0}",
+            params.get("direction").and_then(|v| v.as_str()).unwrap_or("+X"),
+            g("diameter_mm").unwrap_or(0.0),
+            g("thickness_mm").or_else(|| g("nominal_thickness_mm")).unwrap_or(0.0)
+        ),
         "vessel_flange" => format!("{} DN{:.0}", params.get("standard").and_then(|v| v.as_str()).unwrap_or("NB/T 47023"), g("dn").unwrap_or(0.0)),
         "sight_glass" => format!("HG/T 21620 DN{:.0}", g("dn").unwrap_or(80.0)),
         "level_gauge" => format!("L={:.0} DN{:.0}", g("center_distance_mm").unwrap_or(800.0), g("dn").unwrap_or(20.0)),
@@ -455,40 +594,192 @@ fn spec_of(kind: &str, params: &serde_json::Map<String, serde_json::Value>) -> S
     }
 }
 
-/// 基于参数化几何尺寸估算工程量（总长、理论内容积 m³、内表面积 m²、金属重 kg）。
+/// 单个实体的宿主 `inspect.measure` 真实几何测量结果。
+#[derive(Debug, Clone, Copy, Default)]
+struct MeasuredBody {
+    volume_mm3: f64,
+    surface_area_mm2: f64,
+    centroid_mm: Option<[f64; 3]>,
+}
+
+/// 基于参数化几何 + 宿主 `inspect.measure` 实测混合计算的工程量。
 #[derive(Debug, Default, PartialEq)]
 struct EngineeringMetrics {
     total_length_mm: f64,
     volume_m3: f64,
     inner_area_m2: f64,
     metal_kg: f64,
+    measured_bodies: usize,
+    total_bodies: usize,
+    cg_mm: Option<[f64; 3]>,
 }
 
-fn inner_diameter_mm(params: &serde_json::Map<String, serde_json::Value>) -> f64 {
-    let d = params
-        .get("diameter_mm")
-        .and_then(|v| v.as_f64())
-        .unwrap_or(0.0);
-    let t = params
-        .get("nominal_thickness_mm")
-        .and_then(|v| v.as_f64())
-        .unwrap_or(0.0);
-    let basis = params
-        .get("diameter_basis")
-        .and_then(|v| v.as_str())
-        .unwrap_or("ID");
-    if basis.eq_ignore_ascii_case("OD") {
-        (d - 2.0 * t).max(0.0)
-    } else {
-        d.max(0.0)
+
+fn parse_measure_reply(
+    requested: &[String],
+    reply: &serde_json::Value,
+) -> HashMap<String, MeasuredBody> {
+    let mut out = HashMap::new();
+    let Some(arr) = reply.get("bodies").and_then(|v| v.as_array()) else {
+        return out;
+    };
+    for (idx, item) in arr.iter().enumerate() {
+        let key = item
+            .get("name")
+            .or_else(|| item.get("body"))
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .or_else(|| requested.get(idx).cloned());
+        let Some(name) = key else {
+            continue;
+        };
+        let volume_mm3 = item
+            .get("volume_mm3")
+            .or_else(|| item.get("volume"))
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0);
+        if volume_mm3 <= 0.0 {
+            continue;
+        }
+        let surface_area_mm2 = item
+            .get("surface_area_mm2")
+            .or_else(|| item.get("surface_area"))
+            .or_else(|| item.get("area"))
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0);
+        let centroid_mm = item
+            .get("centroid")
+            .or_else(|| item.get("center_of_mass"))
+            .and_then(|v| v.as_array())
+            .and_then(|a| {
+                if a.len() >= 3 {
+                    Some([a[0].as_f64()?, a[1].as_f64()?, a[2].as_f64()?])
+                } else {
+                    None
+                }
+            });
+        out.insert(
+            name,
+            MeasuredBody {
+                volume_mm3,
+                surface_area_mm2,
+                centroid_mm,
+            },
+        );
+    }
+    out
+}
+
+/// 单次批量调用宿主 `inspect.measure` 获取受管实体的真实 B-Rep 体积、表面积与质心。
+fn measure_live_bodies(
+    doc: &Document,
+    live: Option<&HashSet<String>>,
+) -> HashMap<String, MeasuredBody> {
+    const MEASURE_CAP: usize = 128;
+    let Some(a) = doc.assembly() else {
+        return HashMap::new();
+    };
+    let mut bodies: Vec<String> = Vec::new();
+    for c in &a.main_components {
+        if bodies.len() >= MEASURE_CAP {
+            break;
+        }
+        if let Some(live_set) = live {
+            if !c.component.is_empty() && !live_set.contains(&c.component) {
+                continue;
+            }
+        }
+        if let Some(b) = c.params.get("body").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+            bodies.push(b.to_string());
+        }
+    }
+    for t in &a.attachments {
+        if bodies.len() >= MEASURE_CAP {
+            break;
+        }
+        if let Some(live_set) = live {
+            if let Some(comp) = t.component.as_deref().filter(|s| !s.is_empty()) {
+                if !live_set.contains(comp) {
+                    continue;
+                }
+            }
+        }
+        if let Some(b) = t.params.get("body").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+            bodies.push(b.to_string());
+        }
+    }
+    if bodies.is_empty() {
+        return HashMap::new();
+    }
+    match store::cmd("inspect.measure", json!({ "bodies": bodies })) {
+        Ok(reply) => parse_measure_reply(&bodies, &reply),
+        Err(_) => HashMap::new(),
     }
 }
 
+/// 供 `pv-selfcheck` 返回的真实几何量化核对摘要（B-Rep 实测 vs 参数化估算）。
+pub fn measure_summary(doc: &Document) -> Option<serde_json::Value> {
+    let live = live_component_names();
+    let measured = measure_live_bodies(doc, live.as_ref());
+    if measured.is_empty() {
+        return None;
+    }
+    let param_m = estimate_metrics(doc);
+    let real_m = estimate_metrics_with_measured(doc, &measured);
+    let total_area_m2: f64 = measured.values().map(|b| b.surface_area_mm2).sum::<f64>() * 1e-6;
+    let delta_pct = if param_m.metal_kg > 1e-6 {
+        Some(round2((real_m.metal_kg - param_m.metal_kg) / param_m.metal_kg * 100.0))
+    } else {
+        None
+    };
+    Some(json!({
+        "measured_bodies": real_m.measured_bodies,
+        "total_bodies": real_m.total_bodies,
+        "measured_metal_kg": round2(real_m.metal_kg),
+        "parametric_metal_kg": round2(param_m.metal_kg),
+        "delta_pct": delta_pct,
+        "surface_area_m2": round2(total_area_m2),
+        "cg_mm": real_m.cg_mm.map(|c| [round2(c[0]), round2(c[1]), round2(c[2])]),
+    }))
+}
+
+/// 返回设备当前几何内容积（m³），供 `pv-tech-spec` 按 TSG 21-2016 图 A-1/A-2 自动划类使用。
+pub fn vessel_volume_m3(doc: &Document) -> f64 {
+    estimate_metrics(doc).volume_m3
+}
+
 fn estimate_metrics(doc: &Document) -> EngineeringMetrics {
+    estimate_metrics_with_measured(doc, &HashMap::new())
+}
+
+fn estimate_metrics_with_measured(
+    doc: &Document,
+    measured: &HashMap<String, MeasuredBody>,
+) -> EngineeringMetrics {
     let Some(a) = doc.assembly() else {
         return EngineeringMetrics::default();
     };
     let mut m = EngineeringMetrics::default();
+    let mut cg_weighted = [0.0_f64; 3];
+    let mut cg_mass = 0.0_f64;
+    let mut record_mass = |body: Option<&str>, rho: f64, param_kg: f64, m: &mut EngineeringMetrics| {
+        if body.is_some() {
+            m.total_bodies += 1;
+        }
+        if let Some(mb) = body.and_then(|b| measured.get(b)) {
+            let real_kg = mb.volume_mm3 * 1e-9 * rho;
+            m.metal_kg += real_kg;
+            m.measured_bodies += 1;
+            if let Some(c) = mb.centroid_mm {
+                cg_weighted[0] += c[0] * real_kg;
+                cg_weighted[1] += c[1] * real_kg;
+                cg_weighted[2] += c[2] * real_kg;
+                cg_mass += real_kg;
+            }
+        } else {
+            m.metal_kg += param_kg;
+        }
+    };
     if let Ok(slots) = topology::layout(&a.main_components) {
         if let (Some(first), Some(last)) = (
             slots.iter().map(|s| s.start_mm).reduce(f64::min),
@@ -498,104 +789,22 @@ fn estimate_metrics(doc: &Document) -> EngineeringMetrics {
         }
     }
 
-    // 2:1 标准椭圆封头表面积因子：1 + ln(2 + sqrt(3)) / (2*sqrt(3)) ≈ 1.380173
-    const ELL_AREA_FACTOR: f64 = 1.380_172_998;
-
     for c in &a.main_components {
-        let di = inner_diameter_mm(&c.params);
-        let ri = di / 2.0;
-        let t = c
-            .params
-            .get("nominal_thickness_mm")
-            .and_then(|v| v.as_f64())
-            .unwrap_or(0.0);
-        let ro = ri + t;
         let rho = catalog::density_kg_m3(
             c.params
                 .get("material")
                 .and_then(|v| v.as_str())
                 .unwrap_or("Q345R"),
         );
-
-        match c.kind.as_str() {
-            "shell" => {
-                let len = c
-                    .params
-                    .get("length_mm")
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(0.0);
-                m.volume_m3 += PI * ri * ri * len * 1e-9;
-                m.inner_area_m2 += PI * di * len * 1e-6;
-                let metal_mm3 = PI * (ro * ro - ri * ri) * len;
-                m.metal_kg += metal_mm3 * 1e-9 * rho;
-            }
-            "elliptical_head" => {
-                let h2 = c
-                    .params
-                    .get("straight_flange_mm")
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(40.0);
-                let bi = di / 4.0;
-                let bo = bi + t;
-                let v_in_mm3 = (2.0 / 3.0) * PI * ri * ri * bi + PI * ri * ri * h2;
-                let v_out_mm3 = (2.0 / 3.0) * PI * ro * ro * bo + PI * ro * ro * h2;
-                m.volume_m3 += v_in_mm3 * 1e-9;
-                m.inner_area_m2 += (PI * ri * ri * ELL_AREA_FACTOR + PI * di * h2) * 1e-6;
-                m.metal_kg += (v_out_mm3 - v_in_mm3).max(0.0) * 1e-9 * rho;
-            }
-            "spherical_head" => {
-                let h2 = c
-                    .params
-                    .get("straight_flange_mm")
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(25.0);
-                let v_in_mm3 = (2.0 / 3.0) * PI * ri.powi(3) + PI * ri * ri * h2;
-                let v_out_mm3 = (2.0 / 3.0) * PI * ro.powi(3) + PI * ro * ro * h2;
-                m.volume_m3 += v_in_mm3 * 1e-9;
-                m.inner_area_m2 += (2.0 * PI * ri * ri + PI * di * h2) * 1e-6;
-                m.metal_kg += (v_out_mm3 - v_in_mm3).max(0.0) * 1e-9 * rho;
-            }
-            "dished_head" => {
-                let h2 = c.params.get("straight_flange_mm").and_then(|v| v.as_f64()).unwrap_or(25.0);
-                let hi = di * 0.1938;
-                let v_in = PI * hi * (3.0 * ri * ri + hi * hi) / 6.0 + PI * ri * ri * h2;
-                let v_out = PI * (hi + t) * (3.0 * ro * ro + (hi + t).powi(2)) / 6.0 + PI * ro * ro * h2;
-                m.volume_m3 += v_in * 1e-9;
-                m.inner_area_m2 += (PI * (ri * ri + hi * hi) + PI * di * h2) * 1e-6;
-                m.metal_kg += (v_out - v_in).max(0.0) * 1e-9 * rho;
-            }
-            "flat_head" => {
-                let thk = c
-                    .params
-                    .get("thickness_mm")
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(t);
-                let ro_flat = ri + thk;
-                m.inner_area_m2 += PI * ri * ri * 1e-6;
-                m.metal_kg += PI * ro_flat * ro_flat * thk * 1e-9 * rho;
-            }
-            "cone" => {
-                let basis = c
-                    .params
-                    .get("diameter_basis")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("ID");
-                let dl = c.params.get("large_diameter_mm").and_then(|v| v.as_f64()).unwrap_or(di);
-                let ds = c.params.get("small_diameter_mm").and_then(|v| v.as_f64()).unwrap_or(di * 0.5);
-                let r_li = if basis.eq_ignore_ascii_case("OD") { (dl - 2.0 * t).max(0.0) / 2.0 } else { dl / 2.0 };
-                let r_si = if basis.eq_ignore_ascii_case("OD") { (ds - 2.0 * t).max(0.0) / 2.0 } else { ds / 2.0 };
-                let r_lo = r_li + t;
-                let r_so = r_si + t;
-                let len = c.params.get("length_mm").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                let v_in = (PI * len / 3.0) * (r_li * r_li + r_li * r_si + r_si * r_si);
-                let v_out = (PI * len / 3.0) * (r_lo * r_lo + r_lo * r_so + r_so * r_so);
-                let slant = ((r_li - r_si).powi(2) + len * len).sqrt();
-                m.volume_m3 += v_in * 1e-9;
-                m.inner_area_m2 += PI * (r_li + r_si) * slant * 1e-6;
-                m.metal_kg += (v_out - v_in).max(0.0) * 1e-9 * rho;
-            }
-            _ => {}
-        }
+        let body = c
+            .params
+            .get("body")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty());
+        let geo = mass::main_component_metrics(c);
+        m.volume_m3 += geo.volume_m3;
+        m.inner_area_m2 += geo.inner_area_m2;
+        record_mass(body, rho, geo.metal_kg, &mut m);
     }
 
     for att in &a.attachments {
@@ -605,155 +814,22 @@ fn estimate_metrics(doc: &Document) -> EngineeringMetrics {
                 .and_then(|v| v.as_str())
                 .unwrap_or("Q345R"),
         );
-        match att.kind.as_str() {
-            "nozzle_manhole" => {
-                let od = att
-                    .params
-                    .get("pipe_od_mm")
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(0.0);
-                let wall = att
-                    .params
-                    .get("pipe_thickness_mm")
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(0.0);
-                let len = att
-                    .params
-                    .get("projection_mm")
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(0.0)
-                    + att
-                        .params
-                        .get("inner_protrusion_mm")
-                        .and_then(|v| v.as_f64())
-                        .unwrap_or(0.0);
-                let r_out = od / 2.0;
-                let r_in = (r_out - wall).max(0.0);
-                let metal_mm3 = PI * (r_out * r_out - r_in * r_in) * len;
-                m.metal_kg += metal_mm3 * 1e-9 * rho;
-            }
-            "repad" => {
-                let d_pad = att
-                    .params
-                    .get("repad_od_mm")
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(0.0);
-                let t_pad = att
-                    .params
-                    .get("thickness_mm")
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(0.0);
-                // 环面积约按 0.75 * pi * (D/2)^2 估算（扣减典型接管孔）
-                let metal_mm3 = 0.75 * PI * (d_pad / 2.0).powi(2) * t_pad;
-                m.metal_kg += metal_mm3 * 1e-9 * rho;
-            }
-            "saddle" => {
-                let width = att
-                    .params
-                    .get("saddle_width_mm")
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(0.0);
-                let web_t = att
-                    .params
-                    .get("web_thickness_mm")
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(0.0);
-                let base_t = att
-                    .params
-                    .get("base_plate_thickness_mm")
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(0.0);
-                let base_w = att
-                    .params
-                    .get("base_width_mm")
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(0.0);
-                let h = att
-                    .params
-                    .get("center_height_mm")
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(0.0);
-                let r_shell = att
-                    .params
-                    .get("shell_od_mm")
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(0.0)
-                    / 2.0;
-                let approx_h = (h - r_shell * 0.7).max(100.0);
-                let v_base = base_w * base_t * width;
-                let v_webs = 2.0 * (base_w * 0.7) * approx_h * web_t;
-                m.metal_kg += (v_base + v_webs) * 1e-9 * rho;
-            }
-            "stiffener_ring" => {
-                let r_shell = att.params.get("shell_od_mm").and_then(|v| v.as_f64()).unwrap_or(2000.0) / 2.0;
-                let web_h = att.params.get("web_height_mm").and_then(|v| v.as_f64()).unwrap_or(100.0);
-                let web_t = att.params.get("web_thickness_mm").and_then(|v| v.as_f64()).unwrap_or(10.0);
-                let flg_w = att.params.get("flange_width_mm").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                let flg_t = att.params.get("flange_thickness_mm").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                let area_sec = web_h * web_t + flg_w * flg_t;
-                let circ = 2.0 * PI * (r_shell + web_h * 0.5);
-                m.metal_kg += area_sec * circ * 1e-9 * rho;
-            }
-            "vertical_support" => {
-                let stype = att.params.get("support_type").and_then(|v| v.as_str()).unwrap_or("");
-                match stype {
-                    "skirt" => {
-                        let r_shell = att.params.get("shell_od_mm").and_then(|v| v.as_f64()).unwrap_or(2000.0) / 2.0;
-                        let sk_len = att.params.get("skirt_length_mm").and_then(|v| v.as_f64()).unwrap_or(2000.0);
-                        let sk_t = att.params.get("skirt_thickness_mm").and_then(|v| v.as_f64()).unwrap_or(12.0);
-                        let br_w = att.params.get("base_ring_width_mm").and_then(|v| v.as_f64()).unwrap_or(180.0);
-                        let br_t = att.params.get("base_ring_thickness_mm").and_then(|v| v.as_f64()).unwrap_or(28.0);
-                        let v_cyl = 2.0 * PI * (r_shell - sk_t * 0.5).max(50.0) * sk_t * sk_len;
-                        let v_ring = 2.0 * PI * r_shell * br_w * br_t;
-                        m.metal_kg += (v_cyl + v_ring) * 1e-9 * rho;
-                    }
-                    "ear_lug" => {
-                        let count = att.params.get("count").and_then(|v| v.as_f64()).unwrap_or(4.0);
-                        let model = att.params.get("ear_model").and_then(|v| v.as_str()).unwrap_or("B6");
-                        let dims = catalog::ear_lug_dims(model);
-                        let v_one = dims.base_width_mm * dims.base_depth_mm * dims.base_thk_mm
-                            + 2.0 * dims.height_mm * dims.base_depth_mm * 0.6 * dims.web_thk_mm
-                            + (dims.base_width_mm + 70.0) * (dims.height_mm + 80.0) * dims.pad_thk_mm;
-                        m.metal_kg += count * v_one * 1e-9 * rho;
-                    }
-                    "leg" => {
-                        let count = att.params.get("count").and_then(|v| v.as_f64()).unwrap_or(4.0);
-                        let od = att.params.get("leg_od_mm").and_then(|v| v.as_f64()).unwrap_or(114.3);
-                        let len = att.params.get("leg_length_mm").and_then(|v| v.as_f64()).unwrap_or(1200.0);
-                        let wall = 6.0_f64;
-                        let r_o = od / 2.0;
-                        let r_i = (r_o - wall).max(0.0);
-                        m.metal_kg += count * PI * (r_o * r_o - r_i * r_i) * len * 1e-9 * rho;
-                    }
-                    _ => {}
-                }
-            }
-            "heating_coil" => {
-                let d_coil = att.params.get("coil_diameter_mm").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                let tube_od = att.params.get("tube_od_mm").and_then(|v| v.as_f64()).unwrap_or(57.0);
-                let turns = att.params.get("turns").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                let wall = 3.5_f64;
-                let r_o = tube_od / 2.0;
-                let r_i = (r_o - wall).max(0.0);
-                let len = PI * d_coil * turns;
-                m.metal_kg += PI * (r_o * r_o - r_i * r_i) * len * 1e-9 * rho;
-            }
-            "lifting_lug" => {
-                let load_t = att.params.get("load_ton").and_then(|v| v.as_f64()).unwrap_or(5.0);
-                let dims = catalog::lifting_lug_dims(load_t);
-                let vol = dims.width_mm * dims.height_mm * dims.thickness_mm
-                    + dims.pad_width_mm * dims.pad_width_mm * 0.5 * dims.pad_thk_mm;
-                m.metal_kg += vol * 1e-9 * rho;
-            }
-            "insulation_ring" => {
-                let w = att.params.get("ring_width_mm").and_then(|v| v.as_f64()).unwrap_or(65.0);
-                let t_r = att.params.get("thickness_mm").and_then(|v| v.as_f64()).unwrap_or(6.0);
-                m.metal_kg += 2.0 * PI * 1000.0 * w * t_r * 1e-9 * rho;
-            }
-            _ => {}
-        }
+        let body = att
+            .params
+            .get("body")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty());
+        let param_kg = mass::attachment_mass_kg(att);
+        record_mass(body, rho, param_kg, &mut m);
     }
 
+    if cg_mass > 1e-9 {
+        m.cg_mm = Some([
+            cg_weighted[0] / cg_mass,
+            cg_weighted[1] / cg_mass,
+            cg_weighted[2] / cg_mass,
+        ]);
+    }
     m
 }
 
@@ -887,7 +963,29 @@ pub fn refresh_hint() -> Result<(), PluginError> {
     )
 }
 
+/// 外部链接零件变更监听器（`design.links_changed`）的轻量提示，同样控制在 1M fuel 预算内。
+pub fn refresh_links_hint() -> Result<(), PluginError> {
+    ui::set_data(
+        PANEL_ID,
+        &[text(
+            "/status/message".into(),
+            "外部链接零件已更新 · 点工具栏「刷新」同步设备结构树",
+        )],
+    )
+}
+
+/// 全量刷新面板（含 `inspect.measure` B-Rep 实测质量与质心）；适用于建模提交与手动点「刷新」。
 pub fn refresh() -> Result<(), PluginError> {
+    refresh_inner(true)
+}
+
+/// 快速刷新面板（跳过 `inspect.measure`，仅用参数化 `mass.rs` 估算）。
+/// 专供工作区 `on_enter` 钩子使用，确保严格落在 SolidCraft 1,000,000 fuel / 1s 预算内。
+pub fn refresh_fast() -> Result<(), PluginError> {
+    refresh_inner(false)
+}
+
+fn refresh_inner(measure_brep: bool) -> Result<(), PluginError> {
     let snap = store::load()?;
     ui::clear_data(PANEL_ID)?;
     let Some(doc) = snap.document else {
@@ -926,13 +1024,85 @@ pub fn refresh() -> Result<(), PluginError> {
         return Ok(());
     };
     let live = live_component_names();
-    ui::set_data(PANEL_ID, &project(&doc, live.as_ref()))?;
+    let measured = if measure_brep {
+        measure_live_bodies(&doc, live.as_ref())
+    } else {
+        HashMap::new()
+    };
+    ui::set_data(PANEL_ID, &project(&doc, live.as_ref(), &measured))?;
     Ok(())
 }
 
-fn project(doc: &Document, live: Option<&HashSet<String>>) -> Vec<Datum> {
+/// 按六大工程类别汇总设备质量并写入 `/chart/mass/x` 与 `/chart/mass/y`（与 `estimate_metrics_with_measured` 同源）。
+/// 类别编号：1 筒节 · 2 封头/锥段 · 3 管口/人孔/法兰 · 4 支座/加强圈 · 5 管束/盘管 · 6 内件/附件。
+fn mass_bucket_index(kind: &str) -> usize {
+    match kind {
+        "shell" => 0,
+        "elliptical_head" | "spherical_head" | "dished_head" | "flat_head" | "cone" => 1,
+        "nozzle_manhole" | "repad" | "vessel_flange" => 2,
+        "saddle" | "vertical_support" | "stiffener_ring" => 3,
+        "tube_bundle" | "heating_coil" => 4,
+        _ => 5,
+    }
+}
+
+fn push_mass_chart(
+    doc: &Document,
+    measured: &HashMap<String, MeasuredBody>,
+    data: &mut Vec<Datum>,
+) {
+    let mut buckets = [0.0_f64; 6];
+    if let Some(a) = doc.assembly() {
+        for c in &a.main_components {
+            let rho = catalog::density_kg_m3(
+                c.params
+                    .get("material")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Q345R"),
+            );
+            let body = c
+                .params
+                .get("body")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty());
+            let kg = body
+                .and_then(|b| measured.get(b))
+                .map(|mb| mb.volume_mm3 * 1e-9 * rho)
+                .unwrap_or_else(|| mass::main_component_metrics(c).metal_kg);
+            buckets[mass_bucket_index(&c.kind)] += kg;
+        }
+        for att in &a.attachments {
+            let rho = catalog::density_kg_m3(
+                att.params
+                    .get("material")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Q345R"),
+            );
+            let body = att
+                .params
+                .get("body")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty());
+            let kg = body
+                .and_then(|b| measured.get(b))
+                .map(|mb| mb.volume_mm3 * 1e-9 * rho)
+                .unwrap_or_else(|| mass::attachment_mass_kg(att));
+            buckets[mass_bucket_index(&att.kind)] += kg;
+        }
+    }
+    for (idx, kg) in buckets.iter().enumerate() {
+        data.push(num(format!("/chart/mass/x/{idx}"), (idx + 1) as f64));
+        data.push(num(format!("/chart/mass/y/{idx}"), round2(*kg)));
+    }
+}
+
+fn project(
+    doc: &Document,
+    live: Option<&HashSet<String>>,
+    measured: &HashMap<String, MeasuredBody>,
+) -> Vec<Datum> {
     let assembly = doc.assembly();
-    let metrics = estimate_metrics(doc);
+    let metrics = estimate_metrics_with_measured(doc, measured);
     let vessel_tag = if doc.tech_spec.vessel_tag.trim().is_empty() {
         "未设位号"
     } else {
@@ -982,7 +1152,12 @@ fn project(doc: &Document, live: Option<&HashSet<String>>) -> Vec<Datum> {
     if let Some(a) = assembly {
         data.push(text(format!("/tree/{row}/id"), a.id.clone()));
         data.push(text(format!("/tree/{row}/label"), a.name.clone()));
-        data.push(text(format!("/tree/{row}/type"), a.orientation.clone()));
+        let orient_cn = if a.orientation.eq_ignore_ascii_case("vertical") {
+            "立式装配"
+        } else {
+            "卧式装配"
+        };
+        data.push(text(format!("/tree/{row}/type"), orient_cn));
         data.push(text(
             format!("/tree/{row}/spec"),
             format!(
@@ -1039,11 +1214,15 @@ fn project(doc: &Document, live: Option<&HashSet<String>>) -> Vec<Datum> {
                     .get("angle_deg")
                     .and_then(|v| v.as_f64())
                     .unwrap_or(0.0);
-                let ax = t
-                    .params
-                    .get("abs_x_mm")
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(0.0);
+                let ax = if a.orientation.eq_ignore_ascii_case("vertical") {
+                    t.params
+                        .get("abs_z_mm")
+                        .or_else(|| t.params.get("abs_x_mm"))
+                } else {
+                    t.params.get("abs_x_mm")
+                }
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
                 let open = match t.params.get("opening").and_then(|v| v.as_str()) {
                     Some("cut") => "已开孔",
                     _ => "贴合未开孔",
@@ -1088,6 +1267,8 @@ fn project(doc: &Document, live: Option<&HashSet<String>>) -> Vec<Datum> {
         }
     }
 
+    push_mass_chart(doc, measured, &mut data);
+
     let issue_note = if issue_count > 0 {
         format!("存在 {issue_count} 项模型异常")
     } else {
@@ -1104,10 +1285,29 @@ fn project(doc: &Document, live: Option<&HashSet<String>>) -> Vec<Datum> {
         String::new()
     };
 
+    let measure_note = if metrics.measured_bodies > 0 {
+        let cg_str = metrics
+            .cg_mm
+            .map(|c| format!(" · CG({:.0},{:.0},{:.0})", c[0], c[1], c[2]))
+            .unwrap_or_default();
+        format!(
+            " · 实测 {}/{} 件{cg_str}",
+            metrics.measured_bodies, metrics.total_bodies
+        )
+    } else {
+        String::new()
+    };
+
+    let cat_note = if doc.tech_spec.vessel_category.trim().is_empty() {
+        String::new()
+    } else {
+        format!(" · {}", crate::tech_spec::category_label(&doc.tech_spec.vessel_category))
+    };
+
     data.push(text(
         "/status/message".into(),
         format!(
-            "{} · {} · 总长 {:.0}mm · {:.2}m³ · {:.1}kg · {issue_note}{unmanaged_note}",
+            "{} · {}{cat_note} · 总长 {:.0}mm · {:.2}m³ · {:.1}kg{measure_note} · {issue_note}{unmanaged_note}",
             doc.tech_spec.vessel_name,
             doc.tech_spec.design_code,
             metrics.total_length_mm,
@@ -1116,6 +1316,80 @@ fn project(doc: &Document, live: Option<&HashSet<String>>) -> Vec<Datum> {
         ),
     ));
     data
+}
+
+/// 将结构树中选中的行映射为其所属建模/特性表入口与预填参数，供 `forms@0.1` 打开原生表单。
+pub fn form_target_for_row(doc: &Document, row_id: &str) -> Option<(&'static str, serde_json::Value)> {
+    let a = doc.assembly()?;
+    if row_id == a.id {
+        return Some((
+            "pv-tech-spec",
+            json!({
+                "vessel_tag": doc.tech_spec.vessel_tag,
+                "vessel_name": doc.tech_spec.vessel_name,
+                "design_code": doc.tech_spec.design_code,
+            }),
+        ));
+    }
+    if let Some(c) = a.main_components.iter().find(|c| c.id == row_id) {
+        let entry = match c.kind.as_str() {
+            "shell" => "insert-shell",
+            "elliptical_head" => "insert-head",
+            "cone" => "insert-cone",
+            "spherical_head" => "insert-spherical-head",
+            "flat_head" => "insert-flat-head",
+            "dished_head" => "insert-dished-head",
+            _ => return None,
+        };
+        return Some((entry, serde_json::Value::Object(c.params.clone())));
+    }
+    if let Some(t) = a.attachments.iter().find(|t| t.id == row_id) {
+        let is_manhole = t
+            .params
+            .get("is_manhole")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let entry = match t.kind.as_str() {
+            "nozzle_manhole" if is_manhole => "insert-manhole",
+            "nozzle_manhole" => "insert-nozzle",
+            "repad" => "insert-repad",
+            "stiffener_ring" => "insert-stiffener",
+            "saddle" => "insert-support",
+            "vertical_support" => "insert-vertical-support",
+            "heating_coil" => "insert-coil",
+            "tube_bundle" => "insert-tube-bundle",
+            "vessel_flange" => "insert-vessel-flange",
+            "demister" | "impingement_plate" | "vortex_breaker" | "packing_support"
+            | "insulation_ring" | "tray_support_ring" | "liquid_distributor"
+            | "liquid_collector" => "insert-internal",
+            "lifting_lug" | "nameplate" | "earthing_lug" | "sight_glass" | "level_gauge" => {
+                "insert-accessory"
+            }
+            _ => return None,
+        };
+        let mut p = t.params.clone();
+        if let Some(ref pid) = t.parent_id {
+            p.entry("parent_id".to_string()).or_insert_with(|| json!(pid));
+        }
+        return Some((entry, serde_json::Value::Object(p)));
+    }
+    None
+}
+
+/// 结构树选中一行后，把该构件的只读详情写进面板；`open_form=true` 时同步通过 `forms@0.1` 打开预填表单。
+pub fn inspect_with_options(row_id: &str, open_form: bool) -> Result<(bool, bool), PluginError> {
+    let found = inspect(row_id)?;
+    if !found || !open_form {
+        return Ok((found, false));
+    }
+    let snap = store::load()?;
+    if let Some(doc) = snap.document.as_ref() {
+        if let Some((entry, params)) = form_target_for_row(doc, row_id) {
+            let opened = store::open_form(entry, &params)?;
+            return Ok((true, opened));
+        }
+    }
+    Ok((true, false))
 }
 
 /// 结构树选中一行后，把该构件的只读详情写进面板；不改几何、不写存储。
@@ -1210,11 +1484,44 @@ fn push_detail(    data: &mut Vec<Datum>,
     data.push(text("/detail/status".into(), status));
 }
 
-/// 参数一栏的紧凑摘要：`k=v` 用顿号连接，最多 12 项、240 字。
+fn param_key_label(key: &str) -> &str {
+    match key {
+        "diameter_basis" => "直径基准",
+        "diameter_mm" => "直径",
+        "large_diameter_mm" => "大端直径",
+        "small_diameter_mm" => "小端直径",
+        "nominal_thickness_mm" | "thickness_mm" => "壁厚",
+        "min_formed_thickness_mm" => "最小成形厚",
+        "straight_flange_mm" => "直边高",
+        "length_mm" => "长度",
+        "material" => "材质",
+        "direction" => "朝向",
+        "tag" => "位号",
+        "dn" => "DN",
+        "angle_deg" => "方位角",
+        "axial_pos_mm" => "轴向位置",
+        "abs_x_mm" => "X坐标",
+        "projection_mm" => "外伸高",
+        "pressure_rating" => "压力等级",
+        "flange_standard" | "standard" => "标准",
+        "saddle_type" => "鞍座型式",
+        "support_type" => "支座型式",
+        "tube_od_mm" => "换热管径",
+        "tube_wall_mm" => "管壁厚",
+        "actual_tube_count" => "管数",
+        "heat_transfer_area_m2" => "换热面积",
+        "baffle_count" => "折流板数",
+        "total_mass_kg" => "总重",
+        "opening" => "开孔",
+        _ => key,
+    }
+}
+
+/// 参数一栏的紧凑摘要：`中文名=值` 用顿号连接，最多 12 项、240 字。
 fn params_summary(params: &serde_json::Map<String, serde_json::Value>) -> String {
     let mut parts = Vec::new();
     for (key, value) in params {
-        if value.is_null() {
+        if value.is_null() || matches!(key.as_str(), "body" | "component_name") {
             continue;
         }
         let rendered = match value {
@@ -1230,7 +1537,7 @@ fn params_summary(params: &serde_json::Map<String, serde_json::Value>) -> String
                 .unwrap_or_else(|| n.to_string()),
             other => other.to_string(),
         };
-        parts.push(format!("{key}={rendered}"));
+        parts.push(format!("{}={rendered}", param_key_label(key)));
         if parts.len() >= 12 {
             break;
         }
@@ -1386,5 +1693,131 @@ mod tests {
         assert!((m.inner_area_m2 - 8.0 * std::f64::consts::PI).abs() < 1e-3);
         // M = pi * (1.01^2 - 1^2) * 4 * 7850 = 1982.89 kg
         assert!((m.metal_kg - 1982.89).abs() < 1.0);
+    }
+
+    #[test]
+    fn measured_body_overrides_parametric_mass_and_computes_cg() {
+        use super::{estimate_metrics_with_measured, parse_measure_reply};
+        use crate::schema::Document;
+        use serde_json::json;
+
+        let mut doc = Document::default();
+        doc.assembly_mut().main_components.push(MainComponent {
+            id: "shell_1".into(),
+            kind: "shell".into(),
+            component: "SHELL_DN2000_c1".into(),
+            params: json!({
+                "diameter_basis": "ID",
+                "diameter_mm": 2000.0,
+                "nominal_thickness_mm": 10.0,
+                "length_mm": 4000.0,
+                "material": "Q345R",
+                "body": "SHELL_Body_1"
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: Map::new(),
+        });
+        let reply = json!({
+            "bodies": [{
+                "name": "SHELL_Body_1",
+                "volume": 2.0e8,
+                "surface_area": 5.0e7,
+                "centroid": [2000.0, 0.0, 0.0]
+            }]
+        });
+        let measured = parse_measure_reply(&["SHELL_Body_1".into()], &reply);
+        let m = estimate_metrics_with_measured(&doc, &measured);
+        assert_eq!(m.measured_bodies, 1);
+        assert_eq!(m.total_bodies, 1);
+        // 2.0e8 mm3 * 1e-9 * 7850 = 1570.0 kg
+        assert!((m.metal_kg - 1570.0).abs() < 1e-6);
+        assert_eq!(m.cg_mm, Some([2000.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn mass_chart_buckets_and_layout_contains_chart() {
+        use super::{declarations, project};
+        use crate::craft::plugin::types::Value as Cell;
+        use crate::craft::plugin::ui::Widget;
+        use crate::schema::Document;
+        use serde_json::json;
+        use std::collections::HashMap;
+
+        let decl = declarations();
+        let has_chart = decl.panels[0]
+            .layout
+            .nodes
+            .iter()
+            .any(|n| matches!(n.widget, Widget::Chart(_)));
+        assert!(has_chart, "vessel_panel.json 应包含质量分布柱状图节点");
+
+        let mut doc = Document::default();
+        doc.assembly_mut().main_components.push(MainComponent {
+            id: "shell_1".into(),
+            kind: "shell".into(),
+            component: "SHELL_DN2000_c1".into(),
+            params: json!({
+                "diameter_basis": "ID",
+                "diameter_mm": 2000.0,
+                "nominal_thickness_mm": 10.0,
+                "length_mm": 4000.0,
+                "material": "Q345R"
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: Map::new(),
+        });
+        let data = project(&doc, None, &HashMap::new());
+        let shell_y = data
+            .iter()
+            .find(|d| d.path == "/chart/mass/y/0")
+            .and_then(|d| match d.value {
+                Cell::Number(v) => Some(v),
+                _ => None,
+            })
+            .unwrap_or(0.0);
+        assert!((shell_y - 1982.89).abs() < 1.0);
+    }
+
+    #[test]
+    fn form_target_maps_components_to_entries() {
+        use super::form_target_for_row;
+        use crate::schema::Document;
+        use serde_json::json;
+
+        let mut doc = Document::default();
+        let asm_id = doc.assembly_mut().id.clone();
+        doc.assembly_mut().main_components.push(MainComponent {
+            id: "shell_1".into(),
+            kind: "shell".into(),
+            component: "SHELL_1".into(),
+            params: json!({ "diameter_mm": 2000.0, "nominal_thickness_mm": 12.0, "length_mm": 4000.0 })
+                .as_object()
+                .cloned()
+                .unwrap(),
+            extra: Map::new(),
+        });
+        doc.assembly_mut().attachments.push(Attachment {
+            id: "tb_1".into(),
+            kind: "tube_bundle".into(),
+            parent_id: Some("shell_1".into()),
+            component: Some("TB_1".into()),
+            params: json!({ "tube_od_mm": 25.0 }).as_object().cloned().unwrap(),
+            extra: Map::new(),
+        });
+
+        let (asm_entry, _) = form_target_for_row(&doc, &asm_id).unwrap();
+        assert_eq!(asm_entry, "pv-tech-spec");
+
+        let (sh_entry, sh_p) = form_target_for_row(&doc, "shell_1").unwrap();
+        assert_eq!(sh_entry, "insert-shell");
+        assert_eq!(sh_p["diameter_mm"], json!(2000.0));
+
+        let (tb_entry, tb_p) = form_target_for_row(&doc, "tb_1").unwrap();
+        assert_eq!(tb_entry, "insert-tube-bundle");
+        assert_eq!(tb_p["parent_id"], json!("shell_1"));
     }
 }
