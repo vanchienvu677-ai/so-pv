@@ -38,6 +38,7 @@ jobs:
           curl -fsSL -o wasm-tools.tar.gz "https://github.com/bytecodealliance/wasm-tools/releases/download/v${WT_VERSION}/wasm-tools-${WT_VERSION}-x86_64-linux.tar.gz"
           tar -xzf wasm-tools.tar.gz
           echo "$PWD/wasm-tools-${WT_VERSION}-x86_64-linux" >> "$GITHUB_PATH"
+          export PATH="$PWD/wasm-tools-${WT_VERSION}-x86_64-linux:$PATH"
           wasm-tools --version
 
       - name: 安装 solidcraft-cli（Linux）
@@ -46,6 +47,7 @@ jobs:
           curl -fsSL -o solidcraft-cli.tar.gz "https://github.com/tangency-labs/solidcraft/releases/download/v${CLI_VERSION}/solidcraft-cli-${CLI_VERSION}-linux-x86_64.tar.gz"
           tar -xzf solidcraft-cli.tar.gz
           echo "$PWD/solidcraft-${CLI_VERSION}-linux-x86_64/bin" >> "$GITHUB_PATH"
+          export PATH="$PWD/solidcraft-${CLI_VERSION}-linux-x86_64/bin:$PATH"
           solidcraft-cli --version
 
       - name: 执行 build.sh（wasm32 编译 → component 组件化 → plugin check/test）
