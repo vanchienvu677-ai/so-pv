@@ -336,6 +336,9 @@ where
         let reply = builder(params)?;
         if !preview {
             apply_vertical_orientation_if_needed(&reply);
+            if let Some(cid) = reply.get("id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                store::pref_set_str("last_selected_row", cid);
+            }
             sync_host_parameters_best_effort();
         }
         return Ok(reply);
@@ -359,6 +362,7 @@ where
         }
     }
     apply_vertical_orientation_if_needed(&reply);
+    store::pref_set_str("last_selected_row", &snap.old_id);
 
     let mut cascaded = Vec::new();
     if let Some(hp) = healed_parent {
