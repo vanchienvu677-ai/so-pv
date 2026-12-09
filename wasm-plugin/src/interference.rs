@@ -63,6 +63,7 @@ pub struct CheckReport {
 
 #[derive(Debug, Clone)]
 struct NozzleFootprint {
+    #[allow(dead_code)]
     id: String,
     tag: String,
     parent_id: String,
@@ -519,7 +520,23 @@ pub fn analyze(doc: &Document, opts: &CheckOptions) -> CheckReport {
             .and_then(|v| v.as_bool())
             .unwrap_or(true);
         let eff_half_w = if with_wp {
-            (width + 100.0) * 0.5
+            let wear_w = att
+                .params
+                .get("wear_width_mm")
+                .and_then(|v| v.as_f64())
+                .filter(|&w| w > width)
+                .unwrap_or_else(|| {
+                    let stype = att
+                        .params
+                        .get("saddle_type")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("BI");
+                    let di = (ro * 2.0 - 20.0).max(200.0);
+                    catalog::saddle_standard_dims(di, stype)
+                        .wear_width_mm
+                        .max(width + 100.0)
+                });
+            wear_w * 0.5
         } else {
             width * 0.5
         };
@@ -532,7 +549,7 @@ pub fn analyze(doc: &Document, opts: &CheckOptions) -> CheckReport {
             .params
             .get("wear_plate_angle_deg")
             .and_then(|v| v.as_f64())
-            .unwrap_or(if with_wp { wrap + 12.0 } else { wrap })
+            .unwrap_or(if with_wp { wrap + 4.0 } else { wrap })
             * 0.5;
 
         for n in &nozzles {
@@ -654,6 +671,40 @@ pub fn analyze(doc: &Document, opts: &CheckOptions) -> CheckReport {
                         message: format!(
                             "主构件 {} 选用 {}（{}）松衬，但技术特性表含负压工况，存在衬里吸瘪脱层风险",
                             c.id, mat, lin.name_cn
+                        ),
+                    });
+                }
+            }
+        }
+    }
+    if has_vacuum_chamber {
+        for att in &a.attachments {
+            let is_lining = att.kind == "internal"
+                && att
+                    .params
+                    .get("internal_type")
+                    .and_then(|v| v.as_str())
+                    == Some("lining");
+            if !is_lining {
+                continue;
+            }
+            let lmat = att
+                .params
+                .get("lining_material")
+                .or_else(|| att.params.get("material"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            if let Some(lin) = catalog::lining_spec(lmat) {
+                if !lin.vacuum_safe {
+                    issues.push(InterferenceIssue {
+                        severity: "error",
+                        kind: "lining_vacuum_violation",
+                        items: vec![att.id.clone()],
+                        actual_mm: lin.default_thickness_mm,
+                        threshold_mm: 0.0,
+                        message: format!(
+                            "防腐内衬 {} 选用 {}（{}）松衬，但技术特性表含负压工况，存在衬里吸瘪脱层风险",
+                            att.id, lmat, lin.name_cn
                         ),
                     });
                 }

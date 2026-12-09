@@ -437,6 +437,7 @@ pub fn hgt20612_rtj_gasket(dn: f64, class_num: u32) -> Option<RtjGasketDims> {
 }
 
 /// NB/T 47026-2012 容器设备法兰金属包垫片（PN ≤ 6.4 MPa）。
+#[allow(dead_code)]
 pub fn nbt47026_metal_jacketed_gasket(pn_mpa: f64, dn: f64) -> Option<VesselFlangeGasketDims> {
     let mut g = nbt47024_gasket(pn_mpa, dn)?;
     g.standard = "NB/T 47026-2012";

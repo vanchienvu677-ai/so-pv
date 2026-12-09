@@ -14,6 +14,8 @@
 //! - 其余（实心块、异形件）：unmanaged。
 
 use crate::catalog;
+use crate::core::pipeline::check_cancelled;
+use crate::craft::plugin::control;
 use crate::error::{failed, invalid};
 use crate::schema::{Attachment, MainComponent};
 use crate::store;
@@ -828,7 +830,13 @@ pub fn confirm(raw: &Value) -> Result<Value, crate::craft::plugin::types::Plugin
     let mut already: Vec<Value> = Vec::new();
     let mut errors: Vec<Value> = Vec::new();
 
-    for item in input.items.iter() {
+    let total_items = input.items.len().max(1) as f32;
+    for (idx, item) in input.items.iter().enumerate() {
+        check_cancelled()?;
+        control::progress(
+            0.5 * (idx as f32) / total_items,
+            &format!("收编识别 {}", item.component),
+        );
         let Some(comp) = live.get(item.component.as_str()) else {
             errors.push(json!({
                 "component": item.component,
@@ -946,6 +954,8 @@ pub fn confirm(raw: &Value) -> Result<Value, crate::craft::plugin::types::Plugin
     // 卧式：axial_ref + axial_pos_mm（自切线）→ abs_x_mm；
     // 立式：elevation_datum(vessel_base) + elevation_mm（自底部基准量到中心线）→ abs_z_mm。
     for r in resolved.iter().filter(|r| r.kind == "nozzle") {
+        check_cancelled()?;
+        control::progress(0.8, &format!("归属收编管口 {}", r.comp_name));
         let parent = doc
             .assembly()
             .and_then(|a| {

@@ -180,12 +180,30 @@ pub fn main_component_metrics(c: &MainComponent) -> MainGeoMetrics {
                 .get("length_mm")
                 .and_then(|v| v.as_f64())
                 .unwrap_or(0.0);
-            let v_in = (PI * len / 3.0) * (r_li * r_li + r_li * r_si + r_si * r_si);
-            let v_out = (PI * len / 3.0) * (r_lo * r_lo + r_lo * r_so + r_so * r_so);
-            let slant = ((r_li - r_si).powi(2) + len * len).sqrt();
+            let h_l = c
+                .params
+                .get("straight_flange_large_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0)
+                .max(0.0);
+            let h_s = c
+                .params
+                .get("straight_flange_small_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0)
+                .max(0.0);
+            let h_cone = (len - h_l - h_s).max(0.0);
+            let v_in = (PI * h_cone / 3.0) * (r_li * r_li + r_li * r_si + r_si * r_si)
+                + PI * r_li * r_li * h_l
+                + PI * r_si * r_si * h_s;
+            let v_out = (PI * h_cone / 3.0) * (r_lo * r_lo + r_lo * r_so + r_so * r_so)
+                + PI * r_lo * r_lo * h_l
+                + PI * r_so * r_so * h_s;
+            let slant = ((r_li - r_si).powi(2) + h_cone * h_cone).sqrt();
+            let inner_area = PI * (r_li + r_si) * slant + 2.0 * PI * (r_li * h_l + r_si * h_s);
             MainGeoMetrics {
                 volume_m3: v_in * 1e-9,
-                inner_area_m2: PI * (r_li + r_si) * slant * 1e-6,
+                inner_area_m2: inner_area * 1e-6,
                 metal_kg: (v_out - v_in).max(0.0) * 1e-9 * rho,
             }
         }
@@ -317,6 +335,9 @@ pub fn attachment_mass_kg(att: &Attachment) -> f64 {
             (metal_mm3 + flg_mm3 + rf_mm3 + hub_mm3 + cover_mm3) * 1e-9 * rho
         }
         "repad" => {
+            if let Some(w) = att.params.get("geometry_mass_kg").and_then(|v| v.as_f64()) {
+                return w;
+            }
             let d_pad = att
                 .params
                 .get("repad_od_mm")
@@ -327,7 +348,13 @@ pub fn attachment_mass_kg(att: &Attachment) -> f64 {
                 .get("thickness_mm")
                 .and_then(|v| v.as_f64())
                 .unwrap_or(0.0);
-            0.75 * PI * (d_pad * 0.5).powi(2) * t_pad * 1e-9 * rho
+            let r_out = d_pad * 0.5;
+            if let Some(d_pipe) = att.params.get("pipe_od_mm").and_then(|v| v.as_f64()) {
+                let r_in = (d_pipe * 0.5).min(r_out);
+                PI * (r_out * r_out - r_in * r_in).max(0.0) * t_pad * 1e-9 * rho
+            } else {
+                0.75 * PI * r_out * r_out * t_pad * 1e-9 * rho
+            }
         }
         "saddle" => {
             if let Some(w) = att.params.get("geometry_mass_kg").and_then(|v| v.as_f64()) {
@@ -365,7 +392,7 @@ pub fn attachment_mass_kg(att: &Attachment) -> f64 {
                 .unwrap_or(0.0)
                 * 0.5;
             let approx_h = (h - r_shell * 0.7).max(100.0);
-            (base_w * base_t * width + 2.0 * (base_w * 0.7) * approx_h * web_t) * 1e-9 * rho
+            (base_w * base_t * width + (base_w * 0.75) * approx_h * web_t) * 1e-9 * rho
         }
         "stiffener_ring" => {
             let r_shell = att
@@ -462,14 +489,30 @@ pub fn attachment_mass_kg(att: &Attachment) -> f64 {
                         .get("leg_od_mm")
                         .and_then(|v| v.as_f64())
                         .unwrap_or(114.3);
+                    let wall = att
+                        .params
+                        .get("leg_wall_mm")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(6.0);
                     let len = att
                         .params
                         .get("leg_length_mm")
                         .and_then(|v| v.as_f64())
                         .unwrap_or(1200.0);
+                    let bw = att
+                        .params
+                        .get("base_width_mm")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(od + 80.0);
+                    let bt = att
+                        .params
+                        .get("base_thk_mm")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(16.0);
                     let r_o = od * 0.5;
-                    let r_i = (r_o - 6.0).max(0.0);
-                    count * PI * (r_o * r_o - r_i * r_i) * len * 1e-9 * rho
+                    let r_i = (r_o - wall).max(0.0);
+                    let v_one = PI * (r_o * r_o - r_i * r_i) * len + bw * bw * bt;
+                    count * v_one * 1e-9 * rho
                 }
                 "rigid_ring" => {
                     if let Some(m_kg) = att.params.get("mass_kg").and_then(|v| v.as_f64()) {

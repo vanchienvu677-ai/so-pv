@@ -1,15 +1,16 @@
-//! 管壳式换热器管束/管板/折流板/拉杆参数化建模 —— `insert-tube-bundle`（GB/T 151-2014）。
+//! 管壳式换热器管束/管板/折流板/拉杆参数化建模 —— `insert-tube-bundle`（GB/T 151-2026）。
 //!
 //! 设计与标准口径：
-//! - 换热管中心距、分程隔板旁中心距、U 形管最小弯曲半径严格按 `GB/T 151-2014`（`hx_data.rs`）校核；
-//! - 折流板最小厚度按 `GB/T 151-2014` 6×6 矩阵自动校核/取下限；
-//! - 拉杆直径与最少数量按 `GB/T 151-2014` 3×9 矩阵自动取值；
+//! - 换热管中心距、分程隔板旁中心距、U 形管最小弯曲半径严格按 `GB/T 151-2026`（`hx_data.rs`）校核；
+//! - 折流板最小厚度按 `GB/T 151-2026` 6×6 矩阵自动校核/取下限；
+//! - 拉杆直径与最少数量按 `GB/T 151-2026` 3×9 矩阵自动取值；
 //! - I/II 级管板与折流板管孔公差自动写入附件参数，供 BOM 与加工图直接引用；
 //! - 真实布管引擎精确计算满布根数 `actual_tube_count`、换热面积（m²）与金属净重（kg）；
 //!   3D 实体层在保留完整双管板、弓形切口折流板与拉杆的基础上，按 `max_rendered_tubes`
 //!   生成换热管与一一对应的管板/折流板通孔；0 表示全部管数，不设固定孔数上限。
 
 use crate::catalog;
+use crate::core::pipeline::check_cancelled;
 use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
 use crate::error::{failed, invalid};
@@ -137,7 +138,8 @@ pub fn compute_tube_centers(
     centers
 }
 
-/// 生成弓形切口折流板的 YZ 平面轮廓点（切口在顶部 `+Y` 或底部 `-Y`）。
+/// 生成弓形切口折流板的 YZ 平面轮廓点（切口在顶部 `+Y` 或底部 `-Y`，供单元测试）。
+#[cfg(test)]
 fn baffle_polygon_yz(radius_mm: f64, cut_pct: f64, cut_top: bool) -> Vec<[f64; 2]> {
     let frac = (cut_pct / 100.0).clamp(0.15, 0.45);
     let y_cut = radius_mm * (1.0 - 2.0 * frac);
@@ -167,44 +169,6 @@ fn baffle_polygon_yz(radius_mm: f64, cut_pct: f64, cut_top: bool) -> Vec<[f64; 2
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     pts
-}
-
-/// 点是否在 YZ 多边形内（射线法）。
-fn point_in_polygon(pt: [f64; 2], poly: &[[f64; 2]]) -> bool {
-    let mut inside = false;
-    let n = poly.len();
-    let mut j = n - 1;
-    for i in 0..n {
-        let (yi, zi) = (poly[i][0], poly[i][1]);
-        let (yj, zj) = (poly[j][0], poly[j][1]);
-        if (zi > pt[1]) != (zj > pt[1]) && pt[0] < (yj - yi) * (pt[1] - zi) / (zj - zi) + yi {
-            inside = !inside;
-        }
-        j = i;
-    }
-    inside
-}
-
-/// 点到多边形边界的最短距离。
-fn dist_to_polygon(pt: [f64; 2], poly: &[[f64; 2]]) -> f64 {
-    let n = poly.len();
-    let mut best = f64::INFINITY;
-    for i in 0..n {
-        let a = poly[i];
-        let b = poly[(i + 1) % n];
-        let dx = b[0] - a[0];
-        let dz = b[1] - a[1];
-        let len2 = dx * dx + dz * dz;
-        let t = if len2 > 1e-12 {
-            (((pt[0] - a[0]) * dx + (pt[1] - a[1]) * dz) / len2).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let px = a[0] + t * dx;
-        let pz = a[1] + t * dz;
-        best = best.min(((pt[0] - px).powi(2) + (pt[1] - pz).powi(2)).sqrt());
-    }
-    best
 }
 
 fn push_circle(dxf: &mut String, cx: f64, cz: f64, r: f64) {
@@ -240,21 +204,6 @@ fn dxf_disk(outer_r: f64, centers: &[[f64; 2]], hole_dia_mm: f64) -> String {
     dxf_wrap(d)
 }
 
-/// 任意多边形带孔板：轮廓线 + 落在轮廓内的管孔。
-fn dxf_polygon(poly: &[[f64; 2]], centers: &[[f64; 2]], hole_dia_mm: f64) -> String {
-    let mut d = String::with_capacity(centers.len() * 90 + poly.len() * 80 + 180);
-    for i in 0..poly.len() {
-        push_line(&mut d, poly[i], poly[(i + 1) % poly.len()]);
-    }
-    let edge_margin = hole_dia_mm * 0.5 + 0.5;
-    for c in centers {
-        if point_in_polygon(*c, poly) && dist_to_polygon(*c, poly) >= edge_margin {
-            push_circle(&mut d, c[0], c[1], hole_dia_mm * 0.5);
-        }
-    }
-    dxf_wrap(d)
-}
-
 /// 仅管孔的 DXF：供一次贯穿切除全部管板/折流板孔。
 fn dxf_holes(centers: &[[f64; 2]], hole_dia_mm: f64) -> String {
     let mut d = String::with_capacity(centers.len() * 90 + 120);
@@ -278,7 +227,7 @@ fn cut_plate_holes(
     cmd("sketch.create", json!({ "plane": "YZ", "name": sketch }))?;
     cmd(
         "sketch.insert_dxf",
-        json!({ "sketch": sketch, "text": dxf_holes(centers, hole_dia_mm) }),
+        json!({ "sketch": sketch, "text": dxf_holes(centers, hole_dia_mm), "units": "mm", "fixed": true }),
     )?;
     cmd(
         "solid.extrude",
@@ -313,7 +262,7 @@ fn extrude_ring(
     cmd("sketch.create", json!({ "plane": "YZ", "name": sketch }))?;
     cmd(
         "sketch.insert_dxf",
-        json!({ "sketch": sketch, "text": dxf }),
+        json!({ "sketch": sketch, "text": dxf, "units": "mm", "fixed": true }),
     )?;
     cmd(
         "solid.extrude",
@@ -350,7 +299,7 @@ fn cut_baffle_cap(
     cmd("sketch.create", json!({ "plane": "YZ", "name": sketch }))?;
     cmd(
         "sketch.insert_dxf",
-        json!({ "sketch": sketch, "text": dxf_rect(y0, y1, -z_half, z_half) }),
+        json!({ "sketch": sketch, "text": dxf_rect(y0, y1, -z_half, z_half), "units": "mm", "fixed": true }),
     )?;
     cmd(
         "solid.extrude",
@@ -403,7 +352,7 @@ fn extrude_plate(
     cmd("sketch.create", json!({ "plane": "YZ", "name": sketch }))?;
     cmd(
         "sketch.insert_dxf",
-        json!({ "sketch": sketch, "text": dxf }),
+        json!({ "sketch": sketch, "text": dxf, "units": "mm", "fixed": true }),
     )?;
     cmd(
         "solid.extrude",
@@ -430,7 +379,7 @@ fn extrude_tubes(
     cmd("sketch.create", json!({ "plane": "YZ", "name": sketch }))?;
     cmd(
         "sketch.insert_dxf",
-        json!({ "sketch": sketch, "text": dxf }),
+        json!({ "sketch": sketch, "text": dxf, "units": "mm", "fixed": true }),
     )?;
     let reply = cmd(
         "solid.extrude",
@@ -482,7 +431,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         invalid(
             "tube_od_mm",
             format!(
-                "换热管外径 Φ{} 不在 GB/T 151-2014 标准系列（Φ10~Φ57）内",
+                "换热管外径 Φ{} 不在 GB/T 151-2026 标准系列（Φ10~Φ57）内",
                 input.tube_od_mm
             ),
         )
@@ -492,7 +441,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         return Err(invalid(
             "tube_pitch_mm",
             format!(
-                "换热管中心距 {tube_pitch:.1} mm 小于 GB/T 151-2014 最小中心距 {:.1} mm",
+                "换热管中心距 {tube_pitch:.1} mm 小于 GB/T 151-2026 最小中心距 {:.1} mm",
                 pitch_std.min_pitch_mm
             ),
         ));
@@ -526,7 +475,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         return Err(invalid(
             "baffle_thickness_mm",
             format!(
-                "折流板厚度 {baffle_t:.1} mm 小于 GB/T 151-2014 最小厚度 {min_baffle_t:.1} mm（DN{di:.0}, 跨距 {baffle_span:.0} mm）"
+                "折流板厚度 {baffle_t:.1} mm 小于 GB/T 151-2026 最小厚度 {min_baffle_t:.1} mm（DN{di:.0}, 跨距 {baffle_span:.0} mm）"
             ),
         ));
     }
@@ -610,7 +559,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     control::progress(
         0.2,
         &format!(
-            "创建 GB/T 151-2014 换热器管束 {id}：Φ{}×{} 共 {} 根（换热面积 {:.2} m²）",
+            "创建 GB/T 151-2026 换热器管束 {id}：Φ{}×{} 共 {} 根（换热面积 {:.2} m²）",
             input.tube_od_mm, input.tube_wall_mm, actual_tube_count, heat_area_m2
         ),
     );
@@ -674,6 +623,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     let mut sub_bodies: Vec<String> = Vec::new();
     let top_master = format!("{body}_bf_t0");
     let bot_master = format!("{body}_bf_b0");
+    check_cancelled()?;
     for (kind, master, bx, cut_top) in [
         ("t", top_master.as_str(), bx_top, true),
         ("b", bot_master.as_str(), bx_bot, false),
@@ -695,6 +645,8 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 json!({
                     "sketch": format!("Sk_Thin_{cid}_{kind}"),
                     "text": dxf_rect(-(baffle_r + 20.0), baffle_r + 20.0, -(baffle_r + 20.0), baffle_r + 20.0),
+                    "units": "mm",
+                    "fixed": true,
                 }),
             )?;
             cmd(
@@ -766,6 +718,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     let top_n = (render_baffles + 1) / 2;
     let bot_n = render_baffles / 2;
     for k in 1..top_n {
+        check_cancelled()?;
         let copy_name = format!("{body}_bf_t{k}");
         cmd(
             "solid.move",
@@ -779,6 +732,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         sub_bodies.push(copy_name);
     }
     for k in 1..bot_n {
+        check_cancelled()?;
         let copy_name = format!("{body}_bf_b{k}");
         cmd(
             "solid.move",
@@ -827,7 +781,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     )?;
 
     if !preview {
-        // 5. GB/T 151-2014 拉杆 + 同轴定距管（1 组种子 + solid.pattern.circular 环形阵列，最多 12 次→3 次）
+        // 5. GB/T 151-2026 拉杆 + 同轴定距管（1 组种子 + solid.pattern.circular 环形阵列，最多 12 次→3 次）
         let rod_r = (otl_radius - tie_dia).max(50.0);
         let render_rods = tie_count.min(12);
         if render_rods > 0 {
@@ -887,6 +841,8 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         // 逐根 solid.cylinder 会把宿主调用数推高到管数级，DN600 满布即超过 256 次；
         // 这里按“一张草图 + 一次拉伸”批量化，孔、管仍严格一一对应。
         if !hole_centers.is_empty() {
+            check_cancelled()?;
+            control::progress(0.75, "批量拉伸换热管");
             let tube_names: Vec<String> = (0..hole_centers.len())
                 .map(|idx| format!("{body}_t_{idx}"))
                 .collect();
@@ -915,7 +871,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     }
 
     let mut params = Map::new();
-    params.insert("standard".into(), json!("GB/T 151-2014"));
+    params.insert("standard".into(), json!("GB/T 151-2026"));
     params.insert("tube_od_mm".into(), json!(input.tube_od_mm));
     params.insert("tube_wall_mm".into(), json!(input.tube_wall_mm));
     params.insert("tube_pitch_mm".into(), json!(tube_pitch));
@@ -983,7 +939,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         "ok": true,
         "preview": preview,
         "kind": "tube_bundle",
-        "standard": "GB/T 151-2014",
+        "standard": "GB/T 151-2026",
         "id": id,
         "parent_id": input.parent_id,
         "component": comp_name,
@@ -1056,6 +1012,8 @@ fn append_tube_chunk(
         ));
     }
 
+    check_cancelled()?;
+    control::progress(0.3, &format!("分步切孔：第 {start} 起共 {} 根", chunk.len()));
     if !chunk.is_empty() {
         cut_plate_holes(
             &format!("Sk_AppendHoles_{start}"),
@@ -1066,6 +1024,8 @@ fn append_tube_chunk(
         )?;
     }
 
+    check_cancelled()?;
+    control::progress(0.7, &format!("分步拉伸换热管：第 {start} 起共 {} 根", chunk.len()));
     let names: Vec<String> = (0..chunk.len())
         .map(|i| format!("{bundle_name}_t_{}", start + i))
         .collect();

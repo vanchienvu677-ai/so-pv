@@ -15,6 +15,7 @@ use crate::error::invalid;
 use crate::geometry;
 use crate::internal;
 use crate::saddle;
+#[cfg(test)]
 use crate::schema::Document;
 use crate::store::{self, cmd};
 use crate::vessel_flange;
@@ -24,7 +25,7 @@ use std::cell::RefCell;
 #[derive(Default)]
 struct EditBuild {
     main_index: Option<usize>,
-    opening: Option<Value>,
+    opening: Option<(String, Option<String>, Value)>,
 }
 
 thread_local! {
@@ -35,15 +36,40 @@ pub(crate) fn edit_main_index() -> Option<usize> {
     EDIT_BUILD.with(|edit| edit.borrow().as_ref().and_then(|edit| edit.main_index))
 }
 
+/// 切到父壳体组件执行真实布尔开孔，确保切除特征落在父组件内并真正切穿父体，
+/// 完成后再切回原活动组件，避免影响后续子组件变换。
+fn execute_parent_opening(
+    parent_component: &str,
+    restore_component: Option<&str>,
+    args: Value,
+) -> Result<Option<u64>, PluginError> {
+    if !parent_component.is_empty() {
+        cmd("component.activate", json!({ "component": parent_component }))?;
+    }
+    let reply = cmd("solid.cylinder", args)?;
+    if let Some(restore) = restore_component.filter(|s| !s.is_empty() && *s != parent_component) {
+        cmd("component.activate", json!({ "component": restore }))?;
+    }
+    Ok(reply.get("feature").and_then(Value::as_u64))
+}
+
 /// 原位编辑先删除旧管口及其切孔，再对父件执行新切孔，避免相同位置重复切割。
-pub(crate) fn cut_parent_opening(args: Value) -> Result<(), PluginError> {
+pub(crate) fn cut_parent_opening(
+    parent_component: &str,
+    restore_component: Option<&str>,
+    args: Value,
+) -> Result<Option<u64>, PluginError> {
     EDIT_BUILD.with(|edit| {
         if let Some(edit) = edit.borrow_mut().as_mut() {
-            edit.opening = Some(args);
+            edit.opening = Some((
+                parent_component.to_string(),
+                restore_component.map(str::to_string),
+                args,
+            ));
+            Ok(None)
         } else {
-            cmd("solid.cylinder", args)?;
+            execute_parent_opening(parent_component, restore_component, args)
         }
-        Ok(())
     })
 }
 
@@ -126,6 +152,14 @@ fn capture_and_remove_old(
 
     if let Some(pos) = a.attachments.iter().position(|t| t.id == edit_id) {
         let old = a.attachments.remove(pos);
+        // 旧版开孔特征挂在父壳体组件内；重建前先按记录的特征 id 删除，
+        // 否则原位编辑会留下旧孔并在同一位置再切一刀。
+        if let Some(feature) = old.params.get("opening_feature").and_then(Value::as_u64) {
+            cmd(
+                "selection.delete",
+                json!({ "items": [{ "id": feature, "type": "feature" }] }),
+            )?;
+        }
         a.welds
             .retain(|w| w.attachment_id.as_deref() != Some(edit_id));
         let comp = old.component.clone().filter(|s| !s.is_empty());
@@ -346,8 +380,21 @@ fn run_in_place_edit(
     if let Some(name) = &snap.old_component {
         cmd("component.delete", json!({ "component": name }))?;
     }
-    if let Some(opening) = edit.opening {
-        cmd("solid.cylinder", opening)?;
+    if let Some((parent_comp, restore_comp, opening)) = edit.opening {
+        let feature = execute_parent_opening(&parent_comp, restore_comp.as_deref(), opening)?;
+        if let Some(feature) = feature {
+            let mut doc = store::open(None)?;
+            if let Some(att) = doc
+                .assembly_mut()
+                .attachments
+                .iter_mut()
+                .find(|att| att.id == snap.old_id)
+            {
+                att.params.insert("opening_feature".into(), json!(feature));
+                let revision = store::save(&mut doc)?;
+                reply["data_revision"] = json!(revision);
+            }
+        }
     }
     reply["id"] = json!(snap.old_id);
     reply["edited"] = json!(true);
@@ -519,6 +566,7 @@ pub fn sync_host_parameters_best_effort() {
 }
 
 /// 供单元测试：提取受筒节直径变化影响的下游构件 ID 列表（纯函数）。
+#[cfg(test)]
 pub fn dependent_ids_for_shell_diameter(
     doc: &Document,
     shell_id: &str,
@@ -654,5 +702,40 @@ mod tests {
         });
         let deps = dependent_ids_for_shell_diameter(&doc, "shell_1", 1600.0);
         assert_eq!(deps, vec!["head_1".to_string(), "saddle_1".to_string()]);
+    }
+
+    #[test]
+    fn cut_parent_opening_activates_parent_then_restores_child() {
+        let log = Rc::new(RefCell::new(Vec::<(String, Value)>::new()));
+        let res = store::with_test_commands(
+            {
+                let log = Rc::clone(&log);
+                move |command, args| {
+                    log.borrow_mut().push((command.to_string(), args));
+                    Ok(Value::Null)
+                }
+            },
+            || {
+                cut_parent_opening(
+                    "SHELL_DN2400_c5",
+                    Some("MANHOLE_M1_DN500_c95"),
+                    json!({
+                        "radius": 265.0,
+                        "height": 143.0,
+                        "operation": "cut",
+                        "targets": ["SHELL_DN2400_Body_5"],
+                    }),
+                )
+            },
+        );
+        assert!(res.is_ok());
+        let calls = log.borrow();
+        assert_eq!(calls.len(), 3);
+        assert_eq!(calls[0].0, "component.activate");
+        assert_eq!(calls[0].1["component"], json!("SHELL_DN2400_c5"));
+        assert_eq!(calls[1].0, "solid.cylinder");
+        assert_eq!(calls[1].1["targets"], json!(["SHELL_DN2400_Body_5"]));
+        assert_eq!(calls[2].0, "component.activate");
+        assert_eq!(calls[2].1["component"], json!("MANHOLE_M1_DN500_c95"));
     }
 }

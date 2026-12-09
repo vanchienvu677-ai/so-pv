@@ -120,12 +120,18 @@ pub fn lookup_saddle_load(saddle_type: &str, di_mm: f64) -> Option<&'static Vcad
     } else {
         SADDLE_TYPE_BI
     };
-    VCAD_SADDLE_LOADS
+    let best = VCAD_SADDLE_LOADS
         .iter()
         .filter(|r| r.stype == stype)
         .min_by(|a, b| {
             (a.dn_mm as f64 - di_mm)
                 .abs()
                 .total_cmp(&(b.dn_mm as f64 - di_mm).abs())
-        })
+        })?;
+    let tol = if best.dn_mm <= 1000 { 50.0 } else { 60.0 };
+    if (best.dn_mm as f64 - di_mm).abs() <= tol {
+        Some(best)
+    } else {
+        None
+    }
 }

@@ -1,6 +1,6 @@
 {
   "entry": "insert-support",
-  "description": "卧式鞍座：DN2400 筒节上 A=400 固定端，默认 BI / 120° / H=1450（按 NB/T 47065.1 查表）",
+  "description": "卧式鞍座：DN2400 筒节上 A=400 固定端，默认 BI / 120° / H=1480（按 NB/T 47065.1 查表）",
   "design": "base_shell.sc",
   "params": {
     "parent_id": "shell_1",
@@ -16,7 +16,7 @@
         "x_mm": 400,
         "a_mm": 400,
         "wrap_angle_deg": 120,
-        "center_height_mm": 1450,
+        "center_height_mm": 1480,
         "representation": "standard_nb_t_47065_1"
       }
     }

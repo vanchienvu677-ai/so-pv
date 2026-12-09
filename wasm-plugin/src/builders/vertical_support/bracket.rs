@@ -1,0 +1,291 @@
+//! 支承式支座建造器（NB/T 47065.4-2018 A1~A6 钢板焊制 / B1~B8 钢管焊制）。
+
+use super::helpers::{extrude_arc_pad, radial_box_yz};
+use super::VerticalSupportCtx;
+use crate::catalog;
+use crate::craft::plugin::control;
+use crate::craft::plugin::types::PluginError;
+use crate::error::invalid;
+use crate::geometry::{create_component, radial_dir};
+use crate::store::cmd;
+use serde_json::{json, Map, Value};
+
+pub(super) fn build_bracket(
+    ctx: &VerticalSupportCtx<'_>,
+    params: &mut Map<String, Value>,
+) -> Result<(String, String, String), PluginError> {
+    let input = ctx.input;
+    let id = ctx.id;
+    let slot = ctx.slot;
+    let di = ctx.di;
+    let r_out = ctx.r_out;
+    let preview = ctx.preview;
+
+    let model = input
+        .bracket_model
+        .as_deref()
+        .or(input.ear_model.as_deref())
+        .unwrap_or("A")
+        .trim()
+        .to_ascii_uppercase();
+    crate::standards::spec::validate_bracket_model(&model)?;
+    let count = input.count.unwrap_or(4);
+    if !(2..=8).contains(&count) {
+        return Err(invalid("count", "支承式支座数量需在 2 ~ 8 个之间"));
+    }
+    let start_ang = input.start_angle_deg.unwrap_or(45.0);
+    let dir = input
+        .direction
+        .as_deref()
+        .unwrap_or("-X")
+        .to_ascii_uppercase();
+    let dims = catalog::bracket_support_dims(&model, di);
+    let x_foot = if dir == "+X" {
+        slot.end_mm() + dims.height_mm - dims.base_thk_mm
+    } else {
+        slot.start_mm - dims.height_mm
+    };
+    let x_col0 = if dir == "+X" {
+        slot.end_mm()
+    } else {
+        x_foot + dims.base_thk_mm
+    };
+    let col_h = (dims.height_mm - dims.base_thk_mm).max(80.0);
+    let x_pad = if dir == "+X" {
+        slot.end_mm() - dims.pad_h_mm
+    } else {
+        slot.start_mm
+    };
+    control::progress(0.2, &format!("创建支承式支座 {id}：{count}×{model}"));
+    let (comp_id, cname, bname) = create_component(&format!("BRACKET_{model}_x{count}"))?;
+
+    // 精细化单组种子支承式支座 + solid.pattern.circular 环形阵列（~80次→~18次）
+    let ang = start_ang.rem_euclid(360.0);
+    let d = radial_dir(ang);
+    let t_dir = [0.0, d[2], -d[1]];
+    let hb = dims.base_b_mm * 0.5;
+    let hl = dims.base_l_mm * 0.5;
+    let r_center = r_out + hl - 2.0;
+    if dims.is_pipe {
+        // NB/T 47065.4-2018 图 3：B 型钢管支座底板为旋转 45° 的正方形 b×b（对角线沿径向/切向，容纳 2-φd5）。
+        let diag = dims.base_b_mm * std::f64::consts::FRAC_1_SQRT_2;
+        let pt = |r: f64, s: f64| [d[1] * r + t_dir[1] * s, d[2] * r + t_dir[2] * s];
+        let sk_base = format!("Sk_BrkBase_{comp_id}_0");
+        cmd("sketch.create", json!({ "plane": "YZ", "name": sk_base }))?;
+        cmd(
+            "sketch.line",
+            json!({
+                "points": [
+                    pt(r_center - diag, 0.0),
+                    pt(r_center, -diag),
+                    pt(r_center + diag, 0.0),
+                    pt(r_center, diag),
+                ],
+                "closed": true,
+            }),
+        )?;
+        let mut args = json!({
+            "sketch": sk_base,
+            "distance": dims.base_thk_mm,
+            "direction": "positive",
+            "operation": "new",
+            "body_name": bname,
+        });
+        if x_foot.abs() > 1e-9 {
+            args["start_offset"] = json!(x_foot);
+        }
+        cmd("solid.extrude", args)?;
+    } else {
+        radial_box_yz(
+            &format!("Sk_BrkBase_{comp_id}_0"),
+            r_center - hl,
+            r_center + hl,
+            -hb,
+            hb,
+            ang,
+            x_foot,
+            dims.base_thk_mm,
+            "new",
+            &bname,
+        )?;
+    }
+    if !preview {
+        let half_ang = (dims.pad_w_mm / (2.0 * (r_out + 0.5)))
+            .to_degrees()
+            .clamp(6.0, 45.0);
+        extrude_arc_pad(
+            &format!("Sk_BrkPad_{comp_id}_0"),
+            r_out - 1.0,
+            r_out + dims.pad_thk_mm,
+            ang,
+            half_ang,
+            x_pad,
+            dims.pad_h_mm,
+            "join",
+            &bname,
+        )?;
+        let cap_t = (dims.base_thk_mm * 0.8).max(10.0);
+        let cap_x = if dir == "+X" {
+            slot.end_mm()
+        } else {
+            slot.start_mm - cap_t
+        };
+        if dims.is_pipe {
+            let col_name = format!("{bname}_col_0");
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": dims.col_od_mm * 0.5,
+                    "height": col_h + 2.0,
+                    "base": [x_col0 - 1.0, d[1] * r_center, d[2] * r_center],
+                    "axis": [1.0, 0.0, 0.0],
+                    "operation": "new",
+                    "body_name": col_name,
+                }),
+            )?;
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": (dims.col_od_mm * 0.5 - dims.web_thk_mm).max(1.0),
+                    "height": col_h + 4.0,
+                    "base": [x_col0 - 2.0, d[1] * r_center, d[2] * r_center],
+                    "axis": [1.0, 0.0, 0.0],
+                    "operation": "cut",
+                    "targets": [col_name],
+                }),
+            )?;
+            radial_box_yz(
+                &format!("Sk_BrkCap_{comp_id}_0"),
+                r_center - dims.col_od_mm * 0.5 - 25.0,
+                r_center + dims.col_od_mm * 0.5 + 25.0,
+                -dims.col_od_mm * 0.5 - 25.0,
+                dims.col_od_mm * 0.5 + 25.0,
+                ang,
+                cap_x,
+                cap_t,
+                "join",
+                &col_name,
+            )?;
+            cmd(
+                "solid.combine",
+                json!({
+                    "target": bname,
+                    "tools": [col_name],
+                    "operation": "join",
+                    "touching": "one_body",
+                    "keep_tools": false,
+                }),
+            )?;
+        } else {
+            // NB/T 47065.4-2018 图 1/图 2：A 型支承式支座为左右双筋板（中间不设遮挡地脚孔的中央腹板）。
+            let side_s = hb * 0.72;
+            for (s_idx, s_pos) in [-side_s, side_s].iter().enumerate() {
+                radial_box_yz(
+                    &format!("Sk_BrkRib_{comp_id}_0_{s_idx}"),
+                    r_center - hl * 0.85,
+                    r_center + hl * 0.85,
+                    s_pos - dims.web_thk_mm * 0.5,
+                    s_pos + dims.web_thk_mm * 0.5,
+                    ang,
+                    x_col0 - 1.0,
+                    col_h + 2.0,
+                    "join",
+                    &bname,
+                )?;
+            }
+            radial_box_yz(
+                &format!("Sk_BrkCap_{comp_id}_0"),
+                r_center - hl * 0.78,
+                r_center + hl * 0.78,
+                -hb * 0.78,
+                hb * 0.78,
+                ang,
+                cap_x,
+                cap_t,
+                "join",
+                &bname,
+            )?;
+        }
+        // NB/T 47065.4-2018 地脚螺栓孔：
+        // - B 型（图 3）：沿切向对称 2-φd5，中心距 d4（±bolt_offset_mm）；
+        // - A 型（图 1/2）：双筋板居中 1-φd，距底板外缘 s1（bolt_offset_mm）。
+        if dims.is_pipe {
+            let s_off = dims.bolt_offset_mm;
+            for &s in &[-s_off, s_off] {
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": dims.bolt_hole_mm * 0.5,
+                        "height": dims.base_thk_mm + 20.0,
+                        "base": [
+                            x_foot - 10.0,
+                            d[1] * r_center + t_dir[1] * s,
+                            d[2] * r_center + t_dir[2] * s,
+                        ],
+                        "axis": [1.0, 0.0, 0.0],
+                        "operation": "cut",
+                        "targets": [bname],
+                    }),
+                )?;
+            }
+        } else {
+            let r_bolt = (r_center + hl - dims.bolt_offset_mm)
+                .clamp(r_center - hl + dims.bolt_hole_mm * 0.5 + 4.0, r_center + hl - dims.bolt_hole_mm * 0.5 - 4.0);
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": dims.bolt_hole_mm * 0.5,
+                    "height": dims.base_thk_mm + 20.0,
+                    "base": [x_foot - 10.0, d[1] * r_bolt, d[2] * r_bolt],
+                    "axis": [1.0, 0.0, 0.0],
+                    "operation": "cut",
+                    "targets": [bname],
+                }),
+            )?;
+        }
+    }
+    if count > 1 {
+        let rep = cmd(
+            "solid.pattern.circular",
+            json!({
+                "bodies": [bname],
+                "axis": { "origin": [0.0, 0.0, 0.0], "dir": [1.0, 0.0, 0.0] },
+                "count": count,
+                "angle": "360 deg",
+                "reversed": true,
+                "body_name_template": format!("{bname}_brk{{i}}"),
+                "body_name_start": 1,
+            }),
+        )?;
+        let mut brk_tools: Vec<String> = Vec::new();
+        if let Some(arr) = rep.get("created_bodies").and_then(|v| v.as_array()) {
+            for v in arr {
+                if let Some(n) = v.as_str() {
+                    brk_tools.push(n.to_string());
+                }
+            }
+        }
+        if !brk_tools.is_empty() {
+            let _ = cmd(
+                "solid.combine",
+                json!({
+                    "target": bname,
+                    "tools": brk_tools,
+                    "operation": "join",
+                    "keep_tools": false,
+                }),
+            );
+        }
+    }
+    params.insert("bracket_model".into(), json!(model));
+    params.insert("count".into(), json!(count));
+    params.insert("height_mm".into(), json!(dims.height_mm));
+    params.insert("bolt_hole_mm".into(), json!(dims.bolt_hole_mm));
+    params.insert("start_angle_deg".into(), json!(start_ang));
+    params.insert("standard".into(), json!("NB/T 47065.4-2018"));
+    Ok((
+        cname,
+        bname,
+        format!("{count}×{model} H={:.0}", dims.height_mm),
+    ))
+}

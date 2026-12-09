@@ -38,7 +38,7 @@ pub fn is_cr_mo_steel(grade: &str) -> bool {
 fn cr_mo_reason(grade: &str) -> String {
     format!(
         "NB/T 11025-2022 §1.3：Cr-Mo 钢（{grade}）容器不得采用补强圈补强；\
-         请改用整体补强（厚壁接管/锻件）并按 GB/T 150 另行计算"
+         请改用整体补强（厚壁接管/锻件）并按 GB/T 150.3-2024 另行计算"
     )
 }
 
@@ -415,7 +415,9 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     let x0 = x_abs - half;
     let d = radial_dir(angle_deg);
     let surface = [x_abs, d[1] * r_shell, d[2] * r_shell];
-    let disc_h = 2.0 * (thickness_mm + 30.0) + 80.0;
+    let r_pad_half = (repad_od_mm * 0.5).min(r_shell * 0.99);
+    let sagitta = r_shell - (r_shell * r_shell - r_pad_half * r_pad_half).max(0.0).sqrt();
+    let disc_h = 2.0 * (thickness_mm + sagitta + 30.0) + 80.0;
     let at = |along: f64| {
         [
             surface[0] - d[0] * along,
@@ -527,6 +529,14 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             json!({ "bodies": [body], "material": host_material }),
         )?;
     }
+    let measured_mass_kg = if !preview {
+        cmd("inspect.measure", json!({ "bodies": [body] }))
+            .ok()
+            .and_then(|m| m["bodies"][0]["mass_g"].as_f64())
+            .map(|g| g / 1000.0)
+    } else {
+        None
+    };
 
     let representation = {
         let mut s = format!(
@@ -553,6 +563,12 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     params.insert("axial_pos_mm".into(), json!(axial_pos_mm));
     params.insert("axial_ref".into(), json!(axial_ref));
     params.insert("repad_od_mm".into(), json!(repad_od_mm));
+    if let Some(od_pipe) = pipe_od {
+        params.insert("pipe_od_mm".into(), json!(od_pipe));
+    }
+    if let Some(m_kg) = measured_mass_kg {
+        params.insert("geometry_mass_kg".into(), json!(m_kg));
+    }
     params.insert("pad_width_mm".into(), json!(pad_width_mm));
     params.insert("thickness_mm".into(), json!(thickness_mm));
     params.insert("material".into(), json!(grade));

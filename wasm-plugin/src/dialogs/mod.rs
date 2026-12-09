@@ -1,0 +1,294 @@
+//! `dialog@0.1` 动态表单联动（`dialog-provider::update-fields`）。
+//!
+//! 职责边界（与规划 v1.6/v1.7 一致）：
+//! - 仅服务声明了 `dialog_hook: true` 的复杂选型表单；
+//! - 纯只读：最多调用一次 `store::load()` 读取当前设备文档，绝不修改模型或存储；
+//! - 返回按字段名索引的补丁对象（`visible` / `enabled` / `choices` / `default` / `value` / `hint`）。
+
+mod common;
+mod nozzle_flange;
+mod shell_head;
+mod support_equip;
+
+use crate::craft::plugin::types::PluginError;
+use crate::schema::Document;
+use crate::store;
+use nozzle_flange::{patch_manhole, patch_nozzle, patch_repad, patch_vessel_flange};
+use serde_json::{json, Map, Value};
+use shell_head::{patch_cone, patch_head_common, patch_tech_spec};
+use support_equip::{
+    patch_accessory, patch_coil, patch_internal, patch_stiffener, patch_support, patch_tube_bundle,
+    patch_vertical_support,
+};
+
+/// 纯函数分发器（便于无宿主单元测试）。
+pub fn patch_fields(entry: &str, values: &Value, doc: Option<&Document>) -> Value {
+    let map = match entry {
+        "insert-head" | "insert-dished-head" | "insert-spherical-head" => {
+            patch_head_common(values, doc, false)
+        }
+        "insert-flat-head" => patch_head_common(values, doc, true),
+        "insert-cone" => patch_cone(values, doc),
+        "insert-nozzle" => patch_nozzle(values, doc),
+        "insert-manhole" => patch_manhole(values, doc),
+        "insert-vessel-flange" => patch_vessel_flange(values, doc),
+        "insert-repad" => patch_repad(values, doc),
+        "insert-support" => patch_support(values, doc),
+        "insert-tube-bundle" => patch_tube_bundle(values, doc),
+        "insert-vertical-support" => patch_vertical_support(values, doc),
+        "insert-accessory" => patch_accessory(values, doc),
+        "insert-internal" => patch_internal(values, doc),
+        "insert-stiffener" => patch_stiffener(values, doc),
+        "insert-coil" => patch_coil(values, doc),
+        "pv-tech-spec" => patch_tech_spec(values, doc),
+        _ => Map::new(),
+    };
+    Value::Object(map)
+}
+
+/// `dialog-provider::update-fields` 运行时入口。
+pub fn update_fields(entry: &str, raw_values: &str) -> Result<String, PluginError> {
+    let values: Value = if raw_values.trim().is_empty() {
+        json!({})
+    } else {
+        serde_json::from_str(raw_values).unwrap_or_else(|_| json!({}))
+    };
+    let doc = store::load().ok().and_then(|s| s.document);
+    let reply = patch_fields(entry, &values, doc.as_ref());
+    Ok(reply.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::patch_fields;
+    use crate::schema::{Attachment, Document, MainComponent};
+    use serde_json::{json, Map};
+
+    fn sample_doc() -> Document {
+        let mut doc = Document::default();
+        doc.assembly_mut().main_components.push(MainComponent {
+            id: "shell_1".into(),
+            kind: "shell".into(),
+            component: "SHELL_DN1600_c1".into(),
+            params: json!({
+                "diameter_basis": "ID",
+                "diameter_mm": 1600.0,
+                "nominal_thickness_mm": 12.0,
+                "length_mm": 4000.0,
+                "material": "Q345R"
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: Map::new(),
+        });
+        doc.assembly_mut().main_components.push(MainComponent {
+            id: "head_1".into(),
+            kind: "elliptical_head".into(),
+            component: "HEAD_EHA_DN1600_c2".into(),
+            params: json!({
+                "diameter_basis": "ID",
+                "diameter_mm": 1600.0,
+                "nominal_thickness_mm": 12.0,
+                "direction": "+X"
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: Map::new(),
+        });
+        doc.assembly_mut().attachments.push(Attachment {
+            id: "nozzle_1".into(),
+            kind: "nozzle_manhole".into(),
+            parent_id: Some("shell_1".into()),
+            component: Some("NOZZLE_N1_DN100".into()),
+            params: json!({ "tag": "N1", "dn": 100.0 })
+                .as_object()
+                .cloned()
+                .unwrap(),
+            extra: Map::new(),
+        });
+        doc
+    }
+
+    #[test]
+    fn nozzle_switches_rating_choices_and_head_visibility() {
+        let doc = sample_doc();
+        let p = patch_fields(
+            "insert-nozzle",
+            &json!({
+                "parent_id": "head_1",
+                "dn": 100,
+                "flange_standard": "HG/T 20615-2009",
+                "pressure_rating": "PN16",
+                "with_flange": true
+            }),
+            Some(&doc),
+        );
+        assert_eq!(p["radial_offset_mm"]["visible"], json!(true));
+        assert_eq!(p["axial_pos_mm"]["visible"], json!(false));
+        assert_eq!(p["pressure_rating"]["value"], json!("Class 150"));
+        assert_eq!(p["with_gusset"]["visible"], json!(false));
+        assert!(p["pipe_od_mm"]["hint"].as_str().unwrap().contains("114.3"));
+        assert!(p["with_flange"]["hint"].as_str().unwrap().contains("230"));
+    }
+
+    #[test]
+    fn repad_hides_position_when_bound_to_nozzle_and_shows_d2_hint() {
+        let doc = sample_doc();
+        let p = patch_fields(
+            "insert-repad",
+            &json!({ "parent_id": "shell_1", "nozzle_tag": "N1" }),
+            Some(&doc),
+        );
+        assert_eq!(p["angle_deg"]["visible"], json!(false));
+        assert_eq!(p["axial_pos_mm"]["visible"], json!(false));
+        assert!(p["repad_od_mm"]["hint"].as_str().unwrap().contains("200"));
+    }
+
+    #[test]
+    fn vessel_flange_and_support_emit_catalog_hints() {
+        let doc = sample_doc();
+        let vf = patch_fields(
+            "insert-vessel-flange",
+            &json!({ "parent_id": "shell_1", "standard": "NB/T 47023-2012", "pressure_mpa": 1.6 }),
+            Some(&doc),
+        );
+        assert_eq!(vf["dn"]["default"], json!(1600.0));
+        assert!(vf["dn"]["hint"].as_str().unwrap().contains("命中"));
+
+        let sup = patch_fields(
+            "insert-support",
+            &json!({ "parent_id": "shell_1", "saddle_type": "BI" }),
+            Some(&doc),
+        );
+        let sup_hint = sup["a_mm"]["hint"].as_str().unwrap();
+        assert!(sup_hint.contains("400"));
+        assert!(sup_hint.contains("H=1072"));
+    }
+
+    #[test]
+    fn manhole_dialog_filters_dn_and_rating_by_standard() {
+        let doc = sample_doc();
+        let hh = patch_fields(
+            "insert-manhole",
+            &json!({
+                "parent_id": "shell_1",
+                "standard": "HG/T 21529-2014",
+                "dn": 500,
+                "pressure_rating": "PN16"
+            }),
+            Some(&doc),
+        );
+        assert_eq!(hh["dn"]["choices"], json!([150.0, 250.0]));
+        assert_eq!(hh["dn"]["value"], json!(150.0));
+        assert_eq!(hh["pressure_rating"]["choices"], json!(["PN6"]));
+        assert_eq!(hh["pressure_rating"]["value"], json!("PN6"));
+        assert_eq!(hh["with_davit"]["visible"], json!(false));
+        assert_eq!(hh["tag"]["value"], json!("H1"));
+
+        let vf_mh = patch_fields(
+            "insert-manhole",
+            &json!({
+                "parent_id": "shell_1",
+                "standard": "NB/T 47021-2012",
+                "dn": 500,
+                "pressure_rating": "PN40"
+            }),
+            Some(&doc),
+        );
+        assert_eq!(
+            vf_mh["pressure_rating"]["choices"],
+            json!(["PN2.5", "PN6", "PN10", "PN16"])
+        );
+        assert_eq!(vf_mh["pressure_rating"]["value"], json!("PN2.5"));
+        assert_eq!(vf_mh["with_davit"]["visible"], json!(true));
+    }
+
+    #[test]
+    fn tech_spec_prefills_saved_chamber_and_emits_tsg21_hint() {
+        use crate::schema::Chamber;
+        let mut doc = sample_doc();
+        doc.tech_spec.vessel_tag = "V-101".into();
+        doc.tech_spec.vessel_name = "原料缓冲罐".into();
+        doc.tech_spec.chambers.push(Chamber {
+            id: "ch_1".into(),
+            name: "主腔".into(),
+            vessel_category: "II".into(),
+            design_pressure_mpa: Some(1.6),
+            work_pressure_mpa: Some(1.4),
+            design_temp_c: Some(120.0),
+            medium: Some("空气".into()),
+            medium_group: Some("second".into()),
+            toxicity_hazard: Some("mild".into()),
+            corrosion_allowance_mm: Some(2.0),
+            weld_efficiency: Some(0.85),
+            ndt_method: Some("RT".into()),
+            ndt_ratio_pct: Some(20.0),
+            ndt_grade: Some("III".into()),
+            pwht: Some(false),
+            test_medium: Some("water".into()),
+            test_position: Some("horizontal".into()),
+            test_pressure_mpa: Some(2.0),
+            extra: Map::new(),
+        });
+
+        let p = patch_fields("pv-tech-spec", &json!({}), Some(&doc));
+        assert_eq!(p["vessel_tag"]["value"], json!("V-101"));
+        assert_eq!(p["chamber_id"]["default"], json!("ch_1"));
+        assert_eq!(p["chamber_id"]["value"], json!("ch_1"));
+        assert!(p["chamber_id"]["hint"].as_str().unwrap().contains("ch_1"));
+        assert_eq!(p["design_pressure_mpa"]["value"], json!(1.6));
+        assert_eq!(p["vessel_category_override"]["visible"], json!(false));
+        assert!(p["vessel_category_mode"]["hint"]
+            .as_str()
+            .unwrap()
+            .contains("第Ⅱ类"));
+
+        let ov = patch_fields(
+            "pv-tech-spec",
+            &json!({ "vessel_category_mode": "override" }),
+            Some(&doc),
+        );
+        assert_eq!(ov["vessel_category_override"]["visible"], json!(true));
+        assert_eq!(
+            ov["vessel_category_override_reason"]["visible"],
+            json!(true)
+        );
+    }
+
+    #[test]
+    fn tube_bundle_and_vertical_support_emit_gb151_and_nbt47065_hints() {
+        let doc = sample_doc();
+        let tb = patch_fields(
+            "insert-tube-bundle",
+            &json!({ "tube_od_mm": 25 }),
+            Some(&doc),
+        );
+        assert_eq!(tb["parent_id"]["default"], json!("shell_1"));
+        assert_eq!(tb["tube_pitch_mm"]["default"], json!(32.0));
+        assert!(tb["baffle_thickness_mm"]["hint"]
+            .as_str()
+            .unwrap()
+            .contains("最小折流板厚"));
+
+        let vs = patch_fields(
+            "insert-vertical-support",
+            &json!({ "support_type": "rigid_ring", "ring_series": "A" }),
+            Some(&doc),
+        );
+        assert_eq!(vs["parent_id"]["default"], json!("shell_1"));
+        assert!(vs["ring_series"]["hint"]
+            .as_str()
+            .unwrap()
+            .contains("NB/T 47065.5"));
+
+        let vp = patch_fields(
+            "insert-nozzle",
+            &json!({ "target_body": [{ "name": "HEAD_EHA_DN1600_c2" }] }),
+            Some(&doc),
+        );
+        assert_eq!(vp["parent_id"]["value"], json!("head_1"));
+        assert_eq!(vp["radial_offset_mm"]["visible"], json!(true));
+    }
+}

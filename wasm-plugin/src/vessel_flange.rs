@@ -51,12 +51,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         .unwrap_or("NB/T 47023-2012")
         .to_string();
     let pn_mpa = input.pressure_mpa.unwrap_or(1.6);
-    if !(0.25..=6.4).contains(&pn_mpa) {
-        return Err(invalid(
-            "pressure_mpa",
-            "设备法兰公称压力需在 0.25 ~ 6.4 MPa 之间",
-        ));
-    }
+    crate::standards::spec::validate_vessel_flange_pn(&std_name, pn_mpa)?;
     let facing = input.facing.as_deref().unwrap_or("RF").to_ascii_uppercase();
     let with_bolt_holes = input.with_bolt_holes.unwrap_or(true);
     let dir = input
@@ -266,10 +261,18 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 dims.bolt_count,
                 true,
             )?;
+            let std_stud = catalog::nbt47027_stud(pn_mpa, dn);
             let r_bc = dims.bolt_circle_mm * 0.5;
-            let bolt_r = ((dims.bolt_hole_mm - 2.0).max(10.0)) * 0.5;
+            let bolt_r = std_stud
+                .map(|s| s.bolt_dia_mm * 0.5)
+                .unwrap_or(((dims.bolt_hole_mm - 2.0).max(10.0)) * 0.5);
             let nut_r = bolt_r * 1.65;
             let nut_h = (bolt_r * 1.6).clamp(12.0, 36.0);
+            let min_stud_len = dims.thickness_mm + 2.0 * nut_h + 14.0;
+            let stud_len = std_stud
+                .map(|s| s.length_mm.max(min_stud_len))
+                .unwrap_or(min_stud_len);
+            let stud_overhang = (stud_len - dims.thickness_mm) * 0.5;
             let th0 = std::f64::consts::PI / (dims.bolt_count as f64);
             let (by, bz) = (r_bc * th0.cos(), r_bc * th0.sin());
             let st_seed = format!("{body}_vfst0");
@@ -277,8 +280,8 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 "solid.cylinder",
                 json!({
                     "radius": bolt_r,
-                    "height": dims.thickness_mm + 2.0 * nut_h + 14.0,
-                    "base": [x_ring - nut_h - 7.0, by, bz],
+                    "height": stud_len,
+                    "base": [x_ring - stud_overhang, by, bz],
                     "axis": [1.0, 0.0, 0.0],
                     "operation": "new",
                     "body_name": st_seed,
@@ -394,9 +397,9 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         } else if facing == "TG" {
             let groove_body = format!("{body}_groove");
             let groove_base_x = if sign < 0.0 {
-                outer_face_x - 4.0
-            } else {
                 outer_face_x - 0.5
+            } else {
+                outer_face_x - 4.0
             };
             cmd(
                 "solid.cylinder",
@@ -431,6 +434,57 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             )?;
         }
 
+        // NB/T 47024-2012 非金属软垫片实体（3 次宿主调用：外圆新建 + 内孔裁切 + 并入法兰）
+        if let Some(gsk) = catalog::nbt47024_gasket(pn_mpa, dn) {
+            let gsk_x = if facing == "RF" || facing == "MFM" {
+                let face_h = if facing == "RF" { 2.0 } else { 4.0 };
+                if sign > 0.0 {
+                    outer_face_x + face_h - 0.5
+                } else {
+                    outer_face_x - face_h - gsk.thickness_mm
+                }
+            } else if sign > 0.0 {
+                outer_face_x - 0.5
+            } else {
+                outer_face_x - gsk.thickness_mm
+            };
+            let gsk_b = format!("{body}_gsk");
+            if cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": gsk.outer_d_mm * 0.5,
+                    "height": gsk.thickness_mm + 0.5,
+                    "base": [gsk_x, 0.0, 0.0],
+                    "axis": [1.0, 0.0, 0.0],
+                    "operation": "new",
+                    "body_name": gsk_b,
+                }),
+            )
+            .is_ok()
+            {
+                let _ = cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": gsk.inner_d_mm * 0.5,
+                        "height": gsk.thickness_mm + 4.0,
+                        "base": [gsk_x - 1.5, 0.0, 0.0],
+                        "axis": [1.0, 0.0, 0.0],
+                        "operation": "cut",
+                        "targets": [gsk_b],
+                    }),
+                );
+                let _ = cmd(
+                    "solid.combine",
+                    json!({
+                        "target": body,
+                        "tools": [gsk_b],
+                        "operation": "join",
+                        "keep_tools": false,
+                    }),
+                );
+            }
+        }
+
         cmd(
             "material.assign",
             json!({ "bodies": [body], "material": host_material }),
@@ -446,6 +500,20 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     params.insert("bolt_circle_mm".into(), json!(dims.bolt_circle_mm));
     params.insert("bolt_hole_mm".into(), json!(dims.bolt_hole_mm));
     params.insert("bolt_count".into(), json!(dims.bolt_count));
+    if !dims.bolt_spec.is_empty() {
+        params.insert("bolt_spec".into(), json!(dims.bolt_spec));
+    }
+    if let Some(st) = catalog::nbt47027_stud(pn_mpa, dn) {
+        params.insert("stud_standard".into(), json!(st.standard));
+        params.insert("stud_spec".into(), json!(st.bolt_spec));
+        params.insert("stud_length_mm".into(), json!(st.length_mm));
+    }
+    if let Some(gsk) = catalog::nbt47024_gasket(pn_mpa, dn) {
+        params.insert("gasket_standard".into(), json!(gsk.standard));
+        params.insert("gasket_od_mm".into(), json!(gsk.outer_d_mm));
+        params.insert("gasket_id_mm".into(), json!(gsk.inner_d_mm));
+        params.insert("gasket_thk_mm".into(), json!(gsk.thickness_mm));
+    }
     params.insert("thickness_mm".into(), json!(dims.thickness_mm));
     params.insert("total_height_mm".into(), json!(dims.total_height_mm));
     params.insert("axial_ref".into(), json!(axial_ref));

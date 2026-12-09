@@ -1,0 +1,387 @@
+//! 技术特性表、封头、平盖与锥壳动态表单联动。
+
+use super::common::{num_val, prefill_bool, prefill_f64, prefill_str, str_val};
+use crate::panel;
+use crate::query::AssemblyQuery;
+use crate::schema::Document;
+use crate::store;
+use crate::tech_spec;
+use serde_json::{json, Map, Value};
+
+pub(crate) fn patch_tech_spec(values: &Value, doc: Option<&Document>) -> Map<String, Value> {
+    let mut out = Map::new();
+    let ts = doc.map(|d| &d.tech_spec);
+    let vessel_vol = doc.map(panel::vessel_volume_m3).unwrap_or(0.0);
+
+    // 1) 整机级字段打开即回填（新设计时从 user-storage@0.1 回填用户常用设计规范）
+    if let Some(ts) = ts {
+        prefill_str(&mut out, values, "vessel_tag", &ts.vessel_tag);
+        prefill_str(&mut out, values, "vessel_name", &ts.vessel_name);
+        prefill_str(&mut out, values, "design_code", &ts.design_code);
+        if let Some(life) = ts.design_life_years {
+            let mut patch = Map::new();
+            patch.insert("default".into(), json!(life));
+            if values
+                .get("design_life_years")
+                .and_then(|v| v.as_u64())
+                .is_none()
+            {
+                patch.insert("value".into(), json!(life));
+            }
+            out.insert("design_life_years".into(), Value::Object(patch));
+        }
+        prefill_f64(
+            &mut out,
+            values,
+            "insulation_thickness_mm",
+            ts.insulation_thickness_mm,
+        );
+        if let Some(ref dwg) = ts.drawing_no {
+            prefill_str(&mut out, values, "drawing_no", dwg);
+        }
+        if let Some(ref rev) = ts.revision {
+            prefill_str(&mut out, values, "revision", rev);
+        }
+    } else if let Some(pref_code) = store::pref_get_str("default_design_code") {
+        prefill_str(&mut out, values, "design_code", &pref_code);
+    }
+
+    // 2) 多腔下拉切换（表单不暴露数组）
+    let mut chamber_choices: Vec<String> = ts
+        .map(|t| t.chambers.iter().map(|c| c.id.clone()).collect())
+        .unwrap_or_default();
+    if chamber_choices.is_empty() {
+        chamber_choices.push("ch_1".to_string());
+    }
+    chamber_choices.push("new".to_string());
+    let default_cid = chamber_choices[0].clone();
+    let cur_cid = str_val(values, "chamber_id")
+        .map(str::to_string)
+        .unwrap_or_else(|| default_cid.clone());
+    let mut cid_patch = Map::new();
+    cid_patch.insert("default".into(), json!(default_cid));
+    if str_val(values, "chamber_id").is_none() {
+        cid_patch.insert("value".into(), json!(default_cid));
+    }
+    cid_patch.insert(
+        "hint".into(),
+        json!(format!(
+            "已有腔体：{}（填 new 新增腔体）",
+            chamber_choices.join(" / ")
+        )),
+    );
+    out.insert("chamber_id".into(), Value::Object(cid_patch));
+
+    // 3) 选中腔体的参数回填与删腔折叠
+    let action = str_val(values, "chamber_action").unwrap_or("upsert");
+    let is_delete = action.eq_ignore_ascii_case("delete");
+    let chamber_fields = [
+        "chamber_name",
+        "design_pressure_mpa",
+        "work_pressure_mpa",
+        "design_temp_c",
+        "medium",
+        "medium_group",
+        "toxicity_hazard",
+        "chamber_volume_m3",
+        "corrosion_allowance_mm",
+        "weld_efficiency",
+        "ndt_method",
+        "ndt_ratio_pct",
+        "ndt_grade",
+        "pwht",
+        "test_medium",
+        "test_position",
+        "test_pressure_mpa",
+    ];
+
+    let saved_ch = ts.and_then(|t| t.chambers.iter().find(|c| c.id == cur_cid));
+    if !is_delete {
+        if let Some(ch) = saved_ch {
+            prefill_str(&mut out, values, "chamber_name", &ch.name);
+            prefill_f64(
+                &mut out,
+                values,
+                "design_pressure_mpa",
+                ch.design_pressure_mpa,
+            );
+            prefill_f64(&mut out, values, "work_pressure_mpa", ch.work_pressure_mpa);
+            prefill_f64(&mut out, values, "design_temp_c", ch.design_temp_c);
+            if let Some(ref m) = ch.medium {
+                prefill_str(&mut out, values, "medium", m);
+            }
+            if let Some(ref mg) = ch.medium_group {
+                prefill_str(&mut out, values, "medium_group", mg);
+            }
+            if let Some(ref tox) = ch.toxicity_hazard {
+                prefill_str(&mut out, values, "toxicity_hazard", tox);
+            }
+            prefill_f64(
+                &mut out,
+                values,
+                "chamber_volume_m3",
+                ch.extra.get("volume_m3").and_then(|v| v.as_f64()),
+            );
+            prefill_f64(
+                &mut out,
+                values,
+                "corrosion_allowance_mm",
+                ch.corrosion_allowance_mm,
+            );
+            prefill_f64(&mut out, values, "weld_efficiency", ch.weld_efficiency);
+            if let Some(ref ndt) = ch.ndt_method {
+                prefill_str(&mut out, values, "ndt_method", ndt);
+            }
+            prefill_f64(&mut out, values, "ndt_ratio_pct", ch.ndt_ratio_pct);
+            if let Some(ref g) = ch.ndt_grade {
+                prefill_str(&mut out, values, "ndt_grade", g);
+            }
+            prefill_bool(&mut out, values, "pwht", ch.pwht);
+            if let Some(ref tm) = ch.test_medium {
+                prefill_str(&mut out, values, "test_medium", tm);
+            }
+            if let Some(ref tp) = ch.test_position {
+                prefill_str(&mut out, values, "test_position", tp);
+            }
+            prefill_f64(&mut out, values, "test_pressure_mpa", ch.test_pressure_mpa);
+        }
+    }
+    for key in chamber_fields {
+        let entry = out
+            .entry(key.to_string())
+            .or_insert_with(|| Value::Object(Map::new()));
+        if let Some(obj) = entry.as_object_mut() {
+            obj.insert("visible".into(), json!(!is_delete));
+        }
+    }
+
+    // 4) 实时 TSG 21-2016 分类提示与人工覆写可见性
+    let eff_p = num_val(values, "design_pressure_mpa")
+        .or_else(|| saved_ch.and_then(|c| c.design_pressure_mpa));
+    let eff_v = num_val(values, "chamber_volume_m3")
+        .filter(|&v| v > 0.0)
+        .or_else(|| {
+            saved_ch
+                .and_then(|c| c.extra.get("volume_m3").and_then(|x| x.as_f64()))
+                .filter(|&v| v > 0.0)
+        })
+        .unwrap_or(vessel_vol);
+    let eff_mg = str_val(values, "medium_group")
+        .or_else(|| saved_ch.and_then(|c| c.medium_group.as_deref()))
+        .unwrap_or("second");
+
+    let mode = str_val(values, "vessel_category_mode").unwrap_or_else(|| {
+        if ts
+            .map(|t| t.vessel_category_source == "override")
+            .unwrap_or(false)
+        {
+            "override"
+        } else {
+            "auto"
+        }
+    });
+    let is_override = mode.eq_ignore_ascii_case("override");
+
+    let mut mode_patch = Map::new();
+    if str_val(values, "vessel_category_mode").is_none() {
+        mode_patch.insert("value".into(), json!(mode));
+    }
+    let hint = match eff_p {
+        Some(p) if eff_v > 0.0 => {
+            let res = tech_spec::classify_tsg21(eff_mg, p, eff_v);
+            format!("TSG 21-2016 实时推导：{}", res.note)
+        }
+        _ => format!(
+            "当前几何内容积 {eff_v:.3} m³；填写设计压力后按 TSG 21-2016 图 A-1/A-2 自动划类"
+        ),
+    };
+    mode_patch.insert("hint".into(), json!(hint));
+    out.insert("vessel_category_mode".into(), Value::Object(mode_patch));
+
+    let mut ov_cat_patch = Map::new();
+    ov_cat_patch.insert("visible".into(), json!(is_override));
+    if is_override {
+        if let Some(ts) = ts {
+            if !ts.vessel_category.is_empty()
+                && str_val(values, "vessel_category_override").is_none()
+            {
+                ov_cat_patch.insert("value".into(), json!(ts.vessel_category));
+            }
+        }
+    }
+    out.insert(
+        "vessel_category_override".into(),
+        Value::Object(ov_cat_patch),
+    );
+
+    let mut ov_reason_patch = Map::new();
+    ov_reason_patch.insert("visible".into(), json!(is_override));
+    if is_override {
+        if let Some(reason) = ts.and_then(|t| t.vessel_category_override_reason.as_deref()) {
+            if str_val(values, "vessel_category_override_reason").is_none() {
+                ov_reason_patch.insert("value".into(), json!(reason));
+            }
+        }
+    }
+    out.insert(
+        "vessel_category_override_reason".into(),
+        Value::Object(ov_reason_patch),
+    );
+
+    if vessel_vol > 0.0 {
+        let entry = out
+            .entry("chamber_volume_m3".to_string())
+            .or_insert_with(|| Value::Object(Map::new()));
+        if let Some(obj) = entry.as_object_mut() {
+            obj.insert(
+                "hint".into(),
+                json!(format!("留空自动取模型几何内容积 {vessel_vol:.3} m³")),
+            );
+        }
+    }
+
+    out
+}
+
+pub(crate) fn patch_head_common(
+    values: &Value,
+    doc: Option<&Document>,
+    is_flat: bool,
+) -> Map<String, Value> {
+    let mut out = Map::new();
+    let q = AssemblyQuery::new(doc);
+    if q.assembly().is_none() {
+        return out;
+    }
+    let last_shell = q.last_shell_or_any();
+    let has_left_head = q.has_head_direction(true);
+    let has_right_head = q.has_head_direction(false);
+    let rec_dir = if !has_left_head {
+        "-X"
+    } else if !has_right_head {
+        "+X"
+    } else {
+        "+X"
+    };
+
+    if let Some(sh) = last_shell {
+        let basis = sh
+            .params
+            .get("diameter_basis")
+            .and_then(|v| v.as_str())
+            .unwrap_or("ID");
+        let dia = sh.params.get("diameter_mm").and_then(|v| v.as_f64());
+        let thk = sh
+            .params
+            .get("nominal_thickness_mm")
+            .or_else(|| sh.params.get("thickness_mm"))
+            .and_then(|v| v.as_f64());
+        let mat = sh
+            .params
+            .get("material")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Q345R");
+        prefill_str(&mut out, values, "diameter_basis", basis);
+        prefill_f64(&mut out, values, "diameter_mm", dia);
+        prefill_f64(
+            &mut out,
+            values,
+            if is_flat {
+                "thickness_mm"
+            } else {
+                "nominal_thickness_mm"
+            },
+            thk,
+        );
+        prefill_str(&mut out, values, "material", mat);
+        let dir_note = if !has_left_head {
+            "左端尚未封口，已默认 -X"
+        } else if !has_right_head {
+            "右端尚未封口，已默认 +X"
+        } else {
+            "两端已封口"
+        };
+        let mut dp = Map::new();
+        dp.insert("default".into(), json!(rec_dir));
+        if str_val(values, "direction").is_none() {
+            dp.insert("value".into(), json!(rec_dir));
+        }
+        dp.insert(
+            "hint".into(),
+            json!(format!(
+                "自动继承 {} DN{:.0}×δ{:.0}（{mat}）· {dir_note}",
+                sh.id,
+                dia.unwrap_or(0.0),
+                thk.unwrap_or(0.0)
+            )),
+        );
+        out.insert("direction".into(), Value::Object(dp));
+    }
+    if is_flat {
+        let fh_type = str_val(values, "flat_head_type").unwrap_or("welded");
+        let is_bolted = fh_type.eq_ignore_ascii_case("bolted_blind");
+        let is_flanged = fh_type.eq_ignore_ascii_case("flanged");
+        out.insert(
+            "flat_head_type".into(),
+            json!({
+                "hint": "GB/T 150.3-2024 特征系数：welded 焊接(K=0.40) / flanged 翻边(K=0.33) / bolted_blind 螺栓盲板(K=0.30)"
+            }),
+        );
+        out.insert(
+            "shell_thickness_mm".into(),
+            json!({ "visible": is_flanged }),
+        );
+        for key in [
+            "facing",
+            "flange_od_mm",
+            "bolt_circle_mm",
+            "bolt_hole_mm",
+            "bolt_count",
+        ] {
+            out.insert(key.into(), json!({ "visible": is_bolted }));
+        }
+    }
+    out
+}
+
+pub(crate) fn patch_cone(values: &Value, doc: Option<&Document>) -> Map<String, Value> {
+    let mut out = Map::new();
+    let q = AssemblyQuery::new(doc);
+    let Some(sh) = q.last_shell() else {
+        return out;
+    };
+    let basis = sh
+        .params
+        .get("diameter_basis")
+        .and_then(|v| v.as_str())
+        .unwrap_or("ID");
+    let dia = sh.params.get("diameter_mm").and_then(|v| v.as_f64());
+    let thk = sh
+        .params
+        .get("nominal_thickness_mm")
+        .and_then(|v| v.as_f64());
+    let mat = sh
+        .params
+        .get("material")
+        .and_then(|v| v.as_str())
+        .unwrap_or("Q345R");
+    prefill_str(&mut out, values, "diameter_basis", basis);
+    prefill_f64(&mut out, values, "large_diameter_mm", dia);
+    prefill_f64(&mut out, values, "nominal_thickness_mm", thk);
+    prefill_str(&mut out, values, "material", mat);
+    if let Some(d) = dia {
+        out.insert(
+            "large_diameter_mm".into(),
+            json!({ "default": d, "value": d, "hint": format!("自动继承 {} 大端直径 DN{d:.0}", sh.id) }),
+        );
+    }
+    out.insert(
+        "knuckle_radius_large_mm".into(),
+        json!({ "hint": "GB/T 25198-2023 折边锥壳大端过渡圆弧半径（半顶角 > 30° 推荐设置，0 为无折边）" }),
+    );
+    out.insert(
+        "knuckle_radius_small_mm".into(),
+        json!({ "hint": "GB/T 25198-2023 折边锥壳小端过渡圆弧半径（0 为无折边）" }),
+    );
+    out
+}

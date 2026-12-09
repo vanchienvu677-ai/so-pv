@@ -24,7 +24,7 @@ mkdir -p "$STAGE"
 cp "$ROOT/plugin.json" "$STAGE/"
 cp "$ROOT/plugin.wasm" "$STAGE/"
 cp -R "$ROOT/layouts" "$ROOT/tests" "$ROOT/icons" "$ROOT/images" "$STAGE/"
-# 清单有 64 KiB 硬上限；无论源文件是缩进还是压缩格式，暂存时都压成紧凑 JSON。
+# 清单在 SolidCraft 0.59.0+ 为 128 KiB 上限；无论源文件是缩进还是压缩格式，暂存时都压成紧凑 JSON。
 python3 - "$STAGE/plugin.json" <<'PY'
 import json, sys
 p = sys.argv[1]

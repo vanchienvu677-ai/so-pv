@@ -7,6 +7,8 @@
 //!   （自动按 TSG 21-2016 图 A-1/A-2 完成容器类别推导）。
 
 use crate::accessory;
+use crate::core::pipeline::check_cancelled;
+use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
 use crate::error::invalid;
 use crate::geometry;
@@ -229,6 +231,8 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
         }
     };
 
+    check_cancelled()?;
+    control::progress(0.10, "生成主壳体（封头与筒节）");
     // 1) 左/下封头 (-X)
     let left_head = insert_head_by_type(&plan, "-X")?;
     push_body(&left_head);
@@ -279,6 +283,8 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
         }));
     }
 
+    check_cancelled()?;
+    control::progress(0.48, "生成支座与核心内件");
     // 4) 按设备样板配置支座与核心内件/附件
     match plan.vessel_preset.as_str() {
         "vertical_vessel" | "packed_tower" => {
@@ -373,7 +379,7 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
                     "tube_od_mm": 25.0,
                     "tube_wall_mm": 2.5,
                     "tube_pitch_mm": 32.0,
-                    "layout_pattern": "triangle_30",
+                    "layout_pattern": "triangular",
                     "tube_passes": 2,
                     "baffle_count": 5,
                     "material": plan.material,
@@ -394,6 +400,8 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
             ("N2", 80.0, 180.0, (l * 0.50).round(), 220.0),
             ("N3", 50.0, 0.0, (l * 0.78).round(), 200.0),
         ];
+        check_cancelled()?;
+        control::progress(0.70, "生成标准管口与人孔");
         for (tag, dn, ang, ax, proj) in nozzles {
             let n = geometry::insert_nozzle(&json!({
                 "parent_id": shell_id,
@@ -418,17 +426,23 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
             }
         }
         if plan.diameter_mm >= 1000.0 && l >= 2000.0 {
+            let pn = standard_pn_for(&plan);
+            let (mh_std, mh_dn, mh_davit) = if pn == "PN63" {
+                ("HG/T 21531-2014", 250, false)
+            } else {
+                ("HG/T 21518-2014", 500, true)
+            };
             let mh = manhole::insert(&json!({
                 "parent_id": shell_id,
-                "standard": "HG/T 21518-2014",
-                "dn": 500,
-                "pressure_rating": standard_pn_for(&plan),
+                "standard": mh_std,
+                "dn": mh_dn,
+                "pressure_rating": pn,
                 "tag": "M1",
                 "angle_deg": 0.0,
                 "axial_pos_mm": (l * 0.52).round(),
                 "axial_ref": "left_tl",
                 "projection_mm": 260.0,
-                "with_davit": true,
+                "with_davit": mh_davit,
                 "with_bolt_holes": plan.with_bolt_holes,
                 "cut_opening": true,
                 "material": plan.material,
@@ -440,6 +454,8 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
         }
     }
 
+    check_cancelled()?;
+    control::progress(0.92, "完成姿态整理与技术特性表");
     rotate_vertical_bodies(&vertical_bodies)?;
 
     // 立式样板经 -90° Y 轴旋转后原 +X 轴坐标即为 +Z 轴标高：同步写入 start_z_mm / abs_z_mm，

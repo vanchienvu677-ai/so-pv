@@ -5,6 +5,8 @@
 //! - 单口容错不中断事务：每行独立通过 `geometry::try_with_rollback` 执行，单行参数错误仅记入失败列表；
 //! - 支持 `plugin.preview` 早退：预览阶段仅解析校验 CSV 行，避免 300 ms 防抖内重复建模。
 
+use crate::core::pipeline::check_cancelled;
+use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
 use crate::error::invalid;
 use crate::geometry;
@@ -345,9 +347,12 @@ pub fn run(params: &Value) -> Result<Value, PluginError> {
     let mut failed = 0usize;
     let mut skipped = 0usize;
     let mut budget_exhausted = false;
+    let total_rows = parsed.len().max(1) as f32;
     let mut results = Vec::with_capacity(parsed.len());
 
-    for item in parsed {
+    for (idx, item) in parsed.into_iter().enumerate() {
+        check_cancelled()?;
+        control::progress((idx as f32) / total_rows, &format!("批量建模管口 {}/{}", idx + 1, total_rows as usize));
         // 预算已用尽：只登记未执行的行，不再触达宿主，避免整批被 256 硬停丢弃。
         if budget_exhausted {
             match item {
