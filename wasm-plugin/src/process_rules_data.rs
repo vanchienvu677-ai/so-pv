@@ -678,11 +678,11 @@ pub fn recommend_gb985_groove(
     GB985_GROOVES
         .iter()
         .filter(|r| {
-            std_q.map_or(true, |q| r.standard.contains(q))
+            std_q.is_none_or(|q| r.standard.contains(q))
                 && r.groove_type.eq_ignore_ascii_case(groove_type.trim())
                 && thickness_mm >= r.thickness_min_mm - 1e-9
                 && r.thickness_max_mm
-                    .map_or(true, |max_t| thickness_mm <= max_t + 1e-9)
+                    .is_none_or(|max_t| thickness_mm <= max_t + 1e-9)
         })
         .min_by(|a, b| {
             let a_span = a.thickness_max_mm.unwrap_or(1000.0) - a.thickness_min_mm;

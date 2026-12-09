@@ -6,7 +6,7 @@ use crate::catalog;
 use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
 use crate::error::invalid;
-use crate::geometry::create_component;
+use crate::core::cad_ops::create_component;
 use crate::parent_resolve::resolve_parent;
 use crate::schema::Attachment;
 use crate::store::{self, cmd};

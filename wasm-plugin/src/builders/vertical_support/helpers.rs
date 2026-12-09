@@ -1,7 +1,7 @@
 //! 立式支座共享几何辅助原语（径向矩形拉伸、弧形贴壁垫板、径向三角筋板）。
 
 use crate::craft::plugin::types::PluginError;
-use crate::geometry::radial_dir;
+use crate::core::pipeline::radial_dir;
 use crate::store::cmd;
 use serde_json::json;
 

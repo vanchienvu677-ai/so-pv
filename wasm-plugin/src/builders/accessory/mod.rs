@@ -13,7 +13,7 @@ mod safety;
 use crate::catalog;
 use crate::craft::plugin::types::PluginError;
 use crate::error::invalid;
-use crate::geometry::radial_dir;
+use crate::core::pipeline::radial_dir;
 use crate::parent_resolve::{head_outer_surface_x, resolve_axial_x, resolve_parent, ResolvedParent};
 use crate::schema::Attachment;
 use crate::store::{self, cmd};

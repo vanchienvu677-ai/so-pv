@@ -14,7 +14,7 @@ use crate::core::pipeline::check_cancelled;
 use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
 use crate::error::{failed, invalid};
-use crate::geometry::create_component;
+use crate::core::cad_ops::create_component;
 use crate::parent_resolve::resolve_parent;
 use crate::schema::Attachment;
 use crate::store::{self, cmd};
@@ -335,7 +335,7 @@ fn safe_baffle_cut(
             continue;
         }
         let d = (mid - nominal).abs();
-        if best.map_or(true, |(bd, _)| d < bd) {
+        if best.is_none_or(|(bd, _)| d < bd) {
             best = Some((d, mid));
         }
     }
@@ -614,7 +614,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         &common_holes,
         ts_hole_dia,
         x0 - 1.0,
-        &[body.clone()],
+        std::slice::from_ref(&body),
     )?;
 
     // 2. 折流板母板：从管板母板复制后减薄到折流板厚度，再切弓形缺口。
@@ -699,14 +699,14 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         &top_band,
         ts_hole_dia,
         bx_top - 1.0,
-        &[top_master.clone()],
+        std::slice::from_ref(&top_master),
     )?;
     cut_plate_holes(
         &format!("Sk_BaffleBotHoles_{cid}"),
         &bot_band,
         ts_hole_dia,
         bx_bot - 1.0,
-        &[bot_master.clone()],
+        std::slice::from_ref(&bot_master),
     )?;
 
     // 4. 按折流板数量阵列复制（母板已带全部孔）。
@@ -715,7 +715,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     } else {
         baffle_count
     };
-    let top_n = (render_baffles + 1) / 2;
+    let top_n = render_baffles.div_ceil(2);
     let bot_n = render_baffles / 2;
     for k in 1..top_n {
         check_cancelled()?;

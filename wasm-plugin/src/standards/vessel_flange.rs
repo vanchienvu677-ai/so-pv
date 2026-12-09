@@ -54,7 +54,7 @@ const FLANGE_47023: &[(
     f64,
     f64,
     f64,
-    &'static str,
+    &str,
     u32,
     f64,
 )] = &[

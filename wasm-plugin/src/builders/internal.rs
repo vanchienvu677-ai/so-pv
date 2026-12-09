@@ -9,7 +9,8 @@ use crate::catalog;
 use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
 use crate::error::invalid;
-use crate::geometry::{create_component, radial_dir};
+use crate::core::cad_ops::create_component;
+use crate::core::pipeline::radial_dir;
 use crate::parent_resolve::{resolve_axial_x, resolve_parent};
 use crate::schema::Attachment;
 use crate::store::{self, cmd};
@@ -478,7 +479,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         }
         "tray_support_ring" => {
             // JB/T 1205 / HG/T 20585 塔板支承圈：环宽按塔径 50~75 mm，厚度 10~12 mm
-            let ring_w = input.height_mm.unwrap_or_else(|| {
+            let ring_w = input.height_mm.unwrap_or({
                 if di <= 1200.0 {
                     50.0
                 } else if di <= 2400.0 {
@@ -489,7 +490,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             });
             let ring_t = input
                 .thickness_mm
-                .unwrap_or_else(|| if di <= 1600.0 { 10.0 } else { 12.0 });
+                .unwrap_or(if di <= 1600.0 { 10.0 } else { 12.0 });
             let r_out = di / 2.0;
             let r_in = (r_out - ring_w).max(50.0);
             control::progress(

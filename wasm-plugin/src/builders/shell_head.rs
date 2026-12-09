@@ -904,10 +904,10 @@ pub fn insert_flat_head(raw: &Value) -> Result<Value, PluginError> {
     };
     let bolt_circle_mm = input
         .bolt_circle_mm
-        .unwrap_or_else(|| 2.0 * (shell_outer_r + (outer_r - shell_outer_r) * 0.55));
+        .unwrap_or(2.0 * (shell_outer_r + (outer_r - shell_outer_r) * 0.55));
     let bolt_hole_mm = input
         .bolt_hole_mm
-        .unwrap_or_else(|| if di <= 600.0 { 22.0 } else if di <= 1200.0 { 26.0 } else { 33.0 });
+        .unwrap_or(if di <= 600.0 { 22.0 } else if di <= 1200.0 { 26.0 } else { 33.0 });
     let bolt_count = input.bolt_count.unwrap_or_else(|| {
         if fh_type == "bolted_blind" {
             ((std::f64::consts::PI * bolt_circle_mm / 130.0).round() as u32)

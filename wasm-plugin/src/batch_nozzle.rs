@@ -5,11 +5,12 @@
 //! - 单口容错不中断事务：每行独立通过 `geometry::try_with_rollback` 执行，单行参数错误仅记入失败列表；
 //! - 支持 `plugin.preview` 早退：预览阶段仅解析校验 CSV 行，避免 300 ms 防抖内重复建模。
 
+use crate::builders::nozzle::insert_nozzle;
+use crate::core::cad_ops::try_with_rollback;
 use crate::core::pipeline::check_cancelled;
 use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
 use crate::error::invalid;
-use crate::geometry;
 use crate::store;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -409,7 +410,7 @@ pub fn run(params: &Value) -> Result<Value, PluginError> {
                     "with_bolt_holes": defaults.with_bolt_holes,
                     "cut_opening": defaults.cut_opening,
                 });
-                match geometry::try_with_rollback(|| geometry::insert_nozzle(&req))? {
+                match try_with_rollback(|| insert_nozzle(&req))? {
                     Ok(reply) => {
                         inserted += 1;
                         results.push(json!({
