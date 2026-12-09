@@ -1,5 +1,6 @@
 """Check rollback in one live SolidCraft session, including geometry and plugin data."""
 
+from contextlib import contextmanager
 import itertools
 import json
 from pathlib import Path
@@ -7,7 +8,8 @@ import subprocess
 import sys
 
 
-def check_transactions(cli, package):
+@contextmanager
+def open_session(cli, package):
     with subprocess.Popen(
         [cli, "mcp", "--headless", "--structured", "--allow-path", str(package)],
         stdin=subprocess.PIPE,
@@ -57,6 +59,16 @@ def check_transactions(cli, package):
                 call("storage.get", plugin="so-pv"),
                 call("parameters.list"),
             )
+
+        try:
+            yield call, run, snapshot
+        finally:
+            host.stdin.close()
+            assert host.wait(timeout=10) == 0
+
+
+def check_transactions(cli, package):
+    with open_session(cli, package) as (call, run, snapshot):
 
         shell = {"diameter_mm": 2000, "nominal_thickness_mm": 12, "length_mm": 3000}
         wizard = {"diameter_mm": 2000, "shell_length_mm": 3000,
@@ -114,10 +126,44 @@ def check_transactions(cli, package):
         before = snapshot()
         run("insert-shell", **shell, edit_id=old_shell["id"], error="带有真实开孔")
         assert snapshot() == before, "refused shell edit changed one of its existing openings"
-        host.stdin.close()
-        assert host.wait(timeout=10) == 0
+
+
+def check_vertical_transactions(cli, package):
+    with open_session(cli, package) as (_, run, snapshot):
+        vw = run(
+            "pv-wizard-horizontal-tank",
+            vessel_preset="vertical_vessel",
+            diameter_mm=1600,
+            shell_length_mm=3000,
+            with_standard_nozzles=False,
+            with_bolt_holes=False,
+        )
+        assert vw["orientation"] == "vertical"
+        v_doc = snapshot()[1]["document"]
+        assert v_doc["assemblies"][0]["orientation"] == "vertical"
+        v_shell = next(c for c in v_doc["assemblies"][0]["main_components"] if c["type"] == "shell")
+        assert "start_z_mm" in v_shell["params"]
+        v_noz = run(
+            "insert-nozzle",
+            parent_id=v_shell["id"],
+            dn=100,
+            tag="VN1",
+            angle_deg=90,
+            axial_pos_mm=1200,
+            projection_mm=200,
+            with_bolt_holes=False,
+        )
+        v_doc2 = snapshot()[1]["document"]
+        v_noz_rec = next(t for t in v_doc2["assemblies"][0]["attachments"] if t["id"] == v_noz["id"])
+        assert "abs_z_mm" in v_noz_rec["params"]
+        assert v_noz_rec["params"].get("elevation_datum") == "vessel_base"
+        sync_res = run("pv-sync")
+        assert sync_res["ok"] is True
 
 
 if __name__ == "__main__":
-    check_transactions(sys.argv[1], Path(sys.argv[2]).resolve())
+    cli_path = sys.argv[1]
+    pkg_path = Path(sys.argv[2]).resolve()
+    check_transactions(cli_path, pkg_path)
+    check_vertical_transactions(cli_path, pkg_path)
     print("SolidCraft edit and wizard transaction regressions passed")

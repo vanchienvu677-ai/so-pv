@@ -8,7 +8,7 @@ use crate::catalog;
 use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
 use crate::error::invalid;
-use crate::geometry::{create_component, main_insertion_point};
+use crate::core::cad_ops::{create_component, main_insertion_point};
 use crate::schema::{MainComponent, Weld};
 use crate::store::{self, cmd};
 use serde::Deserialize;

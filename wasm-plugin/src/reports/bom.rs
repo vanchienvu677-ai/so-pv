@@ -639,7 +639,7 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                             });
                             next_no += 1;
 
-                            let bolt_qty = fdims.bolt_count.max(4) as u32;
+                            let bolt_qty = fdims.bolt_count.max(4);
                             rows.push(BomRow {
                                 item_no: next_no,
                                 id: format!("{}_bolts", att.id),

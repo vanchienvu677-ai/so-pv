@@ -8,17 +8,13 @@
 //!    - 筒节内径 `diameter_mm` 变化时，自动级联更新同径封头与挂靠在该筒节上的鞍座/设备法兰，保持径向一致；
 //! 3. 宿主参数表桥接：将整机主控参数（`PV_Di` / `PV_L` / `PV_Tn` / `PV_P`）最佳努力同步至 SolidCraft 原生参数面板。
 
-use crate::accessory;
-use crate::coil;
+use crate::builders::{accessory, coil, internal, saddle, shell_head, vessel_flange};
+use crate::core::cad_ops;
 use crate::core::context::{self, EditBuild};
 use crate::craft::plugin::types::PluginError;
 use crate::error::invalid;
-use crate::geometry;
-use crate::internal;
-use crate::saddle;
 use crate::schema::Document;
 use crate::store::{self, cmd};
-use crate::vessel_flange;
 use serde_json::{json, Map, Value};
 
 pub(crate) fn edit_main_index() -> Option<usize> {
@@ -257,10 +253,10 @@ fn cascade_shell_diameter(
         hparams.remove("if_revision");
         let req = Value::Object(hparams);
         let res = match hkind.as_str() {
-            "elliptical_head" => run_cascade_edit(&hid, || geometry::insert_head(&req)),
-            "dished_head" => run_cascade_edit(&hid, || geometry::insert_dished_head(&req)),
-            "spherical_head" => run_cascade_edit(&hid, || geometry::insert_spherical_head(&req)),
-            "flat_head" => run_cascade_edit(&hid, || geometry::insert_flat_head(&req)),
+            "elliptical_head" => run_cascade_edit(&hid, || shell_head::insert_head(&req)),
+            "dished_head" => run_cascade_edit(&hid, || shell_head::insert_dished_head(&req)),
+            "spherical_head" => run_cascade_edit(&hid, || shell_head::insert_spherical_head(&req)),
+            "flat_head" => run_cascade_edit(&hid, || shell_head::insert_flat_head(&req)),
             _ => continue,
         };
         match res? {
@@ -423,7 +419,7 @@ fn run_cascade_edit(
     builder: impl FnOnce() -> Result<Value, PluginError>,
 ) -> Result<Result<(EditSnapshot, Value), PluginError>, PluginError> {
     // 这些级联只重建封头/附件，删除旧组件后没有父件切孔等后续写操作。
-    geometry::try_with_rollback(|| run_in_place_edit(edit_id, None, builder))
+    cad_ops::try_with_rollback(|| run_in_place_edit(edit_id, None, builder))
 }
 
 /// 将立式容器经过 -90° Y 轴旋转后的主构件/附属件 `+X` 坐标同步写入 `start_z_mm` / `abs_z_mm`，
@@ -511,7 +507,7 @@ fn apply_vertical_orientation_if_needed(reply: &mut Value, preview: bool) -> Res
                         let brefs: Vec<&str> = bodies.iter().filter_map(Value::as_str).collect();
                         if !brefs.is_empty() {
                             let _ = cmd("component.activate", json!({ "component": cname }));
-                            geometry::rotate_vertical_bodies(&brefs)?;
+                            cad_ops::rotate_vertical_bodies(&brefs)?;
                             rotated_any = true;
                         }
                     }
@@ -532,7 +528,7 @@ fn apply_vertical_orientation_if_needed(reply: &mut Value, preview: bool) -> Res
             if let Some(cname) = comp_names.first() {
                 let _ = cmd("component.activate", json!({ "component": cname }));
             }
-            geometry::rotate_vertical_bodies(&[body])?;
+            cad_ops::rotate_vertical_bodies(&[body])?;
             if !comp_names.is_empty() {
                 let _ = cmd("component.activate", json!({ "component": 0 }));
             }
@@ -594,7 +590,7 @@ where
         _ => (Vec::new(), Vec::new()),
     };
     if snap.is_main || entry == "insert-shell" {
-        geometry::sync_layout(&json!({}))?;
+        shell_head::sync_layout(&json!({}))?;
     }
     let document = store::open(None)?;
     reply["data_revision"] = json!(document.data_revision);
@@ -762,8 +758,8 @@ mod tests {
                         .main_components
                         .is_empty());
                     assert!(deleted.borrow().is_empty());
-                    geometry::create_component("FIRST")?;
-                    geometry::create_component("SECOND")?;
+                    cad_ops::create_component("FIRST")?;
+                    cad_ops::create_component("SECOND")?;
                     Err(invalid("length_mm", "模拟重建失败"))
                 })
             },

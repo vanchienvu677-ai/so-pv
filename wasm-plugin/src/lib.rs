@@ -14,25 +14,17 @@ wit_bindgen::generate!({
     world: "panel-dialog-plugin",
 });
 
-mod accessory;
 mod adopt;
 mod batch_nozzle;
 mod builders;
 mod catalog;
-mod coil;
-mod cone;
 mod core;
-mod dialog;
 mod dialogs;
 mod error;
-mod export;
 mod fittings_safety_data;
 mod flange_ext_data;
-mod geometry;
 mod hx_data;
 mod interference;
-mod internal;
-mod manhole;
 mod mass;
 mod materials_data;
 mod panel;
@@ -41,23 +33,17 @@ mod parts_ext_data;
 mod process_rules_data;
 mod query;
 mod reconcile;
-mod repad;
 mod reports;
-mod saddle;
 mod schema;
 mod standards;
-mod stiffener;
 mod store;
 mod strength;
 mod tech_spec;
 mod topology;
-mod tube_bundle;
 mod vcad_flange_data;
 mod vcad_forging_data;
 mod vcad_platform_data;
 mod vcad_saddle_data;
-mod vertical_support;
-mod vessel_flange;
 mod wizard;
 
 use craft::plugin::log::{self, Level};
@@ -211,9 +197,9 @@ impl Guest for SoPv {
             "pv-check-interference" => interference::run(&p)?,
             // 原 pv-export-bom / pv-export-nozzle-table 合并（受 32 个入口上限约束），新增 2D 工程图三表合一输出。
             "pv-export" => match p.get("kind").and_then(|v| v.as_str()).unwrap_or("bom") {
-                k if k.eq_ignore_ascii_case("nozzle_table") => export::run_nozzle_table(&p)?,
-                k if k.eq_ignore_ascii_case("drawing_sheet") => export::run_drawing_sheet(&p)?,
-                _ => export::run_bom(&p)?,
+                k if k.eq_ignore_ascii_case("nozzle_table") => reports::run_nozzle_table(&p)?,
+                k if k.eq_ignore_ascii_case("drawing_sheet") => reports::run_drawing_sheet(&p)?,
+                _ => reports::run_bom(&p)?,
             },
             "pv-catalog-lookup" => catalog::lookup(&p)?,
             "pv-selfcheck" => selfcheck()?,
@@ -260,47 +246,63 @@ impl Guest for SoPv {
             "pv-adopt" => adopt::scan()?,
             "pv-adopt-confirm" => adopt::confirm(&p)?,
             "insert-shell" => {
-                reconcile::execute_insert("insert-shell", &p, geometry::insert_shell)?
+                reconcile::execute_insert("insert-shell", &p, builders::shell_head::insert_shell)?
             }
-            "insert-head" => reconcile::execute_insert("insert-head", &p, geometry::insert_head)?,
-            "insert-cone" => reconcile::execute_insert("insert-cone", &p, cone::insert)?,
+            "insert-head" => {
+                reconcile::execute_insert("insert-head", &p, builders::shell_head::insert_head)?
+            }
+            "insert-cone" => reconcile::execute_insert("insert-cone", &p, builders::cone::insert)?,
             "insert-spherical-head" => reconcile::execute_insert(
                 "insert-spherical-head",
                 &p,
-                geometry::insert_spherical_head,
+                builders::shell_head::insert_spherical_head,
             )?,
-            "insert-flat-head" => {
-                reconcile::execute_insert("insert-flat-head", &p, geometry::insert_flat_head)?
-            }
-            "insert-dished-head" => {
-                reconcile::execute_insert("insert-dished-head", &p, geometry::insert_dished_head)?
-            }
-            "insert-vessel-flange" => {
-                reconcile::execute_insert("insert-vessel-flange", &p, vessel_flange::insert)?
-            }
+            "insert-flat-head" => reconcile::execute_insert(
+                "insert-flat-head",
+                &p,
+                builders::shell_head::insert_flat_head,
+            )?,
+            "insert-dished-head" => reconcile::execute_insert(
+                "insert-dished-head",
+                &p,
+                builders::shell_head::insert_dished_head,
+            )?,
+            "insert-vessel-flange" => reconcile::execute_insert(
+                "insert-vessel-flange",
+                &p,
+                builders::vessel_flange::insert,
+            )?,
             "insert-nozzle" => {
-                reconcile::execute_insert("insert-nozzle", &p, geometry::insert_nozzle)?
+                reconcile::execute_insert("insert-nozzle", &p, builders::nozzle::insert_nozzle)?
             }
-            "insert-manhole" => reconcile::execute_insert("insert-manhole", &p, manhole::insert)?,
-            "insert-repad" => reconcile::execute_insert("insert-repad", &p, repad::insert)?,
+            "insert-manhole" => {
+                reconcile::execute_insert("insert-manhole", &p, builders::manhole::insert)?
+            }
+            "insert-repad" => {
+                reconcile::execute_insert("insert-repad", &p, builders::repad::insert)?
+            }
             "insert-stiffener" => {
-                reconcile::execute_insert("insert-stiffener", &p, stiffener::insert)?
+                reconcile::execute_insert("insert-stiffener", &p, builders::stiffener::insert)?
             }
-            "insert-support" => reconcile::execute_insert("insert-support", &p, saddle::insert)?,
-            "insert-vertical-support" => {
-                reconcile::execute_insert("insert-vertical-support", &p, vertical_support::insert)?
+            "insert-support" => {
+                reconcile::execute_insert("insert-support", &p, builders::saddle::insert)?
             }
-            "insert-coil" => reconcile::execute_insert("insert-coil", &p, coil::insert)?,
+            "insert-vertical-support" => reconcile::execute_insert(
+                "insert-vertical-support",
+                &p,
+                builders::vertical_support::insert,
+            )?,
+            "insert-coil" => reconcile::execute_insert("insert-coil", &p, builders::coil::insert)?,
             "insert-tube-bundle" => {
-                reconcile::execute_insert("insert-tube-bundle", &p, tube_bundle::insert)?
+                reconcile::execute_insert("insert-tube-bundle", &p, builders::tube_bundle::insert)?
             }
             "insert-internal" => {
-                reconcile::execute_insert("insert-internal", &p, internal::insert)?
+                reconcile::execute_insert("insert-internal", &p, builders::internal::insert)?
             }
             "insert-accessory" => {
-                reconcile::execute_insert("insert-accessory", &p, accessory::insert)?
+                reconcile::execute_insert("insert-accessory", &p, builders::accessory::insert)?
             }
-            "pv-sync" => geometry::sync_layout(&p)?,
+            "pv-sync" => builders::shell_head::sync_layout(&p)?,
             other => {
                 return Err(error::invalid("entry", format!("未知入口 {other}")));
             }
@@ -372,7 +374,7 @@ impl ui_provider::Guest for SoPv {
 
 impl dialog_provider::Guest for SoPv {
     fn update_fields(entry: String, values: String) -> Result<String, PluginError> {
-        dialog::update_fields(&entry, &values)
+        dialogs::update_fields(&entry, &values)
     }
 }
 

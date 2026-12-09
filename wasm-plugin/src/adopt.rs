@@ -586,7 +586,7 @@ pub fn classify(faces_json: &Value, bbox: Option<[f64; 6]>, name: &str) -> Optio
     }
 
     // 单圆柱：先看是不是接管短节，再走筒节/平盖。
-    if cyls.len() >= 1 {
+    if !cyls.is_empty() {
         let r = cyls[0].radius;
         if 2.0 * r < 450.0 {
             if let Some(g) = guess_nozzle(&unit_axis, &cyls, &faces, name) {
@@ -912,7 +912,7 @@ pub fn confirm(raw: &Value) -> Result<Value, crate::craft::plugin::types::Plugin
     let mut adopted: Vec<Value> = Vec::new();
     let start_key = if vertical { "start_z_mm" } else { "start_x_mm" };
     for r in &mains {
-        let id = doc.next_id(&prefix_for(&r.kind));
+        let id = doc.next_id(prefix_for(&r.kind));
         let mut main_params = r.params.clone();
         if !main_params.contains_key(start_key) {
             if let Some(len) = topology::axial_length_mm(&r.kind, &main_params) {
@@ -1061,17 +1061,17 @@ fn nozzle_axis_of(body: &str) -> Result<[f64; 3], crate::craft::plugin::types::P
     let (axis, _) = groups
         .first()
         .ok_or_else(|| failed("model.faces", format!("实体 {body} 没有可判读的圆柱面")))?;
-    unit(&axis).ok_or_else(|| failed("model.faces", "轴向向量退化"))
+    unit(axis).ok_or_else(|| failed("model.faces", "轴向向量退化"))
 }
 
 /// 方位角反查：与 angle_convention（0°=+Y，顺时针）一致，用插件自己的 radial_dir。
 fn nearest_angle(axis: &[f64; 3]) -> f64 {
-    nearest_angle_with(axis, crate::geometry::radial_dir)
+    nearest_angle_with(axis, crate::core::pipeline::radial_dir)
 }
 
 /// 立式方位角反查：沿 -Z 俯视，0°=+Y，顺时针（90°=+X）。
 fn nearest_angle_vertical(axis: &[f64; 3]) -> f64 {
-    nearest_angle_with(axis, crate::geometry::radial_dir_vertical)
+    nearest_angle_with(axis, crate::core::pipeline::radial_dir_vertical)
 }
 
 fn nearest_angle_with(axis: &[f64; 3], dir_of: fn(f64) -> [f64; 3]) -> f64 {
@@ -1387,5 +1387,26 @@ mod tests {
         };
         assert!(colinear(&c1, &c2));
         assert!(!colinear(&c1, &c3));
+    }
+
+    #[test]
+    fn scan_truncates_gracefully_before_host_call_limit() {
+        let comps: Vec<Value> = (1..=140)
+            .map(|i| json!({ "name": format!("PART_{i}"), "parent": 0, "bodies": [format!("B_{i}")] }))
+            .collect();
+        let res = store::with_test_commands(
+            move |command, _| match command {
+                "storage.get" => Ok(json!({ "document": Value::Null, "format": 2 })),
+                "component.list" => Ok(json!({ "components": comps })),
+                "model.faces" => Ok(json!({ "faces": [] })),
+                "inspect.measure" => Ok(json!({ "bodies": [] })),
+                _ => panic!("未预期命令 {command}"),
+            },
+            scan,
+        );
+        let val = res.expect("达到截断边界应正常返回而非超限报错");
+        assert_eq!(val["ok"], json!(true));
+        assert_eq!(val["truncated"], json!(true));
+        assert!(val["scanned"].as_u64().unwrap() <= 96);
     }
 }

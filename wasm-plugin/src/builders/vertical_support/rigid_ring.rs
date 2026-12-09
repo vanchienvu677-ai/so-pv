@@ -5,7 +5,8 @@ use super::VerticalSupportCtx;
 use crate::catalog;
 use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
-use crate::geometry::{create_component, radial_dir};
+use crate::core::cad_ops::create_component;
+use crate::core::pipeline::radial_dir;
 use crate::store::cmd;
 use serde_json::{json, Map, Value};
 

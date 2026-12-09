@@ -8,7 +8,7 @@ use crate::catalog;
 use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
 use crate::error::invalid;
-use crate::geometry::create_component;
+use crate::core::cad_ops::create_component;
 use crate::store::cmd;
 use serde_json::{json, Map, Value};
 

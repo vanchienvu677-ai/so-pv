@@ -6,19 +6,13 @@
 //! - 正式执行补全双鞍座（左固定端 F + 右滑动端 S）、可选标准管口包（N1/N2/N3/M1）与技术特性表
 //!   （自动按 TSG 21-2016 图 A-1/A-2 完成容器类别推导）。
 
-use crate::accessory;
+use crate::builders::{accessory, internal, manhole, nozzle, saddle, shell_head, tube_bundle, vertical_support};
 use crate::core::pipeline::check_cancelled;
 use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
 use crate::error::invalid;
-use crate::geometry;
-use crate::internal;
-use crate::manhole;
-use crate::saddle;
 use crate::store;
 use crate::tech_spec;
-use crate::tube_bundle;
-use crate::vertical_support;
 use serde_json::{json, Value};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -174,9 +168,9 @@ fn insert_head_by_type(plan: &HorizontalTankPlan, direction: &str) -> Result<Val
         "material": plan.material,
     });
     match plan.head_type.as_str() {
-        "THA" => geometry::insert_dished_head(&req),
-        "EHS" => geometry::insert_spherical_head(&req),
-        _ => geometry::insert_head(&req),
+        "THA" => shell_head::insert_dished_head(&req),
+        "EHS" => shell_head::insert_spherical_head(&req),
+        _ => shell_head::insert_head(&req),
     }
 }
 
@@ -228,7 +222,7 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
     let left_head = insert_head_by_type(&plan, "-X")?;
     push_body(&left_head);
     // 2) 筒节
-    let shell = geometry::insert_shell(&json!({
+    let shell = shell_head::insert_shell(&json!({
         "diameter_basis": "ID",
         "diameter_mm": plan.diameter_mm,
         "nominal_thickness_mm": plan.nominal_thickness_mm,
@@ -394,7 +388,7 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
         check_cancelled()?;
         control::progress(0.70, "生成标准管口与人孔");
         for (tag, dn, ang, ax, proj) in nozzles {
-            let n = geometry::insert_nozzle(&json!({
+            let n = nozzle::insert_nozzle(&json!({
                 "parent_id": shell_id,
                 "dn": dn,
                 "tag": tag,

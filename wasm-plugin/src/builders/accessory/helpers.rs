@@ -1,7 +1,8 @@
 //! 通用附件共享几何辅助原语（螺栓孔圈、法兰垫片与紧固件、径向耳板/垫板/加强筋/弧形垫板）。
 
 use crate::craft::plugin::types::PluginError;
-use crate::geometry::{cut_bolt_circle_pattern, radial_dir};
+use crate::core::cad_ops::cut_bolt_circle_pattern;
+use crate::core::pipeline::radial_dir;
 use crate::store::cmd;
 use serde_json::json;
 
