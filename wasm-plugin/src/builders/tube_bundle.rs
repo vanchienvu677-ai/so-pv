@@ -514,16 +514,16 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             ));
         }
         let end = (start + count).min(centers.len());
-        return append_tube_chunk(
+        return append_tube_chunk(&TubeChunkArgs {
             bundle_name,
-            parent.slot.start_mm,
+            x0: parent.slot.start_mm,
             shell_len,
-            input.tube_od_mm,
+            tube_od_mm: input.tube_od_mm,
             ts_hole_dia,
-            &centers[start..end],
+            chunk: &centers[start..end],
             start,
-            actual_tube_count,
-        );
+            total_tubes: actual_tube_count,
+        });
     }
     let plates_only = stage == "plates";
     let tube_len_mm = shell_len;
@@ -957,18 +957,30 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     }))
 }
 
-/// 分步追加：在已有管束组件上补切一段管孔并拉伸对应换热管。
-/// 每步只处理 chunk_count 根，避免单次宿主调用/耗时超限。
-fn append_tube_chunk(
-    bundle_name: &str,
+struct TubeChunkArgs<'a> {
+    bundle_name: &'a str,
     x0: f64,
     shell_len: f64,
     tube_od_mm: f64,
     ts_hole_dia: f64,
-    chunk: &[[f64; 2]],
+    chunk: &'a [[f64; 2]],
     start: usize,
     total_tubes: u32,
-) -> Result<Value, PluginError> {
+}
+
+/// 分步追加：在已有管束组件上补切一段管孔并拉伸对应换热管。
+/// 每步只处理 chunk_count 根，避免单次宿主调用/耗时超限。
+fn append_tube_chunk(args: &TubeChunkArgs<'_>) -> Result<Value, PluginError> {
+    let TubeChunkArgs {
+        bundle_name,
+        x0,
+        shell_len,
+        tube_od_mm,
+        ts_hole_dia,
+        chunk,
+        start,
+        total_tubes,
+    } = *args;
     let list = cmd("component.list", json!({}))?;
     let comps = list
         .get("components")

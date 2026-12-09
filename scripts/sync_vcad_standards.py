@@ -231,6 +231,7 @@ def emit_flange_rs(rows: list[tuple], out_path: Path) -> None:
         "    pub mass_kg: f32,",
         "}",
         "",
+        "#[allow(clippy::too_many_arguments)]",
         "const fn rec(",
         "    std_code: u8,",
         "    ftype_code: u8,",
@@ -773,10 +774,11 @@ def main() -> int:
     )
     args = parser.parse_args()
     rows = build_flange_table(args.vcad_dir)
-    emit_flange_rs(rows, SRC_DIR / "vcad_flange_data.rs")
-    emit_platform_rs(args.vcad_dir, SRC_DIR / "vcad_platform_data.rs")
-    emit_forging_rs(args.vcad_dir, SRC_DIR / "vcad_forging_data.rs")
-    emit_saddle_rs(args.vcad_dir.parent.parent, SRC_DIR / "vcad_saddle_data.rs")
+    data_dir = SRC_DIR / "standards" / "data"
+    emit_flange_rs(rows, data_dir / "vcad_flange_data.rs")
+    emit_platform_rs(args.vcad_dir, data_dir / "vcad_platform_data.rs")
+    emit_forging_rs(args.vcad_dir, data_dir / "vcad_forging_data.rs")
+    emit_saddle_rs(args.vcad_dir.parent.parent, data_dir / "vcad_saddle_data.rs")
     return 0
 
 

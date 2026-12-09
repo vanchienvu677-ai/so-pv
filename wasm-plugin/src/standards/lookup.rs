@@ -179,7 +179,7 @@ pub fn lookup(params: &Value) -> Result<Value, PluginError> {
             let dn = num("dn", 250.0);
             let rating = lookup_text(params, "rating", "PN16");
             let hh = handhole_dims(std, dn, rating);
-            if !crate::parts_ext_data::handhole_combo_ok(std, dn, rating) {
+            if !crate::standards::data::parts_ext_data::handhole_combo_ok(std, dn, rating) {
                 return Err(crate::error::invalid(
                     "dn",
                     format!("{std} 标准表没有 DN{dn:.0} / {rating} 组合；手孔仅 DN150/250，PN 按标准表"),
@@ -281,14 +281,14 @@ pub fn lookup(params: &Value) -> Result<Value, PluginError> {
             let dn = num("dn", 100.0);
             let pod = pipe_od(dn, "A").unwrap_or(dn + 14.0);
             let dims = flange_dims_by_type(std, ftype, rating, dn, pod);
-            let mass_kg = crate::vcad_flange_data::parse_rating_x10(rating)
+            let mass_kg = crate::standards::data::vcad_flange_data::parse_rating_x10(rating)
                 .and_then(|(rat_x10, rat_is_class)| {
-                    let fcode = crate::vcad_flange_data::parse_ftype_code(ftype)?;
+                    let fcode = crate::standards::data::vcad_flange_data::parse_ftype_code(ftype)?;
                     let is_cls = rat_is_class
                         || std.to_ascii_uppercase().contains("20615")
                         || std.to_ascii_uppercase().contains("20623");
-                    let scode = crate::vcad_flange_data::parse_std_code(std, is_cls, dn)?;
-                    crate::vcad_flange_data::lookup(
+                    let scode = crate::standards::data::vcad_flange_data::parse_std_code(std, is_cls, dn)?;
+                    crate::standards::data::vcad_flange_data::lookup(
                         scode,
                         fcode,
                         rat_x10,
@@ -455,10 +455,10 @@ mod lookup_tests {
         assert_eq!((sm950.rib_len_mm, sm950.rib_bottom_width_mm), (170.0, 220.0));
 
         // 2) 鞍座载荷表越界返回 None
-        assert!(crate::vcad_saddle_data::lookup_saddle_load("A", 4000.0).is_none());
-        assert!(crate::vcad_saddle_data::lookup_saddle_load("BI", 5000.0).is_none());
-        assert!(crate::vcad_saddle_data::lookup_saddle_load("BI", 168.0).is_none());
-        assert!(crate::vcad_saddle_data::lookup_saddle_load("BI", 1600.0).is_some());
+        assert!(crate::standards::data::vcad_saddle_data::lookup_saddle_load("A", 4000.0).is_none());
+        assert!(crate::standards::data::vcad_saddle_data::lookup_saddle_load("BI", 5000.0).is_none());
+        assert!(crate::standards::data::vcad_saddle_data::lookup_saddle_load("BI", 168.0).is_none());
+        assert!(crate::standards::data::vcad_saddle_data::lookup_saddle_load("BI", 1600.0).is_some());
 
         // 3) HG/T 21515 常压人孔独立轻型尺寸与独立筒节表
         let m21515 = manhole_dims("HG/T 21515-2014", 500.0, "常压");

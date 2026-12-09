@@ -2,7 +2,7 @@
 
 use super::pipe_flange::{facing_dims, flange_dims};
 use super::vessel_flange::vessel_flange_dims;
-pub use crate::parts_ext_data::handhole_dims;
+pub use crate::standards::data::parts_ext_data::handhole_dims;
 
 /// HG/T 21516~21524-2014 / NB/T 47021-2012 标准人孔 1:1 精确尺寸表（含回转盖与吊盖附属件参数）。
 #[derive(Debug, Clone, Copy)]
@@ -38,7 +38,7 @@ pub fn manhole_dims(standard: &str, dn: f64, rating: &str) -> ManholeDims {
         || orig_u.contains("21531")
         || dn <= 260.0
     {
-        let hh = crate::parts_ext_data::handhole_dims(standard, dn, rating);
+        let hh = crate::standards::data::parts_ext_data::handhole_dims(standard, dn, rating);
         return ManholeDims {
             pipe_od_mm: hh.pipe_od_mm,
             flange_od_mm: hh.flange_od_mm,
@@ -480,10 +480,10 @@ pub fn manhole_std_neck(standard: &str, dn: f64, rating: &str) -> Option<(f64, f
     }
     if is_21529 || is_21530 || is_21531 {
         // HG/T 21529/21530/21531-2014 手孔表只覆盖 DN150 / DN250。
-        if !crate::parts_ext_data::handhole_combo_ok(standard, dn, rating) {
+        if !crate::standards::data::parts_ext_data::handhole_combo_ok(standard, dn, rating) {
             return None;
         }
-        let hh = crate::parts_ext_data::handhole_dims(standard, dn, rating);
+        let hh = crate::standards::data::parts_ext_data::handhole_dims(standard, dn, rating);
         return Some((hh.pipe_wall_mm, hh.h1_mm, hh.h2_mm));
     }
     let is_21518 = std_u.contains("21518");

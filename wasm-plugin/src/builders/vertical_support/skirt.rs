@@ -34,7 +34,7 @@ pub(super) fn build_skirt(
     } else {
         "M48"
     };
-    let chair = crate::process_rules_data::find_skirt_chair_dim(default_bolt_spec);
+    let chair = crate::standards::data::process_rules_data::find_skirt_chair_dim(default_bolt_spec);
     let br_w = input
         .base_ring_width_mm
         .unwrap_or_else(|| chair.map(|c| c.cap_width_d_mm).unwrap_or(180.0));

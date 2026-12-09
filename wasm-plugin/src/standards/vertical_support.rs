@@ -1,6 +1,6 @@
 //! 立式容器支座标准（NB/T 47065.2/.3/.4/.5-2018 / NB/T 47041-2014）。
 
-pub use crate::parts_ext_data::ring_support_dims;
+pub use crate::standards::data::parts_ext_data::ring_support_dims;
 
 /// NB/T 47065.3-2018 耳式支座 1:1 完整尺寸表（A1~A8 / B1~B8 / C1~C8，表 2~4）。
 #[derive(Debug, Clone, Copy)]
@@ -32,7 +32,7 @@ pub fn ear_lug_dims(model: &str) -> EarLugDims {
         .unwrap_or(5)
         .clamp(1, 8);
     // (H, b1, δ1, s1, c, l1, b2, δ2, l2, l3, b3, δ3, e, b4, δ4, d)
-    const TABLE_A: &[(
+    type EarLugRow = (
         f64,
         f64,
         f64,
@@ -49,7 +49,8 @@ pub fn ear_lug_dims(model: &str) -> EarLugDims {
         f64,
         f64,
         f64,
-    )] = &[
+    );
+    const TABLE_A: &[EarLugRow] = &[
         (
             125.0, 100.0, 6.0, 30.0, 0.0, 105.0, 60.0, 4.0, 80.0, 160.0, 125.0, 6.0, 20.0, 30.0,
             0.0, 24.0,
@@ -83,24 +84,7 @@ pub fn ear_lug_dims(model: &str) -> EarLugDims {
             50.0, 16.0, 36.0,
         ),
     ];
-    const TABLE_B: &[(
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-    )] = &[
+    const TABLE_B: &[EarLugRow] = &[
         (
             125.0, 100.0, 6.0, 30.0, 0.0, 105.0, 60.0, 5.0, 160.0, 160.0, 125.0, 6.0, 20.0, 50.0,
             0.0, 24.0,
@@ -134,24 +118,7 @@ pub fn ear_lug_dims(model: &str) -> EarLugDims {
             100.0, 18.0, 36.0,
         ),
     ];
-    const TABLE_C: &[(
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-    )] = &[
+    const TABLE_C: &[EarLugRow] = &[
         (
             200.0, 130.0, 8.0, 40.0, 0.0, 130.0, 80.0, 6.0, 250.0, 260.0, 170.0, 6.0, 30.0, 50.0,
             8.0, 24.0,
@@ -231,7 +198,8 @@ pub struct LegSupportDims {
 pub fn leg_support_dims_for(leg_type: &str, di_mm: f64) -> LegSupportDims {
     let lt = leg_type.trim().to_ascii_uppercase();
     // (dn_max, n, Homax, section_w_or_od, wall_or_thk, B, δb, cap_w, cap_d, Ax, Aφ, db, L0)
-    const TABLE_AN: &[(f64, u32, f64, f64, f64, f64, f64, f64, f64, f64, f64, f64, f64)] = &[
+    type LegRow = (f64, u32, f64, f64, f64, f64, f64, f64, f64, f64, f64, f64, f64);
+    const TABLE_AN: &[LegRow] = &[
         (
             300.0, 3, 600.0, 50.0, 5.0, 90.0, 12.0, 130.0, 130.0, 105.0, 190.0, 20.0, 25.0,
         ),
@@ -251,7 +219,7 @@ pub fn leg_support_dims_for(leg_type: &str, di_mm: f64) -> LegSupportDims {
             9999.0, 4, 1100.0, 110.0, 12.0, 150.0, 22.0, 230.0, 230.0, 240.0, 320.0, 24.0, 50.0,
         ),
     ];
-    const TABLE_BN: &[(f64, u32, f64, f64, f64, f64, f64, f64, f64, f64, f64, f64, f64)] = &[
+    const TABLE_BN: &[LegRow] = &[
         (
             700.0, 3, 1000.0, 76.0, 7.0, 150.0, 22.0, 140.0, 120.0, 140.0, 150.0, 24.0, 50.0,
         ),
@@ -271,7 +239,7 @@ pub fn leg_support_dims_for(leg_type: &str, di_mm: f64) -> LegSupportDims {
             9999.0, 4, 1200.0, 168.0, 7.0, 220.0, 32.0, 230.0, 210.0, 300.0, 300.0, 26.0, 100.0,
         ),
     ];
-    const TABLE_CN: &[(f64, u32, f64, f64, f64, f64, f64, f64, f64, f64, f64, f64, f64)] = &[
+    const TABLE_CN: &[LegRow] = &[
         (
             1000.0, 4, 1200.0, 150.0, 10.0, 210.0, 22.0, 270.0, 220.0, 350.0, 260.0, 28.0, 55.0,
         ),
@@ -352,7 +320,8 @@ pub fn bracket_support_dims(model: &str, di_mm: f64) -> BracketSupportDims {
         .ok();
     if is_pipe {
         // NB/T 47065.4-2018 表 3 B1~B8: (DN_max, h, b, δ1, d2, δ2, d3, δ3, d4, d5)
-        const TABLE_B: &[(f64, f64, f64, f64, f64, f64, f64, f64, f64, f64)] = &[
+        type BracketBRow = (f64, f64, f64, f64, f64, f64, f64, f64, f64, f64);
+        const TABLE_B: &[BracketBRow] = &[
             (
                 900.0, 310.0, 150.0, 10.0, 89.0, 4.0, 120.0, 6.0, 160.0, 20.0,
             ),
@@ -402,7 +371,8 @@ pub fn bracket_support_dims(model: &str, di_mm: f64) -> BracketSupportDims {
         }
     } else {
         // NB/T 47065.4-2018 表 2 A1~A6: (DN_max, h, l1, b1, δ1, s1, l2, b2, δ2, b3, δ3, d)
-        const TABLE_A: &[(f64, f64, f64, f64, f64, f64, f64, f64, f64, f64, f64, f64)] = &[
+        type BracketARow = (f64, f64, f64, f64, f64, f64, f64, f64, f64, f64, f64, f64);
+        const TABLE_A: &[BracketARow] = &[
             (
                 1000.0, 350.0, 130.0, 90.0, 8.0, 45.0, 150.0, 110.0, 8.0, 190.0, 8.0, 24.0,
             ),

@@ -22,7 +22,7 @@ pub(super) fn build_platform(
     if ctx.is_head {
         return Err(invalid("parent_id", "操作平台仅支持安装在筒节（shell）上"));
     }
-    let sei_p = crate::vcad_platform_data::SEI_PLATFORM;
+    let sei_p = crate::standards::data::vcad_platform_data::SEI_PLATFORM;
     let width = input.platform_width_mm.unwrap_or(sei_p.tread_depth_mm);
     if !(600.0..=1500.0).contains(&width) {
         return Err(invalid(
@@ -368,7 +368,7 @@ pub(super) fn build_platform(
         bname,
         format!(
             "GB 4053.3-2025 / {} W={width:.0} {arc_deg:.0}° ({area_m2:.2}m²)",
-            crate::vcad_platform_data::PLATFORM_STD_CODE
+            crate::standards::data::vcad_platform_data::PLATFORM_STD_CODE
         ),
     ))
 }
@@ -387,8 +387,8 @@ pub(super) fn build_ladder(
     if ctx.is_head {
         return Err(invalid("parent_id", "钢直梯仅支持安装在筒节（shell）上"));
     }
-    let sei_l = crate::vcad_platform_data::SEI_LADDER;
-    let sei_c = crate::vcad_platform_data::SEI_CAGE;
+    let sei_l = crate::standards::data::vcad_platform_data::SEI_LADDER;
+    let sei_c = crate::standards::data::vcad_platform_data::SEI_CAGE;
     let len = input.ladder_length_mm.unwrap_or(3600.0);
     if !(600.0..=15000.0).contains(&len) {
         return Err(invalid(

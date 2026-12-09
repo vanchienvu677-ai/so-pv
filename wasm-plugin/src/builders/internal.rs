@@ -755,8 +755,8 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 .as_deref()
                 .or(input.material.as_deref())
                 .unwrap_or("PTFE");
-            let lspec = crate::materials_data::lookup_lining(raw_lin)
-                .or_else(|| crate::materials_data::lining_spec(raw_lin))
+            let lspec = crate::standards::data::materials_data::lookup_lining(raw_lin)
+                .or_else(|| crate::standards::data::materials_data::lining_spec(raw_lin))
                 .ok_or_else(|| {
                     invalid(
                         "lining_material",
@@ -774,7 +774,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 .clamp(50.0, parent.slot.length_mm);
             let x_start = (x_abs - lin_len * 0.5).max(parent.slot.start_mm);
             let with_vent = input.with_vent_hole.unwrap_or(lspec.vent_hole_allowed);
-            let boss_spec = crate::materials_data::find_vent_hole_boss(lspec.code);
+            let boss_spec = crate::standards::data::materials_data::find_vent_hole_boss(lspec.code);
             if with_vent && !lspec.vent_hole_allowed {
                 return Err(invalid(
                     "with_vent_hole",

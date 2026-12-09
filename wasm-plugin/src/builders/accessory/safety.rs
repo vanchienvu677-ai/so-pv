@@ -23,7 +23,7 @@ pub(super) fn build_safety_valve(
 
     let dn = input.dn.unwrap_or(50.0).round() as u32;
     let pn = input.pn_bar.unwrap_or(16);
-    let sv = crate::fittings_safety_data::find_safety_valve(dn, pn).ok_or_else(|| {
+    let sv = crate::standards::data::fittings_safety_data::find_safety_valve(dn, pn).ok_or_else(|| {
         invalid(
             "dn",
             format!("GB/T 12243-2021 未找到 DN{dn} PN{pn} 弹簧安全阀"),
@@ -276,7 +276,7 @@ pub(super) fn build_breather_or_arrestor(
     let is_br = ctx.atype == "breather_valve";
     let dkind = if is_br { "BREATHER" } else { "ARRESTOR" };
     let dn = input.dn.unwrap_or(100.0).round() as u32;
-    let rec = crate::fittings_safety_data::find_breather_arrestor(dkind, dn)
+    let rec = crate::standards::data::fittings_safety_data::find_breather_arrestor(dkind, dn)
         .ok_or_else(|| invalid("dn", format!("未找到 DN{dn} 规格")))?;
     let label = if is_br { "呼吸阀" } else { "阻火器" };
     control::progress(

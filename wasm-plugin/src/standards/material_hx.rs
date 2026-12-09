@@ -2,25 +2,25 @@
 
 use crate::craft::plugin::types::PluginError;
 
-pub use crate::hx_data::{
+pub use crate::standards::data::hx_data::{
     find_gb151_tie_rod, find_gb151_tube_pitch, find_gb151_tubesheet_hole_tolerance,
     gb151_baffle_min_thickness_mm,
 };
-pub use crate::materials_data::{
+pub use crate::standards::data::materials_data::{
     find_vent_hole_boss, is_crmo_steel, lining_flange_bolt_extra_mm, lining_spec, lookup_lining,
     lookup_material,
 };
-pub use crate::process_rules_data::{
+pub use crate::standards::data::process_rules_data::{
     find_skirt_chair_dim, gb150_pwht_required, gb150_pwht_rule, recommend_gb985_groove, PwhtRule,
 };
 
 /// 图号牌号 → 宿主内置材质名（全系金属、复合板与钢衬牌号统一走 `materials_data`）。
 pub fn host_material(grade: &str) -> Result<&'static str, PluginError> {
-    crate::materials_data::host_material(grade)
+    crate::standards::data::materials_data::host_material(grade)
 }
 
 /// 常用牌号理论密度（kg/m³，统一走 `materials_data`）。
 pub fn density_kg_m3(grade: &str) -> f64 {
-    crate::materials_data::density_kg_m3(grade)
+    crate::standards::data::materials_data::density_kg_m3(grade)
 }
 

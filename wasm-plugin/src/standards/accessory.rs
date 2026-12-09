@@ -1,9 +1,9 @@
 //! 吊耳、视镜与安全附件标准（HG/T 21574-2018 / NB/T 47017-2011 / GB 4053-2025）。
 
-pub use crate::fittings_safety_data::{
+pub use crate::standards::data::fittings_safety_data::{
     elbow_bend_radius_mm, find_breather_arrestor, find_elbow, find_rupture_disc, find_safety_valve,
 };
-pub use crate::parts_ext_data::ax_trunnion_lug_dims;
+pub use crate::standards::data::parts_ext_data::ax_trunnion_lug_dims;
 
 /// HG/T 21574-2018 吊耳（SP 表 9.0.2 / HP 表 8.0.2 / TPB 表 7.0.2）1:1 尺寸表。
 #[derive(Debug, Clone, Copy)]
@@ -75,7 +75,8 @@ pub fn lifting_lug_dims_for(style: &str, load_ton: f64) -> LiftingLugDims {
         };
     }
     // HG/T 21574-2018 表 9.0.2 SP-1~SP-13 (load_t, S, D, D1, H, H_SP, L1, L_SP, S1)
-    const SP: &[(f64, f64, f64, f64, f64, f64, f64, f64, f64)] = &[
+    type SpRow = (f64, f64, f64, f64, f64, f64, f64, f64, f64);
+    const SP: &[SpRow] = &[
         (3.0, 8.0, 50.0, 100.0, 115.0, 130.0, 60.0, 110.0, 8.0),
         (5.0, 10.0, 50.0, 100.0, 120.0, 150.0, 60.0, 110.0, 8.0),
         (8.0, 10.0, 50.0, 100.0, 150.0, 180.0, 80.0, 135.0, 8.0),

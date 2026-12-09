@@ -67,8 +67,6 @@ struct NozzleInput {
     if_revision: Option<u64>,
 }
 
-/// 方位角 → 径向单位向量。卧式：沿 +X 看，0° 为 +Y，顺时针。
-
 /// 管口贴合标记的几何位置：父件外表面点、接管起点、总长。
 /// 返回 (surface, start, length)；`start` 已含内伸段，`length` = 外伸 + 内伸。
 pub fn nozzle_geometry(
@@ -326,7 +324,7 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
     };
 
     let forged_spec = if is_forged_neck {
-        Some(crate::vcad_forging_data::lookup_or_derive(input.dn, od, wall, neck_len))
+        Some(crate::standards::data::vcad_forging_data::lookup_or_derive(input.dn, od, wall, neck_len))
     } else {
         None
     };
@@ -858,7 +856,7 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
     if let Some(fs) = forged_spec {
         params.insert(
             "standard".into(),
-            json!(crate::vcad_forging_data::FORGING_STD_CODE),
+            json!(crate::standards::data::vcad_forging_data::FORGING_STD_CODE),
         );
         params.insert("forged_neck".into(), json!(true));
         params.insert("forged_large_od_mm".into(), json!(fs.large_end_od_mm));

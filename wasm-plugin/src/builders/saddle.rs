@@ -841,7 +841,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         params.insert("standard".into(), json!("NB/T 47065.1-2018"));
         params.insert("standard_ref".into(), json!("NB/T 47065.1-2018"));
         params.insert("geometry_mass_kg".into(), json!(measured_mass_kg));
-        if let Some(vl) = crate::vcad_saddle_data::lookup_saddle_load(&saddle_type, di) {
+        if let Some(vl) = crate::standards::data::vcad_saddle_data::lookup_saddle_load(&saddle_type, di) {
             params.insert("model_key".into(), json!(vl.model_key));
             params.insert("bolt_spec".into(), json!(vl.bolt_spec));
             params.insert("allowable_load_kn".into(), json!(vl.allowable_load_kn));

@@ -492,7 +492,8 @@ pub struct TrunnionLugDims {
 /// HG/T 21574-2018 AX 型轴式吊耳（1t ~ 80t 共 12 档）。
 pub fn ax_trunnion_lug_dims(load_ton: f64) -> TrunnionLugDims {
     // (load_ton, pipe_od, pipe_thk, L, end_od, end_thk, pad_od, pad_thk)
-    const TABLE: &[(f64, f64, f64, f64, f64, f64, f64, f64)] = &[
+    type Row = (f64, f64, f64, f64, f64, f64, f64, f64);
+    const TABLE: &[Row] = &[
         (1.0, 60.0, 6.0, 120.0, 90.0, 8.0, 140.0, 8.0),
         (2.0, 76.0, 7.0, 130.0, 110.0, 10.0, 170.0, 10.0),
         (3.0, 89.0, 8.0, 140.0, 125.0, 10.0, 190.0, 10.0),
