@@ -12,8 +12,10 @@ use crate::topology::{self, Slot};
 
 #[derive(Debug, Clone)]
 pub struct ResolvedParent {
+    #[allow(dead_code)]
     pub id: String,
     pub kind: String,
+    pub component: String,
     pub body: Option<String>,
     pub slot: Slot,
     pub di_mm: f64,
@@ -93,6 +95,7 @@ pub fn resolve_parent(
     let resolved = ResolvedParent {
         id: comp.id.clone(),
         kind: comp.kind.clone(),
+        component: comp.component.clone(),
         body: comp
             .params
             .get("body")
@@ -243,6 +246,7 @@ mod tests {
         ResolvedParent {
             id: "head_1".into(),
             kind: kind.into(),
+            component: "HEAD_1".into(),
             body: Some("BODY".into()),
             slot: Slot {
                 id: "head_1".into(),

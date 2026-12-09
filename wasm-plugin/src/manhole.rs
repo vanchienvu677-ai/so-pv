@@ -73,7 +73,7 @@ fn ortho_basis(axis: [f64; 3]) -> ([f64; 3], [f64; 3]) {
     (u, v)
 }
 
-/// 在 (u, axis) 平面内加一块带销孔的耳板，厚度沿 v 方向。
+/// 在 (u, axis) 平面内加一块耳板，厚度沿 v 方向（不再预切放大 0.6 mm 的间隙孔，避免销轴与耳板间出现悬空空气隙导致单实体布尔报错）。
 #[allow(clippy::too_many_arguments)]
 fn add_hinge_lug(
     body: &str,
@@ -88,9 +88,6 @@ fn add_hinge_lug(
     y1: f64,
     v_center: f64,
     thickness: f64,
-    pin_u: f64,
-    pin_y: f64,
-    pin_r: f64,
 ) -> Result<(), PluginError> {
     let origin = [
         base[0] + v[0] * v_center,
@@ -126,26 +123,6 @@ fn add_hinge_lug(
             "targets": [body],
         }),
     )?;
-    let hole = [
-        base[0] + u[0] * pin_u + axis[0] * pin_y + v[0] * v_center,
-        base[1] + u[1] * pin_u + axis[1] * pin_y + v[1] * v_center,
-        base[2] + u[2] * pin_u + axis[2] * pin_y + v[2] * v_center,
-    ];
-    cmd(
-        "solid.cylinder",
-        json!({
-            "radius": pin_r,
-            "height": thickness + 20.0,
-            "base": [
-                hole[0] - v[0] * (thickness / 2.0 + 10.0),
-                hole[1] - v[1] * (thickness / 2.0 + 10.0),
-                hole[2] - v[2] * (thickness / 2.0 + 10.0),
-            ],
-            "axis": v,
-            "operation": "cut",
-            "targets": [body],
-        }),
-    )?;
     Ok(())
 }
 
@@ -173,90 +150,10 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         .as_deref()
         .unwrap_or("PN16")
         .to_string();
-    // 标准表覆盖范围校验：避免把 PN10 的 21518 或 DN250 的 21518 静默按别的表建模。
+    // 标准表覆盖范围校验：统一走 standards::spec 单一数据源。
     let std_u = std_name.to_ascii_uppercase();
-    let rat_u = rating.to_ascii_uppercase().replace(' ', "");
-    let (dn_ok, rating_ok) = if std_u.contains("21515") {
-        // HG/T 21515-2014 常压人孔：DN400/450/500/600，无压力等级（FF）。
-        (matches!(dn.round() as i64, 400 | 450 | 500 | 600), true)
-    } else if std_u.contains("21519") || std_u.contains("21522") {
-        // 板式平焊吊盖人孔：DN400~600，PN6。
-        (
-            matches!(dn.round() as i64, 400 | 450 | 500 | 600),
-            rat_u == "PN6",
-        )
-    } else if std_u.contains("21517") || std_u.contains("21520") {
-        // 带颈平焊（回转/垂直吊盖）：DN450~600，PN10/16。
-        (
-            matches!(dn.round() as i64, 450 | 500 | 600),
-            matches!(rat_u.as_str(), "PN10" | "PN16"),
-        )
-    } else if std_u.contains("21524") {
-        // 水平吊盖带颈对焊：DN450~600，PN16/25/40。
-        (
-            matches!(dn.round() as i64, 450 | 500 | 600),
-            matches!(rat_u.as_str(), "PN16" | "PN25" | "PN40"),
-        )
-    } else if std_u.contains("21518") {
-        let combo_ok = matches!(
-            (dn.round() as i64, rat_u.as_str()),
-            (450, "PN16")
-                | (500, "PN16")
-                | (600, "PN16")
-                | (450, "PN25")
-                | (500, "PN25")
-                | (500, "PN40")
-                | (600, "PN40")
-        );
-        (matches!(dn.round() as i64, 450 | 500 | 600), combo_ok)
-    } else if std_u.contains("21521") {
-        (
-            matches!(dn.round() as i64, 450 | 500 | 600),
-            matches!(rat_u.as_str(), "PN16" | "PN25" | "PN40"),
-        )
-    } else if std_u.contains("21516") {
-        (
-            matches!(dn.round() as i64, 400 | 450 | 500 | 600),
-            rat_u == "PN6",
-        )
-    } else if std_u.contains("21523") {
-        (
-            matches!(dn.round() as i64, 450 | 500 | 600),
-            matches!(rat_u.as_str(), "PN10" | "PN16"),
-        )
-    } else if std_u.contains("21529") || std_u.contains("21530") || std_u.contains("21531") {
-        (
-            crate::parts_ext_data::handhole_combo_ok(&std_name, dn, &rating),
-            true,
-        )
-    } else {
-        (true, true)
-    };
-    if !dn_ok {
-        return Err(invalid(
-            "dn",
-            format!("{std_name} 标准表不覆盖 DN{dn:.0}；请核对标准与公称直径"),
-        ));
-    }
-    if !rating_ok {
-        return Err(invalid(
-            "pressure_rating",
-            format!("{std_name} 标准表不覆盖 {rating}；请核对压力等级"),
-        ));
-    }
-    let mut mdims = catalog::manhole_dims(&std_name, dn, &rating);
-    if std_u.contains("21515") {
-        mdims.is_davit_hang = false;
-    } else if std_u.contains("21519") || std_u.contains("21522") {
-        // 板式平焊吊盖：法兰按 21516，吊柱/铰链按吊盖人孔配置。
-        mdims.is_davit_hang = true;
-        mdims.hinge_span_l_mm = 130.0;
-        mdims.hinge_pin_d_mm = 36.0;
-        mdims.davit_h3_mm = 210.0;
-    } else if std_u.contains("21517") {
-        // 回转盖带颈平焊：无吊柱，仅铰链。
-        mdims.is_davit_hang = false;
-    }
+    crate::standards::spec::validate_manhole_spec(&std_name, dn, &rating)?;
+    let mdims = catalog::manhole_dims(&std_name, dn, &rating);
     let od = mdims.pipe_od_mm;
     let std_neck = catalog::manhole_std_neck(&std_name, dn, &rating);
     let wall = input
@@ -331,6 +228,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         ],
         "人孔支持挂在筒节（shell）或封头（elliptical/spherical/dished/flat）上",
     )?;
+    let parent_component = parent.component.clone();
     let parent_body = parent.body.clone();
     let di = parent.di_mm;
     let t_parent = parent.thickness_mm;
@@ -407,13 +305,25 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         ]
     };
 
-    // 1) 人孔短节
+    // 1) 人孔短节（挂在筒节上时向壳体内侧预留曲率矢高+壁厚，消除大口径短节边缘月牙形悬空缝）
+    let neck_embed = if parent.kind == "shell" {
+        let r_out = di / 2.0 + t_parent;
+        let r_pipe = od / 2.0;
+        let sagitta = if r_out > r_pipe {
+            r_out - (r_out * r_out - r_pipe * r_pipe).sqrt()
+        } else {
+            0.0
+        };
+        sagitta + t_parent
+    } else {
+        t_parent
+    };
     cmd(
         "solid.cylinder",
         json!({
             "radius": od / 2.0,
-            "height": neck_h + 2.0,
-            "base": base_pt,
+            "height": neck_h + neck_embed + 2.0,
+            "base": pt_along(-neck_embed),
             "axis": axis,
             "operation": "new",
             "body_name": body,
@@ -443,8 +353,8 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             "solid.cylinder",
             json!({
                 "radius": od / 2.0 - wall,
-                "height": neck_h + 30.0,
-                "base": pt_along(-10.0),
+                "height": neck_h + neck_embed + 30.0,
+                "base": pt_along(-neck_embed - 10.0),
                 "axis": axis,
                 "operation": "cut",
                 "targets": [body],
@@ -659,7 +569,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         }
 
         // 5) 附属件：回转盖用人孔铰链耳板+销轴+提升臂；吊盖人孔用世界竖直吊柱+悬臂+吊环。
-        {
+        if with_davit {
             let flange_od = mdims.flange_od_mm;
             let cover_od = mdims.flange_od_mm;
             let flange_thk = mdims.flange_thk_mm;
@@ -675,7 +585,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             let v_gap = 1.0;
             let v_off = cover_lug_t / 2.0 + lug_t / 2.0 + v_gap;
 
-            // 法兰侧双耳板 + 盖板单耳板，三块板共用一根沿 v 的销轴。
+            // 法兰侧双耳板 + 盖板单耳板，三块板共用一根沿 v 的销轴（直接并集穿过耳板，保证单实体水密）。
             add_hinge_lug(
                 &body,
                 &format!("{body}_hinge_f0"),
@@ -686,9 +596,6 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 cover_mid + 22.0,
                 -v_off,
                 lug_t,
-                hinge_u,
-                cover_mid,
-                pin_r + 0.6,
             )?;
             add_hinge_lug(
                 &body,
@@ -700,9 +607,6 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 cover_mid + 22.0,
                 v_off,
                 lug_t,
-                hinge_u,
-                cover_mid,
-                pin_r + 0.6,
             )?;
             add_hinge_lug(
                 &body,
@@ -714,9 +618,6 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 cover_mid + 30.0,
                 0.0,
                 cover_lug_t,
-                hinge_u,
-                cover_mid,
-                pin_r + 0.6,
             )?;
 
             let pin_len = 2.0 * (v_off + lug_t / 2.0) + 3.0;
@@ -741,15 +642,16 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 }),
             )?;
 
-            // 盖板把手：支腿沿盖板法向，横杆沿 v；保留标准 U 形。
+            // 盖板把手：起于盖板外表面（cover_face - 2 mm 焊入搭接），杜绝把手埋入盖板内部。
+            let cover_face = cover_z + cover_thk;
             let handle_b = mdims.handle_b_mm.max(120.0);
             let handle_r = (cover_od / 2.0 * 0.62).max(0.0);
-            let handle_h = (cover_thk * 0.9).max(45.0);
+            let handle_h = 70.0;
             let leg_r = 8.0;
             let handle_base = [
-                base_pt[0] - u[0] * handle_r + axis[0] * cover_z,
-                base_pt[1] - u[1] * handle_r + axis[1] * cover_z,
-                base_pt[2] - u[2] * handle_r + axis[2] * cover_z,
+                base_pt[0] - u[0] * handle_r + axis[0] * (cover_face - 2.0),
+                base_pt[1] - u[1] * handle_r + axis[1] * (cover_face - 2.0),
+                base_pt[2] - u[2] * handle_r + axis[2] * (cover_face - 2.0),
             ];
             let mut handle_tools = Vec::new();
             for (j, vv) in [-handle_b / 2.0, handle_b / 2.0].iter().enumerate() {
@@ -805,7 +707,8 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             )?;
 
             if is_davit_hang {
-                // 吊盖：吊柱在世界 Z 方向竖直，不能沿人孔轴线横躺。
+                // 吊盖：吊柱起于盖板耳板/销轴中心（cover_mid），沿世界 +Z 竖直向上；
+                // 悬臂水平回伸至盖板中心线上方，吊耳起于盖板内部并向上与悬臂端点汇合，杜绝卧式侧装悬空。
                 let davit_h = if mdims.davit_h3_mm > 10.0 {
                     mdims.davit_h3_mm
                 } else {
@@ -813,9 +716,9 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 };
                 let post_r = (mdims.hinge_pin_d_mm * 0.75).max(10.0);
                 let post_pt = [
-                    base_pt[0] + u[0] * hinge_u,
-                    base_pt[1] + u[1] * hinge_u,
-                    base_pt[2] + u[2] * hinge_u,
+                    base_pt[0] + u[0] * hinge_u + axis[0] * cover_mid,
+                    base_pt[1] + u[1] * hinge_u + axis[1] * cover_mid,
+                    base_pt[2] + u[2] * hinge_u + axis[2] * cover_mid,
                 ];
                 let post_top_z = cover_world_z + davit_h;
                 let post_h = (post_top_z - post_pt[2]).max(120.0);
@@ -831,11 +734,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     }),
                 )?;
                 let arm_z = post_pt[2] + post_h;
-                let arm_base = [
-                    base_pt[0] + u[0] * hinge_u,
-                    base_pt[1] + u[1] * hinge_u,
-                    arm_z,
-                ];
+                let arm_base = [post_pt[0], post_pt[1], arm_z];
                 let arm_r = (post_r * 0.8).max(8.0);
                 cmd(
                     "solid.cylinder",
@@ -849,9 +748,9 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     }),
                 )?;
                 let eye_base = [
-                    base_pt[0] + axis[0] * (cover_z + cover_thk),
-                    base_pt[1] + axis[1] * (cover_z + cover_thk),
-                    base_pt[2] + axis[2] * (cover_z + cover_thk),
+                    base_pt[0] + axis[0] * cover_mid,
+                    base_pt[1] + axis[1] * cover_mid,
+                    base_pt[2] + axis[2] * cover_mid,
                 ];
                 let eye_h = (arm_z - eye_base[2]).max(40.0);
                 cmd(
@@ -865,68 +764,9 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                         "targets": [body],
                     }),
                 )?;
-            } else {
-                // 回转盖：提升臂位于盖板外侧平面内，从铰链销跨到盖板中心，端部带提升眼。
-                // 不能直接用世界 Z 作“高度”：侧向人孔轴为 Y 时会把臂埋进颈口。
-                // 提升臂必须越过紧固件（M30 螺母高约 26 mm），中心抬到盖面以上 55 mm，
-                // 臂半径 18 mm 时底面仍有约 11 mm 净空；铰链端另加立柱与销轴连接。
-                let arm_off = 55.0;
-                let cover_face = cover_z + cover_thk;
-                let arm_plane = [
-                    base_pt[0] + axis[0] * (cover_face + arm_off),
-                    base_pt[1] + axis[1] * (cover_face + arm_off),
-                    base_pt[2] + axis[2] * (cover_face + arm_off),
-                ];
-                let arm_base = [
-                    arm_plane[0] + u[0] * hinge_u,
-                    arm_plane[1] + u[1] * hinge_u,
-                    arm_plane[2] + u[2] * hinge_u,
-                ];
-                let arm_r = (pin_r * 0.75).max(8.0);
-                cmd(
-                    "solid.cylinder",
-                    json!({
-                        "radius": arm_r,
-                        "height": hinge_u,
-                        "base": arm_base,
-                        "axis": [-u[0], -u[1], -u[2]],
-                        "operation": "join",
-                        "targets": [body],
-                    }),
-                )?;
-                // 铰链端立柱：从销轴中面伸到提升臂平面，保证臂与铰链销连接。
-                cmd(
-                    "solid.cylinder",
-                    json!({
-                        "radius": (arm_r * 0.8).max(7.0),
-                        "height": cover_thk / 2.0 + arm_off,
-                        "base": [
-                            base_pt[0] + u[0] * hinge_u + axis[0] * cover_mid,
-                            base_pt[1] + u[1] * hinge_u + axis[1] * cover_mid,
-                            base_pt[2] + u[2] * hinge_u + axis[2] * cover_mid,
-                        ],
-                        "axis": axis,
-                        "operation": "join",
-                        "targets": [body],
-                    }),
-                )?;
-                let eye_base = [
-                    base_pt[0] + axis[0] * cover_face,
-                    base_pt[1] + axis[1] * cover_face,
-                    base_pt[2] + axis[2] * cover_face,
-                ];
-                cmd(
-                    "solid.cylinder",
-                    json!({
-                        "radius": (arm_r * 0.65).max(6.0),
-                        "height": arm_off,
-                        "base": eye_base,
-                        "axis": axis,
-                        "operation": "join",
-                        "targets": [body],
-                    }),
-                )?;
             }
+            // HG/T 21518-2014 等回转盖人孔通过法兰双耳板 + 盖板单耳板 + 销轴直接回转，
+            // 盖面仅设对侧外置 U 形把手，不生成非标跨盖悬空细杆。
         }
 
         cmd(
@@ -1003,18 +843,36 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         });
     }
 
-    let (revision, _) = store::commit_or_preview(&mut doc)?;
-    // 6) 提交成功后再对父壳体执行真实布尔开孔，避免 revision 冲突时不可逆破坏父壳体
+    let (mut revision, _) = store::commit_or_preview(&mut doc)?;
+    // 6) 提交成功后再切回父壳体组件执行真实布尔开孔（按插入式颈管外径 Øod 开孔，
+    // 覆盖壳体曲率矢高+壁厚，且避免 revision 冲突时不可逆破坏父壳体）
     if cut_opening && !preview {
         if let Some(ref pbody) = parent_body {
-            crate::reconcile::cut_parent_opening(json!({
-                "radius": od / 2.0 - wall,
-                "height": t_parent * 4.0 + 120.0,
-                "base": pt_along(-(t_parent * 2.0 + 60.0)),
-                "axis": axis,
-                "operation": "cut",
-                "targets": [pbody],
-            }))?;
+            let inward = (neck_embed + 40.0).min(di * 0.45);
+            let outward = 60.0;
+            let cut_feature = crate::reconcile::cut_parent_opening(
+                &parent_component,
+                Some(&comp_name),
+                json!({
+                    "radius": od / 2.0,
+                    "height": inward + outward,
+                    "base": pt_along(-inward),
+                    "axis": axis,
+                    "operation": "cut",
+                    "targets": [pbody],
+                }),
+            )?;
+            if let Some(feature) = cut_feature {
+                if let Some(att) = doc
+                    .assembly_mut()
+                    .attachments
+                    .iter_mut()
+                    .find(|att| att.id == id)
+                {
+                    att.params.insert("opening_feature".into(), json!(feature));
+                    revision = store::save(&mut doc)?;
+                }
+            }
         }
     }
     Ok(json!({

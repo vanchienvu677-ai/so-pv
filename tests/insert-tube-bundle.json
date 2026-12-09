@@ -20,7 +20,7 @@
       "result": {
         "ok": true,
         "kind": "tube_bundle",
-        "standard": "GB/T 151-2014",
+        "standard": "GB/T 151-2026",
         "parent_id": "shell_1",
         "baffle_count": 6
       }

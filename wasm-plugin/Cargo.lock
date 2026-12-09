@@ -114,6 +114,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pv-schema"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -175,6 +183,7 @@ dependencies = [
 name = "so-pv-wasm"
 version = "0.9.0"
 dependencies = [
+ "pv-schema",
  "serde",
  "serde_json",
  "wit-bindgen",

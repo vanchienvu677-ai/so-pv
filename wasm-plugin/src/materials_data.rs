@@ -5,7 +5,7 @@
 //! - 碳钢/低合金/低温/铬钼钢：7850 kg/m³；
 //! - 奥氏体 304/321：7930 kg/m³，316L/316/310S：7980 kg/m³，双相钢 2205/2507：7800 kg/m³；
 //! - 超级奥氏体 904L/254SMO：8000 kg/m³，钛 TA1/TA2/TA9/TA10：4510 kg/m³；
-//! - 镍基合金（625/825/C-276/400）：8140~8890 kg/m³，锆 R60702：6510，铜 T2：8900，铝 5083：2660；
+//! - 镍基合金（625/825/C-276/400）：8140~8890 kg/m³，锆 R60702：6510，铜 T2：8960，铝 5083：2660；
 //! - 钢衬衬里（PTFE/PFA/FEP/ETFE/PVDF/ECTFE、PO/PE/HDPE/UHMWPE/PP/PVC/CPVC、NR/IIR/CR/EPDM、
 //!   玻璃鳞片/搪玻璃/耐酸砖/石墨/耐磨陶瓷）含默认衬厚、密度、温度上限、负压适用性与通气检漏孔红线。
 
@@ -161,7 +161,7 @@ pub const MATERIALS: &[MaterialInfo] = &[
     MaterialInfo {
         grade: "06NI9DR",
         category: "9Ni深冷钢(-196℃)",
-        standard: "GB/T 713.3-2023",
+        standard: "GB/T 713.4-2023",
         density_kg_m3: 7850.0,
         host_material: "Steel",
         is_crmo: false,
@@ -169,7 +169,7 @@ pub const MATERIALS: &[MaterialInfo] = &[
     MaterialInfo {
         grade: "9NI",
         category: "9Ni深冷钢(-196℃)",
-        standard: "GB/T 713.3-2023",
+        standard: "GB/T 713.4-2023",
         density_kg_m3: 7850.0,
         host_material: "Steel",
         is_crmo: false,
@@ -268,7 +268,7 @@ pub const MATERIALS: &[MaterialInfo] = &[
         grade: "S34778",
         category: "铌稳定化耐热不锈钢",
         standard: "GB/T 713.7-2023",
-        density_kg_m3: 7980.0,
+        density_kg_m3: 7930.0,
         host_material: "Stainless Steel",
         is_crmo: false,
     },
@@ -316,7 +316,7 @@ pub const MATERIALS: &[MaterialInfo] = &[
     MaterialInfo {
         grade: "N08904",
         category: "超级奥氏体(904L)",
-        standard: "GB/T 24511-2017",
+        standard: "GB/T 713.7-2023",
         density_kg_m3: 8000.0,
         host_material: "Stainless Steel",
         is_crmo: false,
@@ -324,7 +324,7 @@ pub const MATERIALS: &[MaterialInfo] = &[
     MaterialInfo {
         grade: "904L",
         category: "超级奥氏体(904L)",
-        standard: "GB/T 24511-2017",
+        standard: "GB/T 713.7-2023",
         density_kg_m3: 8000.0,
         host_material: "Stainless Steel",
         is_crmo: false,
@@ -382,7 +382,7 @@ pub const MATERIALS: &[MaterialInfo] = &[
     MaterialInfo {
         grade: "N06625",
         category: "镍基合金(Inconel 625)",
-        standard: "NB/T 47056-2017",
+        standard: "ASTM B443",
         density_kg_m3: 8440.0,
         host_material: "Stainless Steel",
         is_crmo: false,
@@ -390,7 +390,7 @@ pub const MATERIALS: &[MaterialInfo] = &[
     MaterialInfo {
         grade: "N08825",
         category: "镍基合金(Incoloy 825)",
-        standard: "NB/T 47056-2017",
+        standard: "ASTM B424",
         density_kg_m3: 8140.0,
         host_material: "Stainless Steel",
         is_crmo: false,
@@ -398,7 +398,7 @@ pub const MATERIALS: &[MaterialInfo] = &[
     MaterialInfo {
         grade: "N10276",
         category: "哈氏合金(C-276)",
-        standard: "NB/T 47056-2017",
+        standard: "ASTM B575",
         density_kg_m3: 8890.0,
         host_material: "Stainless Steel",
         is_crmo: false,
@@ -406,7 +406,7 @@ pub const MATERIALS: &[MaterialInfo] = &[
     MaterialInfo {
         grade: "C-276",
         category: "哈氏合金(C-276)",
-        standard: "NB/T 47056-2017",
+        standard: "ASTM B575",
         density_kg_m3: 8890.0,
         host_material: "Stainless Steel",
         is_crmo: false,
@@ -414,8 +414,8 @@ pub const MATERIALS: &[MaterialInfo] = &[
     MaterialInfo {
         grade: "N04400",
         category: "蒙乃尔合金(Monel 400)",
-        standard: "NB/T 47056-2017",
-        density_kg_m3: 8800.0,
+        standard: "ASTM B127",
+        density_kg_m3: 8830.0,
         host_material: "Stainless Steel",
         is_crmo: false,
     },
@@ -423,7 +423,7 @@ pub const MATERIALS: &[MaterialInfo] = &[
     MaterialInfo {
         grade: "R60702",
         category: "工业纯锆(Zr702)",
-        standard: "NB/T 47011-2010",
+        standard: "GB/T 21183-2017",
         density_kg_m3: 6510.0,
         host_material: "Titanium",
         is_crmo: false,
@@ -432,7 +432,7 @@ pub const MATERIALS: &[MaterialInfo] = &[
         grade: "T2",
         category: "紫铜",
         standard: "GB/T 2040-2017",
-        density_kg_m3: 8900.0,
+        density_kg_m3: 8960.0,
         host_material: "Copper",
         is_crmo: false,
     },
@@ -447,7 +447,7 @@ pub const MATERIALS: &[MaterialInfo] = &[
     MaterialInfo {
         grade: "5083",
         category: "防锈铝合金",
-        standard: "GB/T 3880-2012",
+        standard: "GB/T 3880.2-2023",
         density_kg_m3: 2660.0,
         host_material: "Aluminum",
         is_crmo: false,
@@ -455,7 +455,7 @@ pub const MATERIALS: &[MaterialInfo] = &[
     MaterialInfo {
         grade: "3003",
         category: "防锈铝合金",
-        standard: "GB/T 3880-2012",
+        standard: "GB/T 3880.2-2023",
         density_kg_m3: 2730.0,
         host_material: "Aluminum",
         is_crmo: false,
@@ -467,7 +467,7 @@ pub const LININGS: &[LiningSpec] = &[
     LiningSpec {
         code: "PTFE",
         name_cn: "聚四氟乙烯(F4)",
-        standard: "HG/T 20538-2016",
+        standard: "HG/T 4088-2024",
         default_thickness_mm: 3.0,
         density_kg_m3: 2180.0,
         max_temp_c: 180.0,
@@ -477,7 +477,7 @@ pub const LININGS: &[LiningSpec] = &[
     LiningSpec {
         code: "PFA",
         name_cn: "可熔性聚四氟乙烯",
-        standard: "HG/T 20538-2016",
+        standard: "HG/T 4088-2024",
         default_thickness_mm: 3.0,
         density_kg_m3: 2150.0,
         max_temp_c: 200.0,
@@ -487,7 +487,7 @@ pub const LININGS: &[LiningSpec] = &[
     LiningSpec {
         code: "FEP",
         name_cn: "聚全氟乙丙烯(F46)",
-        standard: "HG/T 20538-2016",
+        standard: "HG/T 4088-2024",
         default_thickness_mm: 2.5,
         density_kg_m3: 2150.0,
         max_temp_c: 150.0,
@@ -497,7 +497,7 @@ pub const LININGS: &[LiningSpec] = &[
     LiningSpec {
         code: "ETFE",
         name_cn: "乙烯-四氟乙烯(F40)",
-        standard: "HG/T 20538-2016",
+        standard: "HG/T 4088-2024",
         default_thickness_mm: 2.5,
         density_kg_m3: 1720.0,
         max_temp_c: 150.0,
@@ -507,7 +507,7 @@ pub const LININGS: &[LiningSpec] = &[
     LiningSpec {
         code: "PVDF",
         name_cn: "聚偏氟乙烯(F2)",
-        standard: "HG/T 20538-2016",
+        standard: "HG/T 4088-2024",
         default_thickness_mm: 3.0,
         density_kg_m3: 1780.0,
         max_temp_c: 120.0,
@@ -517,7 +517,7 @@ pub const LININGS: &[LiningSpec] = &[
     LiningSpec {
         code: "ECTFE",
         name_cn: "哈拉(F30)",
-        standard: "HG/T 20538-2016",
+        standard: "HG/T 4088-2024",
         default_thickness_mm: 2.0,
         density_kg_m3: 1680.0,
         max_temp_c: 140.0,
@@ -528,7 +528,7 @@ pub const LININGS: &[LiningSpec] = &[
     LiningSpec {
         code: "PO",
         name_cn: "改性聚烯烃滚塑衬里",
-        standard: "HG/T 20538-2016",
+        standard: "HG/T 4088-2024",
         default_thickness_mm: 16.0,
         density_kg_m3: 930.0,
         max_temp_c: 95.0,
@@ -538,7 +538,7 @@ pub const LININGS: &[LiningSpec] = &[
     LiningSpec {
         code: "HDPE",
         name_cn: "高密度聚乙烯衬里",
-        standard: "HG/T 20538-2016",
+        standard: "HG/T 4088-2024",
         default_thickness_mm: 14.0,
         density_kg_m3: 950.0,
         max_temp_c: 80.0,
@@ -548,7 +548,7 @@ pub const LININGS: &[LiningSpec] = &[
     LiningSpec {
         code: "UHMWPE",
         name_cn: "超高分子量聚乙烯耐磨衬里",
-        standard: "HG/T 20538-2016",
+        standard: "HG/T 4088-2024",
         default_thickness_mm: 12.0,
         density_kg_m3: 935.0,
         max_temp_c: 80.0,
@@ -558,7 +558,7 @@ pub const LININGS: &[LiningSpec] = &[
     LiningSpec {
         code: "PP",
         name_cn: "聚丙烯/PPH板衬",
-        standard: "HG/T 20538-2016",
+        standard: "HG/T 4088-2024",
         default_thickness_mm: 6.0,
         density_kg_m3: 910.0,
         max_temp_c: 100.0,
@@ -568,7 +568,7 @@ pub const LININGS: &[LiningSpec] = &[
     LiningSpec {
         code: "PVC",
         name_cn: "硬聚氯乙烯板衬",
-        standard: "HG/T 20538-2016",
+        standard: "HG/T 4088-2024",
         default_thickness_mm: 5.0,
         density_kg_m3: 1420.0,
         max_temp_c: 60.0,
@@ -578,7 +578,7 @@ pub const LININGS: &[LiningSpec] = &[
     LiningSpec {
         code: "CPVC",
         name_cn: "氯化聚氯乙烯板衬",
-        standard: "HG/T 20538-2016",
+        standard: "HG/T 4088-2024",
         default_thickness_mm: 5.0,
         density_kg_m3: 1550.0,
         max_temp_c: 90.0,
@@ -630,7 +630,7 @@ pub const LININGS: &[LiningSpec] = &[
     LiningSpec {
         code: "GLASS_FLAKE",
         name_cn: "乙烯基玻璃鳞片衬里",
-        standard: "HG/T 20538-2016",
+        standard: "HG/T 3797-2006",
         default_thickness_mm: 2.0,
         density_kg_m3: 1450.0,
         max_temp_c: 120.0,
@@ -640,7 +640,7 @@ pub const LININGS: &[LiningSpec] = &[
     LiningSpec {
         code: "GLASS",
         name_cn: "搪玻璃瓷层",
-        standard: "GB/T 25025-2018",
+        standard: "GB/T 25025-2025",
         default_thickness_mm: 1.4,
         density_kg_m3: 2500.0,
         max_temp_c: 200.0,
@@ -660,7 +660,7 @@ pub const LININGS: &[LiningSpec] = &[
     LiningSpec {
         code: "GRAPHITE",
         name_cn: "不透性石墨板衬里",
-        standard: "GB/T 21432-2015",
+        standard: "GB/T 21432-2021",
         default_thickness_mm: 30.0,
         density_kg_m3: 1850.0,
         max_temp_c: 170.0,

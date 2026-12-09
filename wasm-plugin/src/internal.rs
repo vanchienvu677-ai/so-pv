@@ -174,7 +174,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     cmd("sketch.create", json!({ "plane": "YZ", "name": sk_dm }))?;
                     cmd(
                         "sketch.insert_dxf",
-                        json!({ "sketch": sk_dm, "text": dxf, "units": "mm" }),
+                        json!({ "sketch": sk_dm, "text": dxf, "units": "mm", "fixed": true }),
                     )?;
                     cmd(
                         "solid.extrude",
@@ -228,7 +228,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             if !preview {
                 // 4 根焊至筒体内壁的圆钢支撑腿（单张 DXF 一次挤出，3 次调用）
                 let tang = [0.0, d[2], -d[1]];
-                let leg_off = (plate_d * 0.36).max(30.0);
+                let leg_off = (plate_d * 0.28).min(plate_d * 0.5 - 12.0).max(16.0);
                 let mut leg_dxf = String::new();
                 for &(lx, ly) in &[
                     (-leg_off, -leg_off),
@@ -255,7 +255,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 )?;
                 cmd(
                     "sketch.insert_dxf",
-                    json!({ "sketch": sk_leg, "text": dxf, "units": "mm" }),
+                    json!({ "sketch": sk_leg, "text": dxf, "units": "mm", "fixed": true }),
                 )?;
                 cmd(
                     "solid.extrude",
@@ -268,10 +268,10 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     }),
                 )?;
             }
-            params.insert("standard".into(), json!("GB/T 151-2014"));
+            params.insert("standard".into(), json!("GB/T 151-2026"));
             params.insert("diameter_mm".into(), json!(plate_d));
             params.insert("thickness_mm".into(), json!(thk));
-            (cname, bname, format!("GB/T 151-2014 防冲板 Ø{plate_d:.0}×δ{thk:.0}"))
+            (cname, bname, format!("GB/T 151-2026 防冲板 Ø{plate_d:.0}×δ{thk:.0}"))
         }
         "vortex_breaker" => {
             // 出料口内侧十字防涡板：两块正交立板 + 中心导流柱。
@@ -287,14 +287,18 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             let axial = [1.0, 0.0, 0.0];
             let tang = [0.0, d_out[2], -d_out[1]];
             let p0 = [x_abs, d_out[1] * r_shell, d_out[2] * r_shell];
-            let blade_pts = vec![
-                [-span / 2.0, 0.0],
-                [span / 2.0, 0.0],
-                [span / 2.0, h],
-                [-span / 2.0, h],
-            ];
+            let half_s = (span * 0.5).min(r_shell * 0.98);
+            let sag = r_shell - (r_shell * r_shell - half_s * half_s).max(0.0).sqrt();
             let mut first = true;
             for (bi, (x_dir, y_dir)) in [(axial, n_in), (tang, n_in)].iter().enumerate() {
+                let y0 = if bi == 1 { sag } else { 0.0 };
+                let y_end = h.max(y0 + 10.0);
+                let blade_pts = vec![
+                    [-span / 2.0, y0],
+                    [span / 2.0, y0],
+                    [span / 2.0, y_end],
+                    [-span / 2.0, y_end],
+                ];
                 let sk = format!("Sk_Vortex{bi}_{_cid}");
                 cmd(
                     "sketch.create",
@@ -309,7 +313,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 )?;
                 cmd(
                     "sketch.line",
-                    json!({ "points": blade_pts.clone(), "closed": true }),
+                    json!({ "points": blade_pts, "closed": true }),
                 )?;
                 let mut args = json!({
                     "sketch": sk,
@@ -411,7 +415,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     cmd("sketch.create", json!({ "plane": "YZ", "name": sk_g }))?;
                     cmd(
                         "sketch.insert_dxf",
-                        json!({ "sketch": sk_g, "text": dxf, "units": "mm" }),
+                        json!({ "sketch": sk_g, "text": dxf, "units": "mm", "fixed": true }),
                     )?;
                     cmd(
                         "solid.extrude",
@@ -585,7 +589,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     cmd("sketch.create", json!({ "plane": "YZ", "name": sk_d }))?;
                     cmd(
                         "sketch.insert_dxf",
-                        json!({ "sketch": sk_d, "text": dxf, "units": "mm" }),
+                        json!({ "sketch": sk_d, "text": dxf, "units": "mm", "fixed": true }),
                     )?;
                     cmd(
                         "solid.extrude",
@@ -666,7 +670,25 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                         "targets": [riser0],
                     }),
                 )?;
-                // 顶部防雨/遮液帽
+                // 顶部防雨/遮液帽 + 2 根支撑立柱，先合并为单一连通实体再环形阵列，消除悬空缝隙
+                let post_r = (thk * 0.6).max(4.0);
+                let post_z = (r_riser - thk * 0.5).max(post_r + 2.0);
+                let mut r0_parts = Vec::with_capacity(3);
+                for (pi, sgn) in [-1.0_f64, 1.0].iter().enumerate() {
+                    let pb = format!("{bname}_p{pi}");
+                    cmd(
+                        "solid.cylinder",
+                        json!({
+                            "radius": post_r,
+                            "height": h * 0.09,
+                            "base": [x_abs + h * 0.34, r_ring, sgn * post_z],
+                            "axis": [1.0, 0.0, 0.0],
+                            "operation": "new",
+                            "body_name": pb,
+                        }),
+                    )?;
+                    r0_parts.push(pb);
+                }
                 let cap0 = format!("{bname}_cap0");
                 cmd(
                     "solid.cylinder",
@@ -679,11 +701,21 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                         "body_name": cap0,
                     }),
                 )?;
-                let mut tools = vec![riser0.clone(), cap0.clone()];
+                r0_parts.push(cap0);
+                let _ = cmd(
+                    "solid.combine",
+                    json!({
+                        "target": riser0,
+                        "tools": r0_parts,
+                        "operation": "join",
+                        "keep_tools": false,
+                    }),
+                );
+                let mut tools = vec![riser0.clone()];
                 if let Ok(rep) = cmd(
                     "solid.pattern.circular",
                     json!({
-                        "bodies": [riser0, cap0],
+                        "bodies": [riser0],
                         "axis": { "origin": [0.0, 0.0, 0.0], "dir": [1.0, 0.0, 0.0] },
                         "count": 6,
                         "angle": "360 deg",
@@ -716,7 +748,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             (cname, bname, format!("受液盘 Ø{d_col:.0}×H{h:.0}"))
         }
         "lining" => {
-            // HG/T 20538-2016 / HG/T 20677-2013 钢衬防腐内衬层 + 可选壳体 Φ6 检漏/排气孔及检漏短管
+            // HG/T 4088-2024 / HG/T 20677-2013 钢衬防腐内衬层 + 可选壳体 Φ6 检漏/排气孔及检漏短管
             let raw_lin = input
                 .lining_material
                 .as_deref()
@@ -777,10 +809,10 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     "targets": [bname],
                 }),
             )?;
-            // 可选壳体 Φ6 通气检漏孔短管（HG/T 20538-2016，布置在筒体外壁）
+            // 可选壳体 Φ6 通气检漏孔短管（HG/T 4088-2024，布置在筒体外壁）
             if !preview && with_vent {
                 let vd = radial_dir(input.angle_deg);
-                let r_shell_out = di * 0.5 + t_shell;
+                let r_lin_out = di * 0.5;
                 let boss_b = format!("{bname}_vent");
                 let boss_r = 9.0;
                 let boss_h = 30.0;
@@ -789,8 +821,8 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     "solid.cylinder",
                     json!({
                         "radius": boss_r,
-                        "height": boss_h,
-                        "base": [vent_x, vd[1] * (r_shell_out - 2.0), vd[2] * (r_shell_out - 2.0)],
+                        "height": t_shell + boss_h + 1.0,
+                        "base": [vent_x, vd[1] * (r_lin_out - 1.0), vd[2] * (r_lin_out - 1.0)],
                         "axis": vd,
                         "operation": "new",
                         "body_name": boss_b,
@@ -800,8 +832,8 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     "solid.cylinder",
                     json!({
                         "radius": 3.0,
-                        "height": boss_h + 16.0,
-                        "base": [vent_x, vd[1] * (r_shell_out - 8.0), vd[2] * (r_shell_out - 8.0)],
+                        "height": t_shell + boss_h + 10.0,
+                        "base": [vent_x, vd[1] * (r_lin_out - 4.0), vd[2] * (r_lin_out - 4.0)],
                         "axis": vd,
                         "operation": "cut",
                         "targets": [boss_b],

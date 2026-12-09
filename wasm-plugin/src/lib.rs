@@ -17,10 +17,13 @@ wit_bindgen::generate!({
 mod accessory;
 mod adopt;
 mod batch_nozzle;
+mod builders;
 mod catalog;
 mod coil;
 mod cone;
+mod core;
 mod dialog;
+mod dialogs;
 mod error;
 mod export;
 mod fittings_safety_data;
@@ -36,10 +39,13 @@ mod panel;
 mod parent_resolve;
 mod parts_ext_data;
 mod process_rules_data;
+mod query;
 mod reconcile;
 mod repad;
+mod reports;
 mod saddle;
 mod schema;
+mod standards;
 mod stiffener;
 mod store;
 mod strength;
@@ -245,9 +251,10 @@ impl Guest for SoPv {
                 let (found, form_opened) = panel::inspect_with_options(&target_row, open_form)?;
                 json!({ "ok": true, "found": found, "form_opened": form_opened })
             }
-            // 工作区进入钩子仅有 1,000,000 fuel / 1s 预算，走 refresh_fast 跳过 B-Rep 实测。
+            // 工作区进入钩子仅有 1,000,000 fuel / 1s 预算，走超轻量 refresh_workspace_enter
+            // 跳过 component.list、干涉分析、强度计算与全树重建，避免大设备切工作区超预算。
             "pv-ws-enter" => {
-                panel::refresh_fast()?;
+                panel::refresh_workspace_enter()?;
                 json!({ "ok": true })
             }
             "pv-adopt" => adopt::scan()?,
@@ -329,7 +336,12 @@ impl Guest for SoPv {
                     | "pv-sync"
             )
         {
-            if let Err(e) = panel::refresh() {
+            let refresh_res = if entry == "pv-wizard-horizontal-tank" {
+                panel::refresh_fast()
+            } else {
+                panel::refresh()
+            };
+            if let Err(e) = refresh_res {
                 log::log(Level::Warn, &format!("面板刷新失败：{e:?}"));
             }
         }

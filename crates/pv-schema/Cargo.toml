@@ -1,0 +1,9 @@
+[package]
+name = "pv-schema"
+version = "0.1.0"
+edition = "2021"
+description = "so-pv 与 so-pv-export 共享的压力容器 Schema v2 纯 Rust 数据模型"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

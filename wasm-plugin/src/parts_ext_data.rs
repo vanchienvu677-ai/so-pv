@@ -6,6 +6,7 @@
 //! - `NB/T 47065.5-2018` 刚性环支座（A/B 型关键档位，数据与 `huyang-pv/rigid_ring.rs` 核对一致）
 //! - `HG/T 21574-2018` AX 型轴式吊耳（1t ~ 80t 共 12 档）
 
+#[cfg(test)]
 use std::f64::consts::PI;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -86,114 +87,44 @@ pub fn handhole_dims(standard: &str, dn: f64, rating: &str) -> HandholeDims {
     if std_u.contains("21531") {
         // HG/T 21531-2014 带颈对焊法兰手孔（PN25 / PN40 / PN63）。
         if rat_u.contains("63") {
-            return match snap_dn as u32 {
-                250 => hh!(
-                    "HG/T 21531-2014",
-                    250.0,
-                    "PN63",
-                    273.0,
-                    8.0,
-                    425.0,
-                    32.0,
-                    30.0,
-                    370.0,
-                    32.0,
-                    12,
-                    27.0,
-                    140.0,
-                    210.0,
-                    98.0
-                ),
-                200 => hh!(
-                    "HG/T 21531-2014",
-                    200.0,
-                    "PN63",
-                    219.1,
-                    7.0,
-                    375.0,
-                    34.0,
-                    32.0,
-                    320.0,
-                    30.0,
-                    12,
-                    27.0,
-                    140.0,
-                    195.0,
-                    96.0
-                ),
-                _ => hh!(
-                    "HG/T 21531-2014",
-                    150.0,
-                    "PN63",
-                    159.0,
-                    9.0,
-                    345.0,
-                    36.0,
-                    34.0,
-                    280.0,
-                    36.0,
-                    8,
-                    30.0,
-                    155.0,
-                    200.0,
-                    102.0
-                ),
-            };
+            // HG/T 21531-2014 PN63 仅覆盖 DN150（M30 螺栓孔 Φ33）
+            return hh!(
+                "HG/T 21531-2014",
+                150.0,
+                "PN63",
+                159.0,
+                9.0,
+                345.0,
+                36.0,
+                34.0,
+                280.0,
+                33.0,
+                8,
+                30.0,
+                155.0,
+                200.0,
+                102.0
+            );
         }
         if rat_u.contains("40") {
-            return match snap_dn as u32 {
-                250 => hh!(
-                    "HG/T 21531-2014",
-                    250.0,
-                    "PN40",
-                    273.0,
-                    8.0,
-                    425.0,
-                    32.0,
-                    30.0,
-                    370.0,
-                    32.0,
-                    12,
-                    27.0,
-                    140.0,
-                    210.0,
-                    98.0
-                ),
-                200 => hh!(
-                    "HG/T 21531-2014",
-                    200.0,
-                    "PN40",
-                    219.1,
-                    6.5,
-                    360.0,
-                    30.0,
-                    28.0,
-                    310.0,
-                    26.0,
-                    12,
-                    24.0,
-                    125.0,
-                    195.0,
-                    96.0
-                ),
-                _ => hh!(
-                    "HG/T 21531-2014",
-                    150.0,
-                    "PN40",
-                    159.0,
-                    7.0,
-                    300.0,
-                    28.0,
-                    26.0,
-                    250.0,
-                    28.0,
-                    8,
-                    24.0,
-                    125.0,
-                    190.0,
-                    94.0
-                ),
-            };
+            // HG/T 21531-2014 PN40 仅覆盖 DN150（M24 螺栓孔 Φ26）
+            return hh!(
+                "HG/T 21531-2014",
+                150.0,
+                "PN40",
+                159.0,
+                7.0,
+                300.0,
+                28.0,
+                26.0,
+                250.0,
+                26.0,
+                8,
+                24.0,
+                125.0,
+                190.0,
+                94.0
+            );
         }
         return match snap_dn as u32 {
             250 => hh!(
@@ -206,7 +137,7 @@ pub fn handhole_dims(standard: &str, dn: f64, rating: &str) -> HandholeDims {
                 32.0,
                 30.0,
                 370.0,
-                32.0,
+                30.0,
                 12,
                 27.0,
                 140.0,
@@ -240,7 +171,7 @@ pub fn handhole_dims(standard: &str, dn: f64, rating: &str) -> HandholeDims {
                 28.0,
                 26.0,
                 250.0,
-                28.0,
+                26.0,
                 8,
                 24.0,
                 125.0,
@@ -264,7 +195,7 @@ pub fn handhole_dims(standard: &str, dn: f64, rating: &str) -> HandholeDims {
                     26.0,
                     24.0,
                     350.0,
-                    26.0,
+                    22.0,
                     12,
                     20.0,
                     110.0,
@@ -374,7 +305,7 @@ pub fn handhole_dims(standard: &str, dn: f64, rating: &str) -> HandholeDims {
             24.0,
             20.0,
             335.0,
-            22.0,
+            18.0,
             12,
             16.0,
             95.0,
@@ -418,30 +349,22 @@ pub fn handhole_dims(standard: &str, dn: f64, rating: &str) -> HandholeDims {
     }
 }
 
-/// GB/T 25198-2023 封头推荐直边高度 h2（mm）。
-pub fn recommended_straight_flange_mm(head_type: &str, nominal_thickness_mm: f64) -> f64 {
+/// GB/T 25198-2023 封头推荐直边高度 h2（mm），按公称直径 DN 分档（DN≤2000 取 25 mm，DN>2000 取 40 mm；球冠/半球封头无直边）。
+#[cfg(test)]
+pub fn recommended_straight_flange_mm(head_type: &str, diameter_mm: f64) -> f64 {
     match head_type.trim().to_ascii_uppercase().as_str() {
-        "EHS" | "SPHERICAL" => 25.0,
-        "THA" | "THB" | "DISHED" => {
-            if nominal_thickness_mm > 16.0 {
-                40.0
-            } else {
-                25.0
-            }
-        }
+        "SDH" | "HHA" | "EHS" | "SPHERICAL" => 0.0,
         _ => {
-            // EHA / EHB 2:1 标准椭圆封头按壁厚分档
-            if nominal_thickness_mm <= 10.0 {
+            if diameter_mm <= 2000.0 {
                 25.0
-            } else if nominal_thickness_mm <= 26.0 {
-                40.0
             } else {
-                50.0
+                40.0
             }
         }
     }
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EhaRefRow {
     pub dn: f64,
@@ -452,6 +375,7 @@ pub struct EhaRefRow {
 }
 
 /// GB/T 25198-2023 2:1 EHA 椭圆封头标准公称直径参考表（DN300~DN5000，共 29 档）。
+#[cfg(test)]
 pub fn eha_ref_row(dn: f64) -> Option<EhaRefRow> {
     const DNS: &[f64] = &[
         300.0, 350.0, 400.0, 450.0, 500.0, 600.0, 700.0, 800.0, 900.0, 1000.0, 1100.0, 1200.0,
@@ -608,8 +532,9 @@ mod tests {
         assert_eq!(hh.flange_od_mm, 340.0);
         assert_eq!(hh.bolt_count, 12);
 
-        assert_eq!(recommended_straight_flange_mm("EHA", 14.0), 40.0);
-        assert_eq!(recommended_straight_flange_mm("EHA", 30.0), 50.0);
+        assert_eq!(recommended_straight_flange_mm("EHA", 1200.0), 25.0);
+        assert_eq!(recommended_straight_flange_mm("EHA", 2400.0), 40.0);
+        assert_eq!(recommended_straight_flange_mm("HHA", 2400.0), 0.0);
         let eha = eha_ref_row(2400.0).unwrap();
         assert_eq!(eha.hi_mm, 600.0);
         assert!(eha.inner_volume_m3 > 1.9);

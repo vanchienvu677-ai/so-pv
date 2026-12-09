@@ -666,13 +666,13 @@ fn spec_of(kind: &str, params: &serde_json::Map<String, serde_json::Value>) -> S
         "breather_valve" => format!("SY/T 0511.1-2010 DN{:.0}", g("dn").unwrap_or(100.0)),
         "flame_arrestor" => format!("GB/T 13347-2010 DN{:.0}", g("dn").unwrap_or(100.0)),
         "platform" => format!(
-            "GB 4053.3-2009 W={:.0} {:.0}° ({:.2}m²)",
+            "GB 4053.3-2025 W={:.0} {:.0}° ({:.2}m²)",
             g("platform_width_mm").unwrap_or(800.0),
             g("platform_arc_deg").unwrap_or(180.0),
             g("platform_area_m2").unwrap_or(0.0)
         ),
         "ladder" => format!(
-            "GB 4053.1-2009 L={:.0}{}",
+            "GB 4053.1-2025 L={:.0}{}",
             g("ladder_length_mm").unwrap_or(3600.0),
             if params.get("with_cage").and_then(|v| v.as_bool()) == Some(true) {
                 " 含护笼"
@@ -1067,8 +1067,81 @@ pub fn refresh() -> Result<(), PluginError> {
     refresh_inner(true)
 }
 
+/// 工作区 `on_enter` 钩子专用超轻量刷新：严格控制在 SolidCraft 1,000,000 fuel / 1s 预算内。
+/// 不调用 `component.list`、`inspect.measure`、`interference::analyze` 或 `strength::evaluate`，
+/// 仅读取已存文档写入汇总卡片与状态提示；完整结构树与凭证由工具栏「刷新」或建模提交后加载。
+pub fn refresh_workspace_enter() -> Result<(), PluginError> {
+    let snap = store::load()?;
+    ui::clear_data(PANEL_ID)?;
+    let Some(doc) = snap.document else {
+        let data = vec![
+            text("/summary/vessel_tag".into(), "—"),
+            text("/summary/design_code".into(), "GB/T 150-2024"),
+            int("/summary/main_count".into(), 0),
+            int("/summary/attach_count".into(), 0),
+            int("/summary/weld_count".into(), 0),
+            int("/summary/data_revision".into(), 0),
+            text(
+                "/status/message".into(),
+                "已进入压力容器工作区 · 点「初始化」或「刷新」加载设备结构树",
+            ),
+        ];
+        ui::set_data(PANEL_ID, &data)?;
+        return Ok(());
+    };
+    let assembly = doc.assembly();
+    let main_cnt = assembly
+        .map(|a| a.main_components.len() as u64)
+        .unwrap_or(0);
+    let attach_cnt = assembly.map(|a| a.attachments.len() as u64).unwrap_or(0);
+    let weld_cnt = assembly.map(|a| a.welds.len() as u64).unwrap_or(0);
+    let vessel_tag = if doc.tech_spec.vessel_tag.trim().is_empty() {
+        "未设位号"
+    } else {
+        doc.tech_spec.vessel_tag.as_str()
+    };
+    let mut data = vec![
+        text("/summary/vessel_tag".into(), vessel_tag),
+        text(
+            "/summary/design_code".into(),
+            doc.tech_spec.design_code.clone(),
+        ),
+        int("/summary/main_count".into(), main_cnt),
+        int("/summary/attach_count".into(), attach_cnt),
+        int("/summary/weld_count".into(), weld_cnt),
+        int("/summary/data_revision".into(), doc.data_revision),
+    ];
+    if let Some(a) = assembly {
+        data.push(text("/tree/0/id".into(), a.id.clone()));
+        data.push(text("/tree/0/label".into(), a.name.clone()));
+        data.push(text(
+            "/tree/0/type".into(),
+            if a.orientation.eq_ignore_ascii_case("vertical") {
+                "立式装配"
+            } else {
+                "卧式装配"
+            },
+        ));
+        data.push(text(
+            "/tree/0/spec".into(),
+            format!("{main_cnt} 主件 · {attach_cnt} 附属件"),
+        ));
+        data.push(text("/tree/0/status".into(), "点「刷新」展开"));
+        data.push(int("/tree/0/indent".into(), 0));
+    }
+    data.push(text(
+        "/status/message".into(),
+        format!(
+            "已进入压力容器工作区（{} · {main_cnt} 主件 / {attach_cnt} 附属件）· 点工具栏「刷新」核验 B-Rep 几何与强度/干涉",
+            doc.tech_spec.vessel_name
+        ),
+    ));
+    ui::set_data(PANEL_ID, &data)?;
+    Ok(())
+}
+
 /// 快速刷新面板（跳过 `inspect.measure`，仅用参数化 `mass.rs` 估算）。
-/// 专供工作区 `on_enter` 钩子使用，确保严格落在 SolidCraft 1,000,000 fuel / 1s 预算内。
+/// 专供卧式储罐向导等批量提交后的快速刷新使用。
 pub fn refresh_fast() -> Result<(), PluginError> {
     refresh_inner(false)
 }

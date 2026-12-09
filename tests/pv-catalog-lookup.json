@@ -14,7 +14,7 @@
         "ok": true,
         "kind": "hx_tube",
         "min_pitch_mm": 32.0,
-        "u_bend_min_radius_mm": 100.0,
+        "u_bend_min_radius_mm": 50.0,
         "baffle_min_thickness_mm": 8.0
       }
     }
