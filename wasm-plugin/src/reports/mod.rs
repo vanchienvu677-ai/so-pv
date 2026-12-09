@@ -91,4 +91,31 @@ mod tests {
         assert!((row["outer_arc_mm"].as_f64().unwrap() - 1586.5).abs() < 0.2);
         assert!((row["inner_arc_mm"].as_f64().unwrap() - 1570.8).abs() < 0.2);
     }
+
+    #[test]
+    fn bom_uses_large_diameter_for_cone_spec() {
+        let mut doc = sample_doc();
+        doc.assembly_mut().main_components.push(MainComponent {
+            id: "cone_1".into(),
+            kind: "cone".into(),
+            component: "CONE_1".into(),
+            params: json!({
+                "diameter_basis": "ID",
+                "large_diameter_mm": 2500.0,
+                "small_diameter_mm": 1500.0,
+                "nominal_thickness_mm": 14.0,
+                "length_mm": 931.0,
+                "is_knuckled": false,
+                "material": "Q345R"
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: Map::new(),
+        });
+        let bom = build_bom(&doc, false);
+        let csv = bom["csv"].as_str().unwrap();
+        assert!(csv.contains("DN2500×14"), "锥段 BOM 规格应含 DN2500×14，实得：{csv}");
+        assert!(!csv.contains("DN0×14"), "锥段 BOM 规格不应再出现 DN0");
+    }
 }

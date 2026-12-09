@@ -164,6 +164,7 @@ pub fn evaluate(doc: &Document) -> StrengthReport {
         let d = c
             .params
             .get("diameter_mm")
+            .or_else(|| c.params.get("large_diameter_mm"))
             .and_then(|v| v.as_f64())
             .unwrap_or(0.0);
         let tn = c
@@ -572,5 +573,53 @@ mod tests {
         assert!(r.findings.iter().any(|f| f.kind == "flange_under_rated"));
         assert!(r.findings.iter().any(|f| f.kind == "vessel_flange_under_rated"));
         assert!(r.findings.iter().any(|f| f.kind == "nozzle_needs_repad"));
+    }
+
+    #[test]
+    fn evaluates_cone_using_large_diameter_without_diameter_mm() {
+        let mut doc = Document::default();
+        doc.tech_spec.chambers.push(Chamber {
+            id: "ch_1".into(),
+            name: "主腔".into(),
+            vessel_category: "II".into(),
+            design_pressure_mpa: Some(2.5),
+            work_pressure_mpa: Some(2.2),
+            design_temp_c: Some(150.0),
+            medium: None,
+            medium_group: Some("second".into()),
+            toxicity_hazard: None,
+            corrosion_allowance_mm: Some(2.0),
+            weld_efficiency: Some(0.85),
+            ndt_method: None,
+            ndt_ratio_pct: None,
+            ndt_grade: None,
+            pwht: None,
+            test_medium: Some("water".into()),
+            test_position: None,
+            test_pressure_mpa: Some(3.5),
+            extra: Map::new(),
+        });
+        doc.assembly_mut().main_components.push(MainComponent {
+            id: "cone_1".into(),
+            kind: "cone".into(),
+            component: "CONE_1".into(),
+            params: json!({
+                "diameter_basis": "ID",
+                "large_diameter_mm": 2500.0,
+                "small_diameter_mm": 1500.0,
+                "nominal_thickness_mm": 10.0,
+                "half_apex_angle_deg": 35.0,
+                "is_knuckled": false,
+                "material": "Q345R"
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: Map::new(),
+        });
+        let r = evaluate(&doc);
+        assert_eq!(r.checked_mains, 1);
+        assert!(r.findings.iter().any(|f| f.kind == "cone_knuckle_recommended"));
+        assert!(r.findings.iter().any(|f| f.kind == "thickness_insufficient"));
     }
 }

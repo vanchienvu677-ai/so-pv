@@ -378,7 +378,7 @@ fn run_in_place_edit(
     restore_identity_and_slot(&snap, new_id)?;
     apply_vertical_orientation_if_needed(&reply)?;
     if let Some(name) = &snap.old_component {
-        cmd("component.delete", json!({ "component": name }))?;
+        delete_old_component_best_effort(name)?;
     }
     if let Some((parent_comp, restore_comp, opening)) = edit.opening {
         let feature = execute_parent_opening(&parent_comp, restore_comp.as_deref(), opening)?;
@@ -399,6 +399,29 @@ fn run_in_place_edit(
     reply["id"] = json!(snap.old_id);
     reply["edited"] = json!(true);
     Ok((snap, reply))
+}
+
+/// 删除原位编辑前的旧组件；若用户已在模型中手动删改过该组件，则记录警告并放行，避免阻塞修复重建。
+fn delete_old_component_best_effort(name: &str) -> Result<(), PluginError> {
+    match cmd("component.delete", json!({ "component": name })) {
+        Ok(_) => Ok(()),
+        Err(err) => {
+            let msg = format!("{err:?}");
+            let missing = msg.contains("no component")
+                || msg.contains("not found")
+                || msg.contains("不存在");
+            if missing {
+                #[cfg(not(test))]
+                crate::craft::plugin::log::log(
+                    crate::craft::plugin::log::Level::Warn,
+                    &format!("原位编辑旧组件 {name} 已不存在，跳过删除：{msg}"),
+                );
+                Ok(())
+            } else {
+                Err(err)
+            }
+        }
+    }
 }
 
 fn run_cascade_edit(
@@ -737,5 +760,20 @@ mod tests {
         assert_eq!(calls[1].1["targets"], json!(["SHELL_DN2400_Body_5"]));
         assert_eq!(calls[2].0, "component.activate");
         assert_eq!(calls[2].1["component"], json!("MANHOLE_M1_DN500_c95"));
+    }
+
+    #[test]
+    fn delete_old_component_tolerates_missing_component() {
+        let ok_res = store::with_test_commands(
+            |_, _| Err(invalid("component", "no component 'SHELL_OLD'")),
+            || delete_old_component_best_effort("SHELL_OLD"),
+        );
+        assert!(ok_res.is_ok());
+
+        let err_res = store::with_test_commands(
+            |_, _| Err(crate::error::failed("component.delete", "host internal failure")),
+            || delete_old_component_best_effort("SHELL_OLD"),
+        );
+        assert!(err_res.is_err());
     }
 }

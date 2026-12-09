@@ -22,6 +22,7 @@ pub fn main_di_tn(c: &MainComponent) -> (f64, f64) {
     let d = c
         .params
         .get("diameter_mm")
+        .or_else(|| c.params.get("large_diameter_mm"))
         .and_then(|v| v.as_f64())
         .unwrap_or(0.0);
     let tn = c

@@ -26,6 +26,8 @@ use std::collections::HashSet;
 
 /// 单次扫描最多分析的实体数（每件约 2 次宿主调用，host_calls 上限 256）。
 const SCAN_BODY_CAP: usize = 96;
+/// `pv-adopt` 循环前预留宿主调用余量，避免大型装配扫描撞顶 256。
+const ADOPT_HOST_RESERVE: u32 = 16;
 /// 冲突扫描最多检查的未纳管实体数。
 const CONFLICT_SCAN_CAP: usize = 30;
 
@@ -685,7 +687,9 @@ pub fn scan() -> Result<Value, crate::craft::plugin::types::PluginError> {
     let mut truncated = false;
 
     for comp in &live {
-        if scanned >= SCAN_BODY_CAP {
+        if scanned >= SCAN_BODY_CAP
+            || store::host_calls_used() + ADOPT_HOST_RESERVE >= store::HOST_CALL_LIMIT
+        {
             truncated = true;
             break;
         }
@@ -696,7 +700,9 @@ pub fn scan() -> Result<Value, crate::craft::plugin::types::PluginError> {
             continue;
         }
         for body in &comp.bodies {
-            if scanned >= SCAN_BODY_CAP {
+            if scanned >= SCAN_BODY_CAP
+                || store::host_calls_used() + ADOPT_HOST_RESERVE >= store::HOST_CALL_LIMIT
+            {
                 truncated = true;
                 break;
             }

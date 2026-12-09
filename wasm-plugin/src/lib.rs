@@ -336,7 +336,10 @@ impl Guest for SoPv {
                     | "pv-sync"
             )
         {
-            let refresh_res = if entry == "pv-wizard-horizontal-tank" {
+            let used = store::host_calls_used();
+            let refresh_res = if used + 4 >= store::HOST_CALL_LIMIT {
+                panel::refresh_hint()
+            } else if entry == "pv-wizard-horizontal-tank" || used + 12 >= store::HOST_CALL_LIMIT {
                 panel::refresh_fast()
             } else {
                 panel::refresh()
