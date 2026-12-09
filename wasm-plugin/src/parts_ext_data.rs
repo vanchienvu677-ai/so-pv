@@ -1,7 +1,7 @@
 //! 手孔、封头直边/2:1 EHA 参考表、刚性环支座与轴式吊耳扩展数据表。
 //!
 //! 覆盖标准：
-//! - `HG/T 21529 / 21530 / 21531-2014` 钢制手孔（DN150 / 200 / 250）
+//! - `HG/T 21529 / 21530 / 21531-2014` 钢制手孔（DN150 / 250）
 //! - `GB/T 25198-2023` 封头推荐直边高度、最小成形厚度参考与 2:1 EHA 内面积/容积参考表
 //! - `NB/T 47065.5-2018` 刚性环支座（A/B 型关键档位，数据与 `huyang-pv/rigid_ring.rs` 核对一致）
 //! - `HG/T 21574-2018` AX 型轴式吊耳（1t ~ 80t 共 12 档）
@@ -14,6 +14,7 @@ pub struct HandholeDims {
     pub dn: f64,
     pub rating: &'static str,
     pub pipe_od_mm: f64,
+    pub pipe_wall_mm: f64,
     pub flange_od_mm: f64,
     pub flange_thk_mm: f64,
     pub cover_thk_mm: f64,
@@ -22,9 +23,32 @@ pub struct HandholeDims {
     pub bolt_count: u32,
     pub bolt_dia_mm: f64,
     pub bolt_len_mm: f64,
+    pub h1_mm: f64,
+    pub h2_mm: f64,
 }
 
-/// HG/T 21529 / 21530 / 21531-2014 钢制手孔尺寸表（DN150 / 200 / 250）。
+/// 手孔标准表中是否存在该 DN / PN 组合。
+pub fn handhole_combo_ok(standard: &str, dn: f64, rating: &str) -> bool {
+    let std_u = standard.to_ascii_uppercase();
+    let rat_u = rating.to_ascii_uppercase().replace(' ', "");
+    let dn_i = dn.round() as i64;
+    if std_u.contains("21529") {
+        return rat_u == "PN6" && matches!(dn_i, 150 | 250);
+    }
+    if std_u.contains("21530") {
+        return matches!(rat_u.as_str(), "PN10" | "PN16") && matches!(dn_i, 150 | 250);
+    }
+    if std_u.contains("21531") {
+        return (rat_u == "PN25" && matches!(dn_i, 150 | 250))
+            || (matches!(rat_u.as_str(), "PN40" | "PN63") && dn_i == 150);
+    }
+    false
+}
+
+/// HG/T 21529 / 21530 / 21531-2014 钢制手孔尺寸表。
+///
+/// 标准表只覆盖 DN150 / DN250；DN200 保留旧项目兼容行并标注为非标准，
+/// 新建设计由 `manhole.rs` 的参数校验拒绝。
 pub fn handhole_dims(standard: &str, dn: f64, rating: &str) -> HandholeDims {
     let std_u = standard.to_ascii_uppercase();
     let rat_u = rating.to_ascii_uppercase();
@@ -36,79 +60,361 @@ pub fn handhole_dims(standard: &str, dn: f64, rating: &str) -> HandholeDims {
         150.0
     };
 
-    if std_u.contains("21531") || rat_u.contains("25") || rat_u.contains("40") {
-        // HG/T 21531-2014 带颈对焊法兰手孔（PN16/PN25/PN40）
-        let (od, fd, ft, ct, bc, bh, bn, bd, bl) = if rat_u.contains("40") {
-            match snap_dn as u32 {
-                250 => (273.0, 450.0, 38.0, 36.0, 385.0, 33.0, 12, 30.0, 155.0),
-                200 => (219.1, 375.0, 34.0, 32.0, 320.0, 30.0, 12, 27.0, 140.0),
-                _ => (168.3, 300.0, 28.0, 26.0, 250.0, 26.0, 8, 24.0, 120.0),
+    macro_rules! hh {
+        ($std:expr, $dn:expr, $rating:expr, $od:expr, $wall:expr, $fd:expr, $ft:expr,
+         $ct:expr, $bc:expr, $bh:expr, $bn:expr, $bd:expr, $bl:expr, $h1:expr, $h2:expr) => {
+            HandholeDims {
+                standard: $std,
+                dn: $dn,
+                rating: $rating,
+                pipe_od_mm: $od,
+                pipe_wall_mm: $wall,
+                flange_od_mm: $fd,
+                flange_thk_mm: $ft,
+                cover_thk_mm: $ct,
+                bolt_circle_mm: $bc,
+                bolt_hole_mm: $bh,
+                bolt_count: $bn,
+                bolt_dia_mm: $bd,
+                bolt_len_mm: $bl,
+                h1_mm: $h1,
+                h2_mm: $h2,
             }
-        } else {
-            match snap_dn as u32 {
-                250 => (273.0, 425.0, 32.0, 30.0, 370.0, 30.0, 12, 27.0, 135.0),
-                200 => (219.1, 360.0, 30.0, 28.0, 310.0, 26.0, 12, 24.0, 125.0),
-                _ => (168.3, 300.0, 28.0, 26.0, 250.0, 26.0, 8, 24.0, 115.0),
-            }
-        };
-        return HandholeDims {
-            standard: "HG/T 21531-2014",
-            dn: snap_dn,
-            rating: if rat_u.contains("40") { "PN40" } else { "PN25" },
-            pipe_od_mm: od,
-            flange_od_mm: fd,
-            flange_thk_mm: ft,
-            cover_thk_mm: ct,
-            bolt_circle_mm: bc,
-            bolt_hole_mm: bh,
-            bolt_count: bn,
-            bolt_dia_mm: bd,
-            bolt_len_mm: bl,
         };
     }
 
-    if std_u.contains("21530") || rat_u.contains("16") {
-        // HG/T 21530-2014 带颈平焊法兰手孔（PN16）
-        let (od, fd, ft, ct, bc, bh, bn, bd, bl) = match snap_dn as u32 {
-            250 => (273.0, 405.0, 26.0, 24.0, 355.0, 26.0, 12, 24.0, 115.0),
-            200 => (219.1, 340.0, 24.0, 22.0, 295.0, 22.0, 12, 20.0, 105.0),
-            _ => (168.3, 285.0, 22.0, 20.0, 240.0, 22.0, 8, 20.0, 100.0),
-        };
-        return HandholeDims {
-            standard: "HG/T 21530-2014",
-            dn: snap_dn,
-            rating: "PN16",
-            pipe_od_mm: od,
-            flange_od_mm: fd,
-            flange_thk_mm: ft,
-            cover_thk_mm: ct,
-            bolt_circle_mm: bc,
-            bolt_hole_mm: bh,
-            bolt_count: bn,
-            bolt_dia_mm: bd,
-            bolt_len_mm: bl,
+    if std_u.contains("21531") {
+        // HG/T 21531-2014 带颈对焊法兰手孔（PN25 / PN40 / PN63）。
+        if rat_u.contains("63") {
+            return match snap_dn as u32 {
+                250 => hh!(
+                    "HG/T 21531-2014",
+                    250.0,
+                    "PN63",
+                    273.0,
+                    8.0,
+                    425.0,
+                    32.0,
+                    30.0,
+                    370.0,
+                    32.0,
+                    12,
+                    27.0,
+                    140.0,
+                    210.0,
+                    98.0
+                ),
+                200 => hh!(
+                    "HG/T 21531-2014",
+                    200.0,
+                    "PN63",
+                    219.1,
+                    7.0,
+                    375.0,
+                    34.0,
+                    32.0,
+                    320.0,
+                    30.0,
+                    12,
+                    27.0,
+                    140.0,
+                    195.0,
+                    96.0
+                ),
+                _ => hh!(
+                    "HG/T 21531-2014",
+                    150.0,
+                    "PN63",
+                    159.0,
+                    9.0,
+                    345.0,
+                    36.0,
+                    34.0,
+                    280.0,
+                    36.0,
+                    8,
+                    30.0,
+                    155.0,
+                    200.0,
+                    102.0
+                ),
+            };
+        }
+        if rat_u.contains("40") {
+            return match snap_dn as u32 {
+                250 => hh!(
+                    "HG/T 21531-2014",
+                    250.0,
+                    "PN40",
+                    273.0,
+                    8.0,
+                    425.0,
+                    32.0,
+                    30.0,
+                    370.0,
+                    32.0,
+                    12,
+                    27.0,
+                    140.0,
+                    210.0,
+                    98.0
+                ),
+                200 => hh!(
+                    "HG/T 21531-2014",
+                    200.0,
+                    "PN40",
+                    219.1,
+                    6.5,
+                    360.0,
+                    30.0,
+                    28.0,
+                    310.0,
+                    26.0,
+                    12,
+                    24.0,
+                    125.0,
+                    195.0,
+                    96.0
+                ),
+                _ => hh!(
+                    "HG/T 21531-2014",
+                    150.0,
+                    "PN40",
+                    159.0,
+                    7.0,
+                    300.0,
+                    28.0,
+                    26.0,
+                    250.0,
+                    28.0,
+                    8,
+                    24.0,
+                    125.0,
+                    190.0,
+                    94.0
+                ),
+            };
+        }
+        return match snap_dn as u32 {
+            250 => hh!(
+                "HG/T 21531-2014",
+                250.0,
+                "PN25",
+                273.0,
+                8.0,
+                425.0,
+                32.0,
+                30.0,
+                370.0,
+                32.0,
+                12,
+                27.0,
+                140.0,
+                210.0,
+                98.0
+            ),
+            200 => hh!(
+                "HG/T 21531-2014",
+                200.0,
+                "PN25",
+                219.1,
+                6.5,
+                360.0,
+                30.0,
+                28.0,
+                310.0,
+                26.0,
+                12,
+                24.0,
+                125.0,
+                195.0,
+                96.0
+            ),
+            _ => hh!(
+                "HG/T 21531-2014",
+                150.0,
+                "PN25",
+                159.0,
+                6.0,
+                300.0,
+                28.0,
+                26.0,
+                250.0,
+                28.0,
+                8,
+                24.0,
+                125.0,
+                180.0,
+                94.0
+            ),
         };
     }
 
-    // HG/T 21529-2014 板式平焊法兰手孔（PN6/PN10）
-    let (od, fd, ft, ct, bc, bh, bn, bd, bl) = match snap_dn as u32 {
-        250 => (273.0, 395.0, 22.0, 20.0, 350.0, 22.0, 12, 20.0, 100.0),
-        200 => (219.1, 340.0, 20.0, 18.0, 295.0, 22.0, 8, 20.0, 95.0),
-        _ => (168.3, 285.0, 18.0, 16.0, 240.0, 22.0, 8, 20.0, 90.0),
-    };
-    HandholeDims {
-        standard: "HG/T 21529-2014",
-        dn: snap_dn,
-        rating: if rat_u.contains("6") { "PN6" } else { "PN10" },
-        pipe_od_mm: od,
-        flange_od_mm: fd,
-        flange_thk_mm: ft,
-        cover_thk_mm: ct,
-        bolt_circle_mm: bc,
-        bolt_hole_mm: bh,
-        bolt_count: bn,
-        bolt_dia_mm: bd,
-        bolt_len_mm: bl,
+    if std_u.contains("21530") {
+        // HG/T 21530-2014 带颈平焊法兰手孔（PN10 / PN16）。
+        if rat_u.contains("10") && !rat_u.contains("16") {
+            return match snap_dn as u32 {
+                250 => hh!(
+                    "HG/T 21530-2014",
+                    250.0,
+                    "PN10",
+                    273.0,
+                    8.0,
+                    395.0,
+                    26.0,
+                    24.0,
+                    350.0,
+                    26.0,
+                    12,
+                    20.0,
+                    110.0,
+                    190.0,
+                    92.0
+                ),
+                200 => hh!(
+                    "HG/T 21530-2014",
+                    200.0,
+                    "PN10",
+                    219.1,
+                    6.0,
+                    340.0,
+                    24.0,
+                    22.0,
+                    295.0,
+                    22.0,
+                    12,
+                    20.0,
+                    105.0,
+                    180.0,
+                    90.0
+                ),
+                _ => hh!(
+                    "HG/T 21530-2014",
+                    150.0,
+                    "PN10",
+                    159.0,
+                    4.5,
+                    285.0,
+                    22.0,
+                    20.0,
+                    240.0,
+                    22.0,
+                    8,
+                    20.0,
+                    105.0,
+                    160.0,
+                    88.0
+                ),
+            };
+        }
+        return match snap_dn as u32 {
+            250 => hh!(
+                "HG/T 21530-2014",
+                250.0,
+                "PN16",
+                273.0,
+                8.0,
+                405.0,
+                26.0,
+                24.0,
+                355.0,
+                26.0,
+                12,
+                24.0,
+                120.0,
+                200.0,
+                92.0
+            ),
+            200 => hh!(
+                "HG/T 21530-2014",
+                200.0,
+                "PN16",
+                219.1,
+                6.0,
+                340.0,
+                24.0,
+                22.0,
+                295.0,
+                22.0,
+                12,
+                20.0,
+                105.0,
+                180.0,
+                90.0
+            ),
+            _ => hh!(
+                "HG/T 21530-2014",
+                150.0,
+                "PN16",
+                159.0,
+                6.0,
+                285.0,
+                22.0,
+                20.0,
+                240.0,
+                22.0,
+                8,
+                20.0,
+                105.0,
+                170.0,
+                88.0
+            ),
+        };
+    }
+
+    // HG/T 21529-2014 板式平焊法兰手孔（PN6）。
+    match snap_dn as u32 {
+        250 => hh!(
+            "HG/T 21529-2014",
+            250.0,
+            "PN6",
+            273.0,
+            8.0,
+            375.0,
+            24.0,
+            20.0,
+            335.0,
+            22.0,
+            12,
+            16.0,
+            95.0,
+            190.0,
+            88.0
+        ),
+        200 => hh!(
+            "HG/T 21529-2014",
+            200.0,
+            "PN6",
+            219.1,
+            6.0,
+            340.0,
+            20.0,
+            18.0,
+            295.0,
+            22.0,
+            8,
+            20.0,
+            95.0,
+            175.0,
+            86.0
+        ),
+        _ => hh!(
+            "HG/T 21529-2014",
+            150.0,
+            "PN6",
+            159.0,
+            4.5,
+            265.0,
+            20.0,
+            16.0,
+            225.0,
+            18.0,
+            8,
+            16.0,
+            90.0,
+            160.0,
+            84.0
+        ),
     }
 }
 
@@ -148,9 +454,9 @@ pub struct EhaRefRow {
 /// GB/T 25198-2023 2:1 EHA 椭圆封头标准公称直径参考表（DN300~DN5000，共 29 档）。
 pub fn eha_ref_row(dn: f64) -> Option<EhaRefRow> {
     const DNS: &[f64] = &[
-        300.0, 350.0, 400.0, 450.0, 500.0, 600.0, 700.0, 800.0, 900.0, 1000.0,
-        1100.0, 1200.0, 1300.0, 1400.0, 1500.0, 1600.0, 1800.0, 2000.0, 2200.0, 2400.0,
-        2600.0, 2800.0, 3000.0, 3200.0, 3400.0, 3600.0, 4000.0, 4500.0, 5000.0,
+        300.0, 350.0, 400.0, 450.0, 500.0, 600.0, 700.0, 800.0, 900.0, 1000.0, 1100.0, 1200.0,
+        1300.0, 1400.0, 1500.0, 1600.0, 1800.0, 2000.0, 2200.0, 2400.0, 2600.0, 2800.0, 3000.0,
+        3200.0, 3400.0, 3600.0, 4000.0, 4500.0, 5000.0,
     ];
     let hit = *DNS.iter().find(|&&d| (d - dn).abs() < 1.0)?;
     let hi = hit * 0.25;

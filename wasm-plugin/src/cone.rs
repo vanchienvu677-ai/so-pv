@@ -8,10 +8,9 @@ use crate::catalog;
 use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
 use crate::error::invalid;
-use crate::geometry::{create_component, track_move};
+use crate::geometry::{create_component, main_insertion_point};
 use crate::schema::{MainComponent, Weld};
 use crate::store::{self, cmd};
-use crate::topology;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
@@ -144,15 +143,8 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     let host_material = catalog::host_material(grade)?;
 
     let mut doc = store::open(input.if_revision)?;
-    let (cursor, prev_id) = {
-        let assembly = doc.assembly().cloned().unwrap_or_default();
-        let slots =
-            topology::layout(&assembly.main_components).map_err(|e| invalid("assembly", e))?;
-        (
-            slots.last().map(|s| s.end_mm()).unwrap_or(0.0),
-            assembly.main_components.last().map(|c| c.id.clone()),
-        )
-    };
+    let (cursor, previous) = main_insertion_point(&doc)?;
+    let prev_id = previous.map(|component| component.id.clone());
     if dir == "-X" && cursor.abs() > 1e-9 {
         return Err(invalid(
             "direction",
@@ -221,7 +213,6 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             "solid.move",
             json!({ "bodies": [body], "translate": [tangent_x, 0.0, 0.0] }),
         )?;
-        track_move(&body, tangent_x);
     }
     let preview = store::is_preview();
     if !preview {

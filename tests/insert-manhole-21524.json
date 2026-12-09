@@ -1,0 +1,26 @@
+{
+  "entry": "insert-manhole",
+  "description": "HG/T 21524 水平吊盖带颈对焊 DN450",
+  "design": "base_shell.sc",
+  "params": {
+    "parent_id": "shell_1",
+    "standard": "HG/T 21524-2014",
+    "dn": 450,
+    "pressure_rating": "PN16",
+    "tag": "MT",
+    "angle_deg": 0,
+    "axial_pos_mm": 1500,
+    "with_davit": true,
+    "if_revision": 1
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "kind": "manhole",
+        "standard": "HG/T 21524-2014",
+        "dn": 450
+      }
+    }
+  }
+}

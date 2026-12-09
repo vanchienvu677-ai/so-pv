@@ -1,0 +1,27 @@
+{
+  "entry": "insert-manhole",
+  "description": "在夹具筒节 shell_1 上插入 HG/T 21516 DN500 PN6 回转盖板式平焊人孔",
+  "design": "base_shell.sc",
+  "params": {
+    "parent_id": "shell_1",
+    "standard": "HG/T 21516-2014",
+    "dn": 500,
+    "pressure_rating": "PN6",
+    "tag": "M2",
+    "angle_deg": 0,
+    "axial_pos_mm": 1500,
+    "if_revision": 1
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "kind": "manhole",
+        "dn": 500,
+        "parent_id": "shell_1",
+        "h1_mm": 230,
+        "neck_s_mm": 6.0
+      }
+    }
+  }
+}

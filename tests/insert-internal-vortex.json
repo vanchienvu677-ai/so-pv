@@ -1,0 +1,25 @@
+{
+  "entry": "insert-internal",
+  "description": "在夹具筒节 shell_1 内插入四叶防涡板（含中心导流筒）",
+  "design": "base_shell.sc",
+  "params": {
+    "parent_id": "shell_1",
+    "internal_type": "vortex_breaker",
+    "axial_pos_mm": 600,
+    "diameter_mm": 300,
+    "height_mm": 150,
+    "thickness_mm": 8,
+    "material": "S30408",
+    "if_revision": 1
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "kind": "vortex_breaker",
+        "parent_id": "shell_1",
+        "x_mm": 600
+      }
+    }
+  }
+}

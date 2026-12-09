@@ -1,0 +1,25 @@
+{
+  "entry": "insert-accessory",
+  "description": "在夹具筒节 shell_1 上插入 HG/T 21574 HP-7.5t 卧式板式吊耳（带矩形垫板与三角筋）",
+  "design": "base_shell.sc",
+  "params": {
+    "parent_id": "shell_1",
+    "accessory_type": "lifting_lug",
+    "lug_style": "HP",
+    "load_ton": 7.5,
+    "angle_deg": 0,
+    "axial_pos_mm": 900,
+    "material": "Q345R",
+    "if_revision": 1
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "kind": "lifting_lug",
+        "parent_id": "shell_1",
+        "x_mm": 900
+      }
+    }
+  }
+}

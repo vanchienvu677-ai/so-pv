@@ -1,0 +1,29 @@
+{
+  "entry": "insert-tube-bundle",
+  "description": "在夹具筒节 shell_1 内插入 GB/T 151 Φ25×2.5 管束，max_rendered_tubes=60（验证超过原渲染规模仍可开孔）",
+  "design": "base_shell.sc",
+  "params": {
+    "parent_id": "shell_1",
+    "tube_od_mm": 25,
+    "tube_wall_mm": 2.5,
+    "layout_pattern": "triangular",
+    "tube_passes": 2,
+    "baffle_count": 6,
+    "baffle_cut_pct": 25,
+    "grade": "I",
+    "max_rendered_tubes": 60,
+    "material": "S30408",
+    "if_revision": 1
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "kind": "tube_bundle",
+        "standard": "GB/T 151-2014",
+        "parent_id": "shell_1",
+        "baffle_count": 6
+      }
+    }
+  }
+}

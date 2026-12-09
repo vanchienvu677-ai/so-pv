@@ -2,7 +2,7 @@
 //!
 //! 设计约束（与规划 v1.6 §2.2/§5.4 一致）：
 //! - 表单绝不使用 `array<object>`（桌面端会置灰 Run 按钮），改用多行 `csv_text` 文本粘贴；
-//! - 单口容错不中断事务：每行独立通过 `geometry::with_rollback` 执行，单行参数错误仅记入失败列表；
+//! - 单口容错不中断事务：每行独立通过 `geometry::try_with_rollback` 执行，单行参数错误仅记入失败列表；
 //! - 支持 `plugin.preview` 早退：预览阶段仅解析校验 CSV 行，避免 300 ms 防抖内重复建模。
 
 use crate::craft::plugin::types::PluginError;
@@ -11,6 +11,9 @@ use crate::geometry;
 use crate::store;
 use serde::Serialize;
 use serde_json::{json, Value};
+
+/// 单个管口（含法兰、开孔、螺栓孔切割）的最坏宿主调用数，实测约 21 次，留 1 次余量。
+const ROW_CALL_PEAK: u32 = 22;
 
 #[derive(Debug, Clone)]
 pub struct BatchDefaults {
@@ -220,7 +223,10 @@ pub fn parse_csv_nozzles(
             .map(str::to_string)
             .unwrap_or_else(|| defaults.parent_id.clone());
         if parent_id.is_empty() {
-            results.push(Err((line_no, "未指定父构件 ID 且当前设计无可自动绑定的筒节".into())));
+            results.push(Err((
+                line_no,
+                "未指定父构件 ID 且当前设计无可自动绑定的筒节".into(),
+            )));
             continue;
         }
 
@@ -331,17 +337,57 @@ pub fn run(params: &Value) -> Result<Value, PluginError> {
         }));
     }
 
+    // 整批共用一个存储事务：循环内 storage.get/set 走内存，结束时一次落盘。
+    // 原来每口 4 次 storage 往返，13 口就会吃掉 53 次调用预算。
+    store::begin_batch()?;
+
     let mut inserted = 0usize;
     let mut failed = 0usize;
+    let mut skipped = 0usize;
+    let mut budget_exhausted = false;
     let mut results = Vec::with_capacity(parsed.len());
 
     for item in parsed {
+        // 预算已用尽：只登记未执行的行，不再触达宿主，避免整批被 256 硬停丢弃。
+        if budget_exhausted {
+            match item {
+                Err((line, msg)) => {
+                    failed += 1;
+                    results.push(json!({ "line": line, "ok": false, "error": msg }));
+                }
+                Ok(row) => {
+                    skipped += 1;
+                    results.push(json!({
+                        "line": row.line,
+                        "tag": row.tag,
+                        "ok": false,
+                        "skipped": true,
+                        "error": "本次调用预算不足，未建模；请分批导入这些行",
+                    }));
+                }
+            }
+            continue;
+        }
         match item {
             Err((line, msg)) => {
                 failed += 1;
                 results.push(json!({ "line": line, "ok": false, "error": msg }));
             }
             Ok(row) => {
+                if store::host_calls_used() + ROW_CALL_PEAK + store::HOST_CALL_RESERVE
+                    > store::HOST_CALL_LIMIT
+                {
+                    budget_exhausted = true;
+                    skipped += 1;
+                    results.push(json!({
+                        "line": row.line,
+                        "tag": row.tag,
+                        "ok": false,
+                        "skipped": true,
+                        "error": "本次调用预算不足，未建模；请分批导入这些行",
+                    }));
+                    continue;
+                }
                 let req = json!({
                     "parent_id": row.parent_id,
                     "dn": row.dn,
@@ -358,7 +404,7 @@ pub fn run(params: &Value) -> Result<Value, PluginError> {
                     "with_bolt_holes": defaults.with_bolt_holes,
                     "cut_opening": defaults.cut_opening,
                 });
-                match geometry::with_rollback(|| geometry::insert_nozzle(&req)) {
+                match geometry::try_with_rollback(|| geometry::insert_nozzle(&req))? {
                     Ok(reply) => {
                         inserted += 1;
                         results.push(json!({
@@ -383,12 +429,24 @@ pub fn run(params: &Value) -> Result<Value, PluginError> {
         }
     }
 
+    // 整批只在这里写一次盘；修订号被并发改动时整批拒绝，交由宿主丢弃本次几何。
+    let revision = store::commit_batch()?;
+
     Ok(json!({
-        "ok": inserted > 0 || failed == 0,
+        "ok": inserted > 0 || (failed == 0 && skipped == 0),
         "preview": false,
-        "total": inserted + failed,
+        "total": inserted + failed + skipped,
         "inserted": inserted,
         "failed": failed,
+        "skipped": skipped,
+        "data_revision": revision,
+        "warning": if skipped > 0 {
+            Some(format!(
+                "宿主调用预算不足，{skipped} 个管口未建模；已完成的 {inserted} 个已保存，请分批导入剩余行"
+            ))
+        } else {
+            None
+        },
         "results": results,
     }))
 }

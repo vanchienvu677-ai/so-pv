@@ -1,0 +1,27 @@
+{
+  "entry": "insert-manhole",
+  "description": "在夹具筒节 shell_1 上插入 HG/T 21530 DN250 PN10 带颈平焊手孔",
+  "design": "base_shell.sc",
+  "params": {
+    "parent_id": "shell_1",
+    "standard": "HG/T 21530-2014",
+    "dn": 250,
+    "pressure_rating": "PN10",
+    "tag": "H2",
+    "angle_deg": 0,
+    "axial_pos_mm": 1500,
+    "if_revision": 1
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "kind": "manhole",
+        "dn": 250,
+        "parent_id": "shell_1",
+        "h1_mm": 190,
+        "neck_s_mm": 8.0
+      }
+    }
+  }
+}

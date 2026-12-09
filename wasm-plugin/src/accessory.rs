@@ -78,6 +78,51 @@ fn cut_bolt_ring(
     )
 }
 
+/// 按 SP 板式吊耳标准轮廓拉伸：底部窄、孔心处宽、顶部以孔心为圆心做半圆。
+fn extrude_radial_lug_profile(
+    sk_name: &str,
+    r_base: f64,
+    r_hole: f64,
+    top_half: f64,
+    bottom_half: f64,
+    angle_deg: f64,
+    x_start: f64,
+    x_len: f64,
+    body: &str,
+) -> Result<(), PluginError> {
+    let d = radial_dir(angle_deg);
+    let t = [0.0, d[2], -d[1]];
+    let pt = |r: f64, s: f64| [d[1] * r + t[1] * s, d[2] * r + t[2] * s];
+    let bl = pt(r_base, -bottom_half);
+    let tl = pt(r_hole, -top_half);
+    let tr = pt(r_hole, top_half);
+    let br = pt(r_base, bottom_half);
+    cmd("sketch.create", json!({ "plane": "YZ", "name": sk_name }))?;
+    cmd("sketch.line", json!({ "points": [bl, tl] }))?;
+    cmd(
+        "sketch.arc.center_point",
+        json!({
+            "center": pt(r_hole, 0.0),
+            "start": tl,
+            "end": tr,
+        }),
+    )?;
+    cmd("sketch.line", json!({ "points": [tr, br] }))?;
+    cmd("sketch.line", json!({ "points": [br, bl] }))?;
+    let mut args = json!({
+        "sketch": sk_name,
+        "distance": x_len,
+        "direction": "positive",
+        "operation": "new",
+        "body_name": body,
+    });
+    if x_start.abs() > 1e-9 {
+        args["start_offset"] = json!(x_start);
+    }
+    cmd("solid.extrude", args)?;
+    Ok(())
+}
+
 fn extrude_radial_plate(
     sk_name: &str,
     r_in: f64,
@@ -118,12 +163,241 @@ fn extrude_radial_plate(
     Ok(())
 }
 
+/// 吊耳三角加强筋：底部宽、顶部窄，沿 X 向拉伸成板，贴在耳板两侧。
+fn extrude_radial_gusset(
+    sk_name: &str,
+    r_base: f64,
+    r_top: f64,
+    half_base: f64,
+    half_top: f64,
+    angle_deg: f64,
+    x_start: f64,
+    x_len: f64,
+    body: &str,
+) -> Result<(), PluginError> {
+    let d = radial_dir(angle_deg);
+    let t = [0.0, d[2], -d[1]];
+    let pt = |r: f64, s: f64| [d[1] * r + t[1] * s, d[2] * r + t[2] * s];
+    let pts = vec![
+        pt(r_base, -half_base),
+        pt(r_top, -half_top),
+        pt(r_top, half_top),
+        pt(r_base, half_base),
+    ];
+    cmd("sketch.create", json!({ "plane": "YZ", "name": sk_name }))?;
+    cmd("sketch.line", json!({ "points": pts, "closed": true }))?;
+    cmd(
+        "solid.extrude",
+        json!({
+            "sketch": sk_name,
+            "distance": x_len,
+            "start_offset": x_start,
+            "direction": "positive",
+            "operation": "join",
+            "targets": [body],
+        }),
+    )?;
+    Ok(())
+}
+
+/// 弧形贴壁垫板：内外两条同心圆弧加两条径向边，沿 X 向拉伸成随筒体曲率的垫板。
+fn extrude_curved_pad(
+    sk_name: &str,
+    r_in: f64,
+    r_out: f64,
+    half_tangential: f64,
+    angle_deg: f64,
+    x_start: f64,
+    x_len: f64,
+    body: &str,
+) -> Result<(), PluginError> {
+    let half_ang = (half_tangential / r_out.max(1e-6))
+        .asin()
+        .clamp(0.001, 1.45);
+    let a0 = angle_deg.to_radians() - half_ang;
+    let a1 = angle_deg.to_radians() + half_ang;
+    let pt = |r: f64, a: f64| [r * a.cos(), r * a.sin()];
+    let i0 = pt(r_in, a0);
+    let o0 = pt(r_out, a0);
+    let o1 = pt(r_out, a1);
+    let i1 = pt(r_in, a1);
+    cmd("sketch.create", json!({ "plane": "YZ", "name": sk_name }))?;
+    cmd("sketch.line", json!({ "points": [i0, o0] }))?;
+    cmd(
+        "sketch.arc.center_point",
+        json!({ "center": [0.0, 0.0], "start": o0, "end": o1 }),
+    )?;
+    cmd("sketch.line", json!({ "points": [o1, i1] }))?;
+    // 内外弧都按逆时针短弧绘制；内弧反向闭合，避免被解释为近整圆。
+    cmd(
+        "sketch.arc.center_point",
+        json!({ "center": [0.0, 0.0], "start": i0, "end": i1 }),
+    )?;
+    cmd(
+        "solid.extrude",
+        json!({
+            "sketch": sk_name,
+            "distance": x_len,
+            "start_offset": x_start,
+            "direction": "positive",
+            "operation": "join",
+            "targets": [body],
+        }),
+    )?;
+    Ok(())
+}
+
+/// TPB 顶部板式吊耳（封头）：水平顶板贴在封头顶点，立板沿轴线伸出，销孔沿 Z 向贯穿。
+fn create_tpb_head_lug(
+    comp_id: u64,
+    bname: &str,
+    x_surf: f64,
+    sign: f64,
+    dims: &catalog::LiftingLugDims,
+    preview: bool,
+) -> Result<(), PluginError> {
+    let pad_w = dims.pad_width_mm.max(dims.width_mm);
+    let pad_h = dims.pad_height_mm.max(dims.width_mm);
+    let pad_b = format!("{bname}_pad");
+    let x_pad = if sign >= 0.0 {
+        x_surf
+    } else {
+        x_surf - dims.pad_thk_mm
+    };
+    // 顶部水平垫板：YZ 平面矩形，沿封头轴线方向贴住顶点。
+    cmd(
+        "sketch.create",
+        json!({ "plane": "YZ", "name": format!("Sk_TpbPad_{comp_id}") }),
+    )?;
+    cmd(
+        "sketch.line",
+        json!({
+            "points": [
+                [-pad_w / 2.0, -pad_h / 2.0],
+                [pad_w / 2.0, -pad_h / 2.0],
+                [pad_w / 2.0, pad_h / 2.0],
+                [-pad_w / 2.0, pad_h / 2.0],
+            ],
+            "closed": true,
+        }),
+    )?;
+    cmd(
+        "solid.extrude",
+        json!({
+            "sketch": format!("Sk_TpbPad_{comp_id}"),
+            "distance": dims.pad_thk_mm,
+            "start_offset": x_pad,
+            "direction": "positive",
+            "operation": "new",
+            "body_name": pad_b,
+        }),
+    )?;
+
+    // 立板：XY 平面内按“底宽—孔心宽—顶部半圆”轮廓，沿 Z 向拉伸厚度。
+    let x_h = x_surf + sign * dims.hole_center_mm;
+    let half_w = dims.width_mm / 2.0;
+    let bottom_half = dims.bottom_width_mm / 2.0;
+    let bl = [x_surf, -bottom_half];
+    let tl = [x_h, -half_w];
+    let tr = [x_h, half_w];
+    let br = [x_surf, bottom_half];
+    cmd(
+        "sketch.create",
+        json!({ "plane": "XY", "name": format!("Sk_TpbLug_{comp_id}") }),
+    )?;
+    cmd("sketch.line", json!({ "points": [bl, tl] }))?;
+    cmd(
+        "sketch.arc.center_point",
+        json!({ "center": [x_h, 0.0], "start": tl, "end": tr }),
+    )?;
+    cmd("sketch.line", json!({ "points": [tr, br] }))?;
+    cmd("sketch.line", json!({ "points": [br, bl] }))?;
+    cmd(
+        "solid.extrude",
+        json!({
+            "sketch": format!("Sk_TpbLug_{comp_id}"),
+            "distance": dims.thickness_mm,
+            "start_offset": -dims.thickness_mm / 2.0,
+            "direction": "positive",
+            "operation": "new",
+            "body_name": bname,
+        }),
+    )?;
+    cmd(
+        "solid.combine",
+        json!({
+            "target": bname,
+            "tools": [pad_b],
+            "operation": "join",
+            "keep_tools": false,
+        }),
+    )?;
+
+    if !preview {
+        let gusset_t = (dims.thickness_mm * 0.65).clamp(6.0, 24.0);
+        let gusset_h = (dims.height_mm * 0.48).max(40.0);
+        let gusset_base = dims.width_mm * 0.38;
+        for (gi, sgn) in [-1.0_f64, 1.0_f64].iter().enumerate() {
+            let z_center = sgn * (dims.thickness_mm / 2.0 + gusset_t / 2.0);
+            let sk = format!("Sk_TpbGusset_{comp_id}_{gi}");
+            cmd("sketch.create", json!({ "plane": "XY", "name": sk }))?;
+            cmd(
+                "sketch.line",
+                json!({
+                    "points": [
+                        [x_surf, -gusset_base / 2.0],
+                        [x_surf, gusset_base / 2.0],
+                        [x_surf + sign * gusset_h, 0.0],
+                    ],
+                    "closed": true,
+                }),
+            )?;
+            cmd(
+                "solid.extrude",
+                json!({
+                    "sketch": sk,
+                    "distance": gusset_t,
+                    "start_offset": z_center - gusset_t / 2.0,
+                    "direction": "positive",
+                    "operation": "join",
+                    "targets": [bname],
+                }),
+            )?;
+        }
+        // 销孔沿 Z 向贯穿立板。
+        cmd(
+            "solid.cylinder",
+            json!({
+                "radius": dims.hole_dia_mm / 2.0,
+                "height": dims.thickness_mm + 20.0,
+                "base": [x_h, 0.0, -dims.thickness_mm / 2.0 - 10.0],
+                "axis": [0.0, 0.0, 1.0],
+                "operation": "cut",
+                "targets": [bname],
+            }),
+        )?;
+    }
+    Ok(())
+}
+
 pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     let input: AccessoryInput = serde_json::from_value(raw.clone())
         .map_err(|e| invalid("input", format!("参数解析失败：{e}")))?;
 
     let atype = input.accessory_type.trim().to_ascii_lowercase();
-    if !matches!(atype.as_str(), "lifting_lug" | "nameplate" | "earthing_lug" | "sight_glass" | "level_gauge" | "safety_valve" | "breather_valve" | "flame_arrestor" | "platform" | "ladder") {
+    if !matches!(
+        atype.as_str(),
+        "lifting_lug"
+            | "nameplate"
+            | "earthing_lug"
+            | "sight_glass"
+            | "level_gauge"
+            | "safety_valve"
+            | "breather_valve"
+            | "flame_arrestor"
+            | "platform"
+            | "ladder"
+    ) {
         return Err(invalid(
             "accessory_type",
             "附件类型仅支持 lifting_lug / nameplate / earthing_lug / sight_glass / level_gauge / safety_valve / breather_valve / flame_arrestor / platform / ladder",
@@ -133,11 +407,23 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         return Err(invalid("angle_deg", "方位角需在 0° ~ 360° 之间"));
     }
 
+    let lug_style_early = input
+        .lug_style
+        .as_deref()
+        .unwrap_or("SP")
+        .trim()
+        .to_ascii_uppercase();
     let mut doc = store::open(input.if_revision)?;
     let (parent, _) = resolve_parent(
         &doc,
         &input.parent_id,
-        &["shell", "elliptical_head", "spherical_head", "dished_head", "flat_head"],
+        &[
+            "shell",
+            "elliptical_head",
+            "spherical_head",
+            "dished_head",
+            "flat_head",
+        ],
         "通用附件支持挂在筒节（shell）或封头（elliptical/spherical/dished/flat）上",
     )?;
     let di = parent.di_mm;
@@ -145,9 +431,41 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     let axial_ref = input.axial_ref.as_deref().unwrap_or("left_tl").to_string();
     let is_head = parent.kind != "shell";
     let (axial_pos, x_abs, r_out, d, mount_base) = if is_head {
-        let sign = if parent.direction.eq_ignore_ascii_case("-X") { -1.0 } else { 1.0 };
+        let sign = if parent.direction.eq_ignore_ascii_case("-X") {
+            -1.0
+        } else {
+            1.0
+        };
         let x_surf = head_outer_surface_x(&parent, 0.0);
-        (0.0, x_surf, di / 2.0 + t_shell, [sign, 0.0, 0.0], [x_surf, 0.0, 0.0])
+        let r_out = di / 2.0 + t_shell;
+        // SP/HP 是侧壁板式吊耳，封头上只能落在直边段；TPB/AX 及封头中心附件走顶点。
+        let side_lug =
+            atype == "lifting_lug" && (lug_style_early == "SP" || lug_style_early == "HP");
+        if side_lug {
+            let h2 = parent.straight_flange_mm.unwrap_or(0.0);
+            if h2 < 1.0 {
+                return Err(invalid(
+                    "parent_id",
+                    "该封头直边高度为 0，SP/HP 侧壁吊耳无处贴壁；请挂筒节或改用 TPB",
+                ));
+            }
+            let tangent_x = if sign < 0.0 {
+                parent.slot.end_mm()
+            } else {
+                parent.slot.start_mm
+            };
+            let x_side = tangent_x + sign * (h2 * 0.5);
+            let side_dir = radial_dir(input.angle_deg);
+            (
+                0.0,
+                x_side,
+                r_out,
+                side_dir,
+                [x_side, side_dir[1] * r_out, side_dir[2] * r_out],
+            )
+        } else {
+            (0.0, x_surf, r_out, [sign, 0.0, 0.0], [x_surf, 0.0, 0.0])
+        }
     } else {
         let pos = input.axial_pos_mm.unwrap_or(parent.slot.length_mm * 0.5);
         let x = resolve_axial_x(&parent.slot, &axial_ref, pos, "父筒节")?;
@@ -155,13 +473,19 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         let dir = radial_dir(input.angle_deg);
         (pos, x, r, dir, [x, dir[1] * r, dir[2] * r])
     };
-    let ref_v = if d[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
+    let ref_v = if d[0].abs() < 0.9 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 1.0, 0.0]
+    };
     let u_raw = [
         d[1] * ref_v[2] - d[2] * ref_v[1],
         d[2] * ref_v[0] - d[0] * ref_v[2],
         d[0] * ref_v[1] - d[1] * ref_v[0],
     ];
-    let ul = (u_raw[0] * u_raw[0] + u_raw[1] * u_raw[1] + u_raw[2] * u_raw[2]).sqrt().max(1e-9);
+    let ul = (u_raw[0] * u_raw[0] + u_raw[1] * u_raw[1] + u_raw[2] * u_raw[2])
+        .sqrt()
+        .max(1e-9);
     let u = [u_raw[0] / ul, u_raw[1] / ul, u_raw[2] / ul];
     let v = [
         d[1] * u[2] - d[2] * u[1],
@@ -189,12 +513,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
 
     let (comp_name, body, spec_str) = match atype.as_str() {
         "lifting_lug" => {
-            let style = input
-                .lug_style
-                .as_deref()
-                .unwrap_or("SP")
-                .trim()
-                .to_ascii_uppercase();
+            let style = lug_style_early.clone();
             let load_t = input.load_ton.unwrap_or(5.0);
             if !(0.5..=200.0).contains(&load_t) {
                 return Err(invalid("load_ton", "吊耳额定起重量需在 0.5 ~ 200 t 之间"));
@@ -261,76 +580,148 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 params.insert("pipe_od_mm".into(), json!(ax.pipe_od_mm));
                 params.insert("length_l_mm".into(), json!(ax.length_l_mm));
                 params.insert("standard".into(), json!("HG/T 21574-2018"));
-                (cname, bname, format!("AX-{load_t:.1}t Ø{:.0}×L{:.0}", ax.pipe_od_mm, ax.length_l_mm))
+                (
+                    cname,
+                    bname,
+                    format!(
+                        "AX-{load_t:.1}t Ø{:.0}×L{:.0}",
+                        ax.pipe_od_mm, ax.length_l_mm
+                    ),
+                )
             } else {
-            let dims = catalog::lifting_lug_dims_for(&style, load_t);
-            control::progress(0.2, &format!("创建吊耳 {id}：{style}-{load_t:.1}t"));
-            let (comp_id, cname, bname) = create_component(&format!("LUG_{style}_{load_t:.0}T"))?;
+                let dims = catalog::lifting_lug_dims_for(&style, load_t);
+                control::progress(0.2, &format!("创建吊耳 {id}：{style}-{load_t:.1}t"));
+                let (comp_id, cname, bname) =
+                    create_component(&format!("LUG_{style}_{load_t:.0}T"))?;
 
-            // 耳板主体（法向沿切向厚度，径向伸出 height，轴向宽 width）
-            extrude_radial_plate(
-                &format!("Sk_Lug_{comp_id}"),
-                r_out - 2.0,
-                r_out + dims.height_mm,
-                dims.thickness_mm / 2.0,
-                input.angle_deg,
-                x_abs - dims.width_mm / 2.0,
-                dims.width_mm,
-                "new",
-                &bname,
-            )?;
-
-            if !preview {
-                // SP 板式吊耳补贴壁垫板；TPB 顶板式吊耳补水平顶板
-                if style == "TPB" {
-                    extrude_radial_plate(
-                        &format!("Sk_LugTop_{comp_id}"),
-                        r_out + dims.height_mm - dims.thickness_mm,
-                        r_out + dims.height_mm + 4.0,
-                        dims.thickness_mm * 1.8,
+                // 耳板主体：SP/HP/TPB 均按 HG/T 21574 的底宽、孔心宽、顶部半圆轮廓拉伸。
+                // HP/TPB 再叠加各自的垫板、顶板和三角加强筋，不再用矩形平板代替。
+                if is_head && style == "TPB" {
+                    let sign = if parent.direction.eq_ignore_ascii_case("-X") {
+                        -1.0
+                    } else {
+                        1.0
+                    };
+                    create_tpb_head_lug(comp_id, &bname, x_abs, sign, &dims, preview)?;
+                } else if style == "SP" || style == "HP" || style == "TPB" {
+                    extrude_radial_lug_profile(
+                        &format!("Sk_Lug_{comp_id}"),
+                        r_out + dims.pad_thk_mm - 1.0,
+                        r_out + dims.hole_center_mm,
+                        dims.width_mm / 2.0,
+                        dims.bottom_width_mm / 2.0,
                         input.angle_deg,
-                        x_abs - dims.width_mm * 0.65,
-                        dims.width_mm * 1.3,
-                        "join",
+                        x_abs - dims.thickness_mm / 2.0,
+                        dims.thickness_mm,
                         &bname,
                     )?;
                 } else {
                     extrude_radial_plate(
-                        &format!("Sk_LugPad_{comp_id}"),
+                        &format!("Sk_Lug_{comp_id}"),
                         r_out - 2.0,
-                        r_out + dims.pad_thk_mm,
-                        dims.thickness_mm * 2.5,
+                        r_out + dims.height_mm,
+                        dims.thickness_mm / 2.0,
                         input.angle_deg,
-                        x_abs - dims.pad_width_mm / 2.0,
-                        dims.pad_width_mm,
-                        "join",
+                        x_abs - dims.width_mm / 2.0,
+                        dims.width_mm,
+                        "new",
                         &bname,
                     )?;
                 }
-                // 切吊装销孔（沿切向穿透耳板）
-                let tang = [0.0, d[2], -d[1]];
-                let r_hole = r_out + dims.height_mm * 0.62;
-                let hole_base = [
-                    x_abs,
-                    d[1] * r_hole - tang[1] * (dims.thickness_mm + 20.0),
-                    d[2] * r_hole - tang[2] * (dims.thickness_mm + 20.0),
-                ];
-                cmd(
-                    "solid.cylinder",
-                    json!({
-                        "radius": dims.hole_dia_mm / 2.0,
-                        "height": dims.thickness_mm * 2.0 + 40.0,
-                        "base": hole_base,
-                        "axis": tang,
-                        "operation": "cut",
-                        "targets": [bname],
-                    }),
-                )?;
-            }
-            params.insert("lug_style".into(), json!(style));
-            params.insert("load_ton".into(), json!(load_t));
-            params.insert("standard".into(), json!("HG/T 21574-2018"));
-            (cname, bname, format!("{style}-{load_t:.1}t"))
+
+                if !preview && !(is_head && style == "TPB") {
+                    // SP：圆形贴壁垫板；HP：弧形贴壁垫板；TPB：顶部水平垫板。
+                    if style == "TPB" {
+                        extrude_radial_plate(
+                            &format!("Sk_LugTop_{comp_id}"),
+                            r_out + dims.height_mm - dims.thickness_mm,
+                            r_out + dims.height_mm + 4.0,
+                            dims.thickness_mm * 1.8,
+                            input.angle_deg,
+                            x_abs - dims.width_mm * 0.65,
+                            dims.width_mm * 1.3,
+                            "join",
+                            &bname,
+                        )?;
+                    } else if style == "HP" {
+                        // HP 卧式设备板式吊耳：弧形贴壁垫板，沿筒体轴向展开并贴合外圆。
+                        extrude_curved_pad(
+                            &format!("Sk_LugPad_{comp_id}"),
+                            r_out - 1.5,
+                            r_out + dims.pad_thk_mm,
+                            dims.pad_width_mm / 2.0,
+                            input.angle_deg,
+                            x_abs - dims.pad_height_mm / 2.0,
+                            dims.pad_height_mm,
+                            &bname,
+                        )?;
+                    } else {
+                        // SP 板式吊耳：圆形贴壁垫板，直径取标准 D1，厚度取 S1。
+                        let pad_b = format!("{bname}_pad");
+                        let pad_base = [x_abs, d[1] * (r_out - 2.0), d[2] * (r_out - 2.0)];
+                        cmd(
+                            "solid.cylinder",
+                            json!({
+                                "radius": dims.pad_dia_mm / 2.0,
+                                "height": dims.pad_thk_mm + 2.0,
+                                "base": pad_base,
+                                "axis": d,
+                                "operation": "new",
+                                "body_name": pad_b,
+                            }),
+                        )?;
+                        cmd(
+                            "solid.combine",
+                            json!({
+                                "target": bname,
+                                "tools": [pad_b],
+                                "operation": "join",
+                                "keep_tools": false,
+                            }),
+                        )?;
+                    }
+                    // HP/TPB 的三角加强筋：两侧各一块，连接耳板与垫板/顶板。
+                    if style == "HP" || style == "TPB" {
+                        let gusset_t = (dims.thickness_mm * 0.65).clamp(6.0, 24.0);
+                        let gusset_h = (dims.height_mm * 0.52).max(40.0);
+                        for (gi, sgn) in [-1.0_f64, 1.0_f64].iter().enumerate() {
+                            let gx = x_abs + sgn * (dims.thickness_mm * 0.5 + gusset_t * 0.5);
+                            extrude_radial_gusset(
+                                &format!("Sk_LugGusset_{comp_id}_{gi}"),
+                                r_out - 1.0,
+                                r_out + gusset_h,
+                                dims.thickness_mm * 1.05,
+                                dims.thickness_mm * 0.35,
+                                input.angle_deg,
+                                gx - gusset_t / 2.0,
+                                gusset_t,
+                                &bname,
+                            )?;
+                        }
+                    }
+                    // 切吊装销孔：孔轴沿耳板厚度方向（X 向），贯穿整块耳板。
+                    let r_hole = r_out + dims.hole_center_mm;
+                    let hole_base = [
+                        x_abs - dims.thickness_mm / 2.0 - 10.0,
+                        d[1] * r_hole,
+                        d[2] * r_hole,
+                    ];
+                    cmd(
+                        "solid.cylinder",
+                        json!({
+                            "radius": dims.hole_dia_mm / 2.0,
+                            "height": dims.thickness_mm + 20.0,
+                            "base": hole_base,
+                            "axis": [1.0, 0.0, 0.0],
+                            "operation": "cut",
+                            "targets": [bname],
+                        }),
+                    )?;
+                }
+                params.insert("lug_style".into(), json!(style));
+                params.insert("load_ton".into(), json!(load_t));
+                params.insert("standard".into(), json!("HG/T 21574-2018"));
+                (cname, bname, format!("{style}-{load_t:.1}t"))
             }
         }
         "nameplate" => {
@@ -379,53 +770,184 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             let (_cid, cname, bname) = create_component(&format!("SIGHT_GLASS_DN{dn:.0}"))?;
             let base_pt = mount_base;
             let flg_h = (sdims.total_height_mm - sdims.neck_height_mm).max(18.0);
-            cmd("solid.cylinder", json!({
-                "radius": sdims.pipe_od_mm / 2.0,
-                "height": sdims.neck_height_mm + 2.0,
-                "base": base_pt,
-                "axis": d,
-                "operation": "new",
-                "body_name": bname,
-            }))?;
-            if !preview {
-                let flg_b = format!("{bname}_flg");
-                cmd("solid.cylinder", json!({
-                    "radius": sdims.od_mm / 2.0,
-                    "height": flg_h,
-                    "base": [base_pt[0] + d[0] * sdims.neck_height_mm, base_pt[1] + d[1] * sdims.neck_height_mm, base_pt[2] + d[2] * sdims.neck_height_mm],
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": sdims.pipe_od_mm / 2.0,
+                    "height": sdims.neck_height_mm + 2.0,
+                    "base": base_pt,
                     "axis": d,
                     "operation": "new",
-                    "body_name": flg_b,
-                }))?;
-                cmd("solid.combine", json!({
-                    "target": bname,
-                    "tools": [flg_b],
-                    "operation": "join",
-                    "keep_tools": false,
-                }))?;
+                    "body_name": bname,
+                }),
+            )?;
+            if !preview {
+                let flg_b = format!("{bname}_flg");
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": sdims.od_mm / 2.0,
+                        "height": flg_h,
+                        "base": [base_pt[0] + d[0] * sdims.neck_height_mm, base_pt[1] + d[1] * sdims.neck_height_mm, base_pt[2] + d[2] * sdims.neck_height_mm],
+                        "axis": d,
+                        "operation": "new",
+                        "body_name": flg_b,
+                    }),
+                )?;
+                cmd(
+                    "solid.combine",
+                    json!({
+                        "target": bname,
+                        "tools": [flg_b],
+                        "operation": "join",
+                        "keep_tools": false,
+                    }),
+                )?;
                 // 视镜通孔视窗
-                cmd("solid.cylinder", json!({
-                    "radius": (dn * 0.44).max(16.0),
-                    "height": sdims.total_height_mm + 24.0,
-                    "base": [base_pt[0] - d[0] * 10.0, base_pt[1] - d[1] * 10.0, base_pt[2] - d[2] * 10.0],
-                    "axis": d,
-                    "operation": "cut",
-                    "targets": [bname],
-                }))?;
-                // 均布视镜压盖螺栓孔（圆形阵列：固定 2 次宿主调用）
-                cut_bolt_circle_pattern(
-                    &bname,
-                    &format!("{bname}_sg"),
-                    base_pt,
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": (dn * 0.44).max(16.0),
+                        "height": sdims.total_height_mm + 24.0,
+                        "base": [base_pt[0] - d[0] * 10.0, base_pt[1] - d[1] * 10.0, base_pt[2] - d[2] * 10.0],
+                        "axis": d,
+                        "operation": "cut",
+                        "targets": [bname],
+                    }),
+                )?;
+                let pt_at = |dist: f64| {
+                    [
+                        base_pt[0] + d[0] * dist,
+                        base_pt[1] + d[1] * dist,
+                        base_pt[2] + d[2] * dist,
+                    ]
+                };
+                let glass_r = (dn * 0.44).max(16.0);
+                let face = sdims.neck_height_mm + flg_h;
+                // 垫片环（玻璃与法兰之间）
+                let gasket = format!("{bname}_gasket");
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": glass_r + 18.0,
+                        "height": 2.0,
+                        "base": pt_at(face),
+                        "axis": d,
+                        "operation": "new",
+                        "body_name": gasket,
+                    }),
+                )?;
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": glass_r,
+                        "height": 8.0,
+                        "base": pt_at(face - 2.0),
+                        "axis": d,
+                        "operation": "cut",
+                        "targets": [gasket],
+                    }),
+                )?;
+                // 视镜玻璃（真实圆盘，嵌在密封面内）
+                let glass = format!("{bname}_glass");
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": glass_r,
+                        "height": 8.0,
+                        "base": pt_at(face),
+                        "axis": d,
+                        "operation": "new",
+                        "body_name": glass,
+                    }),
+                )?;
+                // 压盖法兰（环形，带中心视窗与螺栓孔）
+                let cover = format!("{bname}_cover");
+                let cover_base = pt_at(face + 8.0);
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": sdims.od_mm / 2.0,
+                        "height": 14.0,
+                        "base": cover_base,
+                        "axis": d,
+                        "operation": "new",
+                        "body_name": cover,
+                    }),
+                )?;
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": (glass_r * 0.82).max(10.0),
+                        "height": 30.0,
+                        "base": [
+                            cover_base[0] - d[0] * 8.0,
+                            cover_base[1] - d[1] * 8.0,
+                            cover_base[2] - d[2] * 8.0,
+                        ],
+                        "axis": d,
+                        "operation": "cut",
+                        "targets": [cover],
+                    }),
+                )?;
+                cut_bolt_ring(
+                    &cover,
+                    "sgcover",
+                    cover_base,
                     d,
                     u,
                     v,
                     sdims.bolt_circle_mm * 0.5,
                     9.0,
-                    sdims.neck_height_mm - 6.0,
-                    flg_h + 16.0,
-                    sdims.bolt_count.max(4),
-                    false,
+                    sdims.bolt_count.max(4) as usize,
+                    24.0,
+                )?;
+                // 压盖螺栓实体（贯穿法兰与压盖）
+                let bolt_r = 8.0;
+                let bolt_len = flg_h + 26.0;
+                for bi in 0..sdims.bolt_count.max(4) {
+                    let ba = 360.0 * (bi as f64) / (sdims.bolt_count.max(4) as f64);
+                    let (cy, cz) = (ba.to_radians().cos(), ba.to_radians().sin());
+                    let bc = [
+                        cover_base[0],
+                        cover_base[1]
+                            + u[1] * sdims.bolt_circle_mm * 0.5 * cy
+                            + v[1] * sdims.bolt_circle_mm * 0.5 * cz,
+                        cover_base[2]
+                            + u[2] * sdims.bolt_circle_mm * 0.5 * cy
+                            + v[2] * sdims.bolt_circle_mm * 0.5 * cz,
+                    ];
+                    let bolt = format!("{bname}_sgb{bi}");
+                    cmd(
+                        "solid.cylinder",
+                        json!({
+                            "radius": bolt_r,
+                            "height": bolt_len,
+                            "base": [bc[0] - d[0] * (flg_h + 4.0), bc[1] - d[1] * (flg_h + 4.0), bc[2] - d[2] * (flg_h + 4.0)],
+                            "axis": d,
+                            "operation": "new",
+                            "body_name": bolt,
+                        }),
+                    )?;
+                    cmd(
+                        "solid.combine",
+                        json!({
+                            "target": cover,
+                            "tools": [bolt],
+                            "operation": "join",
+                            "keep_tools": false,
+                        }),
+                    )?;
+                }
+                cmd(
+                    "solid.combine",
+                    json!({
+                        "target": bname,
+                        "tools": [gasket, glass, cover],
+                        "operation": "join",
+                        "touching": "one_body",
+                        "keep_tools": false,
+                    }),
                 )?;
             }
             params.insert("dn".into(), json!(dn));
@@ -437,71 +959,179 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         }
         "level_gauge" => {
             let dn = input.dn.unwrap_or(20.0);
-            let cdist = input.center_distance_mm.unwrap_or(800.0).clamp(150.0, 6000.0);
+            let cdist = input
+                .center_distance_mm
+                .unwrap_or(800.0)
+                .clamp(150.0, 6000.0);
             let pipe_od = catalog::pipe_od(dn, "A").unwrap_or(26.9);
             control::progress(0.2, &format!("创建液位计 {id}：L={cdist:.0} DN{dn:.0}"));
             let (_cid, cname, bname) = create_component(&format!("LEVEL_GAUGE_L{cdist:.0}"))?;
             let x1 = x_abs - cdist / 2.0;
             let x2 = x_abs + cdist / 2.0;
             // 下接管
-            cmd("solid.cylinder", json!({
-                "radius": pipe_od / 2.0,
-                "height": 150.0,
-                "base": [x1, d[1] * r_out, d[2] * r_out],
-                "axis": d,
-                "operation": "new",
-                "body_name": bname,
-            }))?;
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": pipe_od / 2.0,
+                    "height": 150.0,
+                    "base": [x1, d[1] * r_out, d[2] * r_out],
+                    "axis": d,
+                    "operation": "new",
+                    "body_name": bname,
+                }),
+            )?;
             if !preview {
                 // 上接管
                 let top_b = format!("{bname}_top");
-                cmd("solid.cylinder", json!({
-                    "radius": pipe_od / 2.0,
-                    "height": 150.0,
-                    "base": [x2, d[1] * r_out, d[2] * r_out],
-                    "axis": d,
-                    "operation": "new",
-                    "body_name": top_b,
-                }))?;
-                // 液位计主体柱
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": pipe_od / 2.0,
+                        "height": 150.0,
+                        "base": [x2, d[1] * r_out, d[2] * r_out],
+                        "axis": d,
+                        "operation": "new",
+                        "body_name": top_b,
+                    }),
+                )?;
+                // 液位计玻璃管（外管 + 内孔，真实透明管几何）
                 let col_b = format!("{bname}_col");
                 let r_col = r_out + 150.0;
-                cmd("solid.cylinder", json!({
-                    "radius": 30.0,
-                    "height": cdist + 160.0,
-                    "base": [x1 - 80.0, d[1] * r_col, d[2] * r_col],
-                    "axis": [1.0, 0.0, 0.0],
-                    "operation": "new",
-                    "body_name": col_b,
-                }))?;
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": 18.0,
+                        "height": cdist,
+                        "base": [x1, d[1] * r_col, d[2] * r_col],
+                        "axis": [1.0, 0.0, 0.0],
+                        "operation": "new",
+                        "body_name": col_b,
+                    }),
+                )?;
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": 11.0,
+                        "height": cdist + 2.0,
+                        "base": [x1 - 1.0, d[1] * r_col, d[2] * r_col],
+                        "axis": [1.0, 0.0, 0.0],
+                        "operation": "cut",
+                        "targets": [col_b],
+                    }),
+                )?;
+                // 上下阀门：阀体 + 手轮
+                let mut valve_bodies = Vec::new();
+                for (vi, xv) in [x1, x2].iter().enumerate() {
+                    let vb = format!("{bname}_valve{vi}");
+                    let rv = r_out + 90.0;
+                    cmd(
+                        "solid.cylinder",
+                        json!({
+                            "radius": 42.0,
+                            "height": 110.0,
+                            "base": [*xv, d[1] * rv, d[2] * rv],
+                            "axis": d,
+                            "operation": "new",
+                            "body_name": vb,
+                        }),
+                    )?;
+                    let hw = format!("{bname}_hw{vi}");
+                    cmd(
+                        "solid.cylinder",
+                        json!({
+                            "radius": 55.0,
+                            "height": 8.0,
+                            "base": [*xv, d[1] * (rv + 105.0), d[2] * (rv + 105.0)],
+                            "axis": d,
+                            "operation": "new",
+                            "body_name": hw,
+                        }),
+                    )?;
+                    cmd(
+                        "solid.combine",
+                        json!({
+                            "target": vb,
+                            "tools": [hw],
+                            "operation": "join",
+                            "keep_tools": false,
+                        }),
+                    )?;
+                    valve_bodies.push(vb);
+                }
+                // 刻度板（沿玻璃管全长，切向偏移）
+                let scale_b = format!("{bname}_scale");
+                extrude_radial_plate(
+                    &format!("Sk_LGScale_{bname}"),
+                    r_col + 28.0,
+                    r_col + 31.0,
+                    60.0,
+                    input.angle_deg,
+                    x1,
+                    cdist,
+                    "new",
+                    &scale_b,
+                )?;
                 let flg1_b = format!("{bname}_flg1");
-                cmd("solid.cylinder", json!({
-                    "radius": 47.5,
-                    "height": 14.0,
-                    "base": [x1, d[1] * (r_out + 110.0), d[2] * (r_out + 110.0)],
-                    "axis": d,
-                    "operation": "new",
-                    "body_name": flg1_b,
-                }))?;
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": 47.5,
+                        "height": 14.0,
+                        "base": [x1, d[1] * (r_out + 110.0), d[2] * (r_out + 110.0)],
+                        "axis": d,
+                        "operation": "new",
+                        "body_name": flg1_b,
+                    }),
+                )?;
                 let flg2_b = format!("{bname}_flg2");
-                cmd("solid.cylinder", json!({
-                    "radius": 47.5,
-                    "height": 14.0,
-                    "base": [x2, d[1] * (r_out + 110.0), d[2] * (r_out + 110.0)],
-                    "axis": d,
-                    "operation": "new",
-                    "body_name": flg2_b,
-                }))?;
-                cmd("solid.combine", json!({
-                    "target": bname,
-                    "tools": [top_b, col_b, flg1_b, flg2_b],
-                    "operation": "join",
-                    "touching": "one_body",
-                    "keep_tools": false,
-                }))?;
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": 47.5,
+                        "height": 14.0,
+                        "base": [x2, d[1] * (r_out + 110.0), d[2] * (r_out + 110.0)],
+                        "axis": d,
+                        "operation": "new",
+                        "body_name": flg2_b,
+                    }),
+                )?;
+                let mut lg_tools = vec![top_b, col_b, flg1_b, flg2_b, scale_b];
+                lg_tools.extend(valve_bodies);
+                cmd(
+                    "solid.combine",
+                    json!({
+                        "target": bname,
+                        "tools": lg_tools,
+                        "operation": "join",
+                        "touching": "one_body",
+                        "keep_tools": false,
+                    }),
+                )?;
                 // 液位计上下配对法兰均布 4×Ø14 螺栓孔（K=65）
-                cut_bolt_ring(&bname, "lg1", [x1, d[1] * (r_out + 110.0), d[2] * (r_out + 110.0)], d, u, v, 32.5, 7.0, 4, 14.0)?;
-                cut_bolt_ring(&bname, "lg2", [x2, d[1] * (r_out + 110.0), d[2] * (r_out + 110.0)], d, u, v, 32.5, 7.0, 4, 14.0)?;
+                cut_bolt_ring(
+                    &bname,
+                    "lg1",
+                    [x1, d[1] * (r_out + 110.0), d[2] * (r_out + 110.0)],
+                    d,
+                    u,
+                    v,
+                    32.5,
+                    7.0,
+                    4,
+                    14.0,
+                )?;
+                cut_bolt_ring(
+                    &bname,
+                    "lg2",
+                    [x2, d[1] * (r_out + 110.0), d[2] * (r_out + 110.0)],
+                    d,
+                    u,
+                    v,
+                    32.5,
+                    7.0,
+                    4,
+                    14.0,
+                )?;
             }
             params.insert("dn".into(), json!(dn));
             params.insert("center_distance_mm".into(), json!(cdist));
@@ -525,14 +1155,17 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             if !preview {
                 let tang = [0.0, d[2], -d[1]];
                 let r_h = r_out + 32.0;
-                cmd("solid.cylinder", json!({
-                    "radius": 6.0,
-                    "height": 30.0,
-                    "base": [x_abs, d[1] * r_h - tang[1] * 15.0, d[2] * r_h - tang[2] * 15.0],
-                    "axis": tang,
-                    "operation": "cut",
-                    "targets": [bname],
-                }))?;
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": 6.0,
+                        "height": 30.0,
+                        "base": [x_abs, d[1] * r_h - tang[1] * 15.0, d[2] * r_h - tang[2] * 15.0],
+                        "axis": tang,
+                        "operation": "cut",
+                        "targets": [bname],
+                    }),
+                )?;
             }
             (cname, bname, "接地板 50×50×8 (Ø12孔)".to_string())
         }
@@ -542,102 +1175,296 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             let sv = crate::fittings_safety_data::find_safety_valve(dn, pn).ok_or_else(|| {
                 invalid("dn", format!("GB/T 12243 未找到 DN{dn} PN{pn} 弹簧安全阀"))
             })?;
-            control::progress(0.2, &format!("创建弹簧安全阀 {id}：{} DN{}×DN{}", sv.standard, sv.inlet_dn_mm, sv.outlet_dn_mm));
-            let (_cid, cname, bname) = create_component(&format!("SAFETY_VALVE_DN{}", sv.inlet_dn_mm))?;
+            control::progress(
+                0.2,
+                &format!(
+                    "创建弹簧安全阀 {id}：{} DN{}×DN{}",
+                    sv.standard, sv.inlet_dn_mm, sv.outlet_dn_mm
+                ),
+            );
+            let (_cid, cname, bname) =
+                create_component(&format!("SAFETY_VALVE_DN{}", sv.inlet_dn_mm))?;
             let in_r = (sv.inlet_dn_mm as f64 * 0.55).max(18.0);
             let out_r = (sv.outlet_dn_mm as f64 * 0.55).max(24.0);
             let flg_in_r = (sv.inlet_dn_mm as f64 * 1.1 + 35.0).min(170.0);
             let flg_out_r = (sv.outlet_dn_mm as f64 * 1.05 + 35.0).min(195.0);
             // 入口法兰 + 入口颈
-            cmd("solid.cylinder", json!({
-                "radius": in_r,
-                "height": sv.inlet_to_center_mm,
-                "base": mount_base,
-                "axis": d,
-                "operation": "new",
-                "body_name": bname,
-            }))?;
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": in_r,
+                    "height": sv.inlet_to_center_mm,
+                    "base": mount_base,
+                    "axis": d,
+                    "operation": "new",
+                    "body_name": bname,
+                }),
+            )?;
             if !preview {
-                let pt = |dist: f64| [mount_base[0] + d[0] * dist, mount_base[1] + d[1] * dist, mount_base[2] + d[2] * dist];
+                let pt = |dist: f64| {
+                    [
+                        mount_base[0] + d[0] * dist,
+                        mount_base[1] + d[1] * dist,
+                        mount_base[2] + d[2] * dist,
+                    ]
+                };
                 let flg_in = format!("{bname}_fin");
-                cmd("solid.cylinder", json!({ "radius": flg_in_r, "height": 20.0, "base": mount_base, "axis": d, "operation": "new", "body_name": flg_in }))?;
+                cmd(
+                    "solid.cylinder",
+                    json!({ "radius": flg_in_r, "height": 20.0, "base": mount_base, "axis": d, "operation": "new", "body_name": flg_in }),
+                )?;
                 // 上阀盖弹簧筒
                 let bonnet = format!("{bname}_bonnet");
                 let bonnet_h = (sv.inlet_to_center_mm * 1.45).max(160.0);
-                cmd("solid.cylinder", json!({ "radius": in_r * 1.25, "height": bonnet_h, "base": pt(sv.inlet_to_center_mm - 10.0), "axis": d, "operation": "new", "body_name": bonnet }))?;
+                cmd(
+                    "solid.cylinder",
+                    json!({ "radius": in_r * 1.25, "height": bonnet_h, "base": pt(sv.inlet_to_center_mm - 10.0), "axis": d, "operation": "new", "body_name": bonnet }),
+                )?;
+                // 阀盖内腔（弹簧室），保留顶部 20 mm 壁厚
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": in_r * 1.02,
+                        "height": bonnet_h - 20.0,
+                        "base": pt(sv.inlet_to_center_mm - 9.0),
+                        "axis": d,
+                        "operation": "cut",
+                        "targets": [bonnet],
+                    }),
+                )?;
+                // 阀座、阀瓣、阀杆、弹簧、杠杆
+                let seat = format!("{bname}_seat");
+                cmd(
+                    "solid.cylinder",
+                    json!({ "radius": in_r * 0.92, "height": 12.0, "base": pt(sv.inlet_to_center_mm - 10.0), "axis": d, "operation": "new", "body_name": seat }),
+                )?;
+                let disc = format!("{bname}_disc");
+                cmd(
+                    "solid.cylinder",
+                    json!({ "radius": in_r * 0.80, "height": 8.0, "base": pt(sv.inlet_to_center_mm + 2.0), "axis": d, "operation": "new", "body_name": disc }),
+                )?;
+                let stem = format!("{bname}_stem");
+                cmd(
+                    "solid.cylinder",
+                    json!({ "radius": 6.0, "height": bonnet_h * 0.72, "base": pt(sv.inlet_to_center_mm + 10.0), "axis": d, "operation": "new", "body_name": stem }),
+                )?;
+                let spring = format!("{bname}_spring");
+                cmd(
+                    "solid.coil",
+                    json!({
+                        "diameter": in_r * 1.45,
+                        "height": bonnet_h * 0.58,
+                        "revolutions": 6.0,
+                        "section_size": (in_r * 0.18).max(5.0),
+                        "base": pt(sv.inlet_to_center_mm + 22.0),
+                        "axis": d,
+                        "start_angle": 0.0,
+                        "operation": "new",
+                        "body_name": spring,
+                    }),
+                )?;
+                let lever = format!("{bname}_lever");
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": 8.0,
+                        "height": in_r * 3.0,
+                        "base": [
+                            mount_base[0] + d[0] * (sv.inlet_to_center_mm + bonnet_h * 0.98) - u[0] * in_r * 1.5,
+                            mount_base[1] + d[1] * (sv.inlet_to_center_mm + bonnet_h * 0.98) - u[1] * in_r * 1.5,
+                            mount_base[2] + d[2] * (sv.inlet_to_center_mm + bonnet_h * 0.98) - u[2] * in_r * 1.5,
+                        ],
+                        "axis": u,
+                        "operation": "new",
+                        "body_name": lever,
+                    }),
+                )?;
                 // 侧出口管 + 出口法兰（沿 u 方向）
                 let c_pt = pt(sv.inlet_to_center_mm);
                 let out_pipe = format!("{bname}_out");
-                cmd("solid.cylinder", json!({ "radius": out_r, "height": sv.outlet_to_center_mm, "base": c_pt, "axis": u, "operation": "new", "body_name": out_pipe }))?;
-                let out_end = [c_pt[0] + u[0] * (sv.outlet_to_center_mm - 20.0), c_pt[1] + u[1] * (sv.outlet_to_center_mm - 20.0), c_pt[2] + u[2] * (sv.outlet_to_center_mm - 20.0)];
+                cmd(
+                    "solid.cylinder",
+                    json!({ "radius": out_r, "height": sv.outlet_to_center_mm, "base": c_pt, "axis": u, "operation": "new", "body_name": out_pipe }),
+                )?;
+                let out_end = [
+                    c_pt[0] + u[0] * (sv.outlet_to_center_mm - 20.0),
+                    c_pt[1] + u[1] * (sv.outlet_to_center_mm - 20.0),
+                    c_pt[2] + u[2] * (sv.outlet_to_center_mm - 20.0),
+                ];
                 let flg_out = format!("{bname}_fout");
-                cmd("solid.cylinder", json!({ "radius": flg_out_r, "height": 20.0, "base": out_end, "axis": u, "operation": "new", "body_name": flg_out }))?;
-                cmd("solid.combine", json!({
-                    "target": bname,
-                    "tools": [flg_in, bonnet, out_pipe, flg_out],
-                    "operation": "join",
-                    "keep_tools": false,
-                }))?;
+                cmd(
+                    "solid.cylinder",
+                    json!({ "radius": flg_out_r, "height": 20.0, "base": out_end, "axis": u, "operation": "new", "body_name": flg_out }),
+                )?;
+                cmd(
+                    "solid.combine",
+                    json!({
+                        "target": bname,
+                        "tools": [flg_in, bonnet, out_pipe, flg_out, seat, disc, stem, spring, lever],
+                        "operation": "join",
+                        "keep_tools": false,
+                    }),
+                )?;
+                // 入口通道与出口通道
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": in_r * 0.72,
+                        "height": sv.inlet_to_center_mm + 16.0,
+                        "base": [mount_base[0] - d[0] * 2.0, mount_base[1] - d[1] * 2.0, mount_base[2] - d[2] * 2.0],
+                        "axis": d,
+                        "operation": "cut",
+                        "targets": [bname],
+                    }),
+                )?;
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": out_r * 0.72,
+                        "height": sv.outlet_to_center_mm + 4.0,
+                        "base": [c_pt[0] - u[0] * 2.0, c_pt[1] - u[1] * 2.0, c_pt[2] - u[2] * 2.0],
+                        "axis": u,
+                        "operation": "cut",
+                        "targets": [bname],
+                    }),
+                )?;
                 let n_in = if sv.inlet_dn_mm >= 100 { 8 } else { 4 };
                 let hr_in = if sv.inlet_dn_mm >= 50 { 9.0 } else { 7.0 };
-                cut_bolt_ring(&bname, "svin", mount_base, d, u, v, flg_in_r * 0.76, hr_in, n_in, 20.0)?;
+                cut_bolt_ring(
+                    &bname,
+                    "svin",
+                    mount_base,
+                    d,
+                    u,
+                    v,
+                    flg_in_r * 0.76,
+                    hr_in,
+                    n_in,
+                    20.0,
+                )?;
                 let n_out = if sv.outlet_dn_mm >= 100 { 8 } else { 4 };
                 let hr_out = if sv.outlet_dn_mm >= 50 { 9.0 } else { 7.0 };
-                cut_bolt_ring(&bname, "svout", out_end, u, d, v, flg_out_r * 0.76, hr_out, n_out, 20.0)?;
+                cut_bolt_ring(
+                    &bname,
+                    "svout",
+                    out_end,
+                    u,
+                    d,
+                    v,
+                    flg_out_r * 0.76,
+                    hr_out,
+                    n_out,
+                    20.0,
+                )?;
             }
             params.insert("standard".into(), json!(sv.standard));
             params.insert("dn".into(), json!(sv.inlet_dn_mm));
             params.insert("outlet_dn_mm".into(), json!(sv.outlet_dn_mm));
             params.insert("pn_bar".into(), json!(sv.pn_bar));
             params.insert("mass_kg".into(), json!(sv.unit_weight_kg));
-            (cname, bname, format!("{} DN{}×{} PN{}", sv.standard, sv.inlet_dn_mm, sv.outlet_dn_mm, sv.pn_bar))
+            (
+                cname,
+                bname,
+                format!(
+                    "{} DN{}×{} PN{}",
+                    sv.standard, sv.inlet_dn_mm, sv.outlet_dn_mm, sv.pn_bar
+                ),
+            )
         }
         "breather_valve" | "flame_arrestor" => {
             let is_br = atype == "breather_valve";
             let dkind = if is_br { "BREATHER" } else { "ARRESTOR" };
             let dn = input.dn.unwrap_or(100.0).round() as u32;
-            let rec = crate::fittings_safety_data::find_breather_arrestor(dkind, dn).ok_or_else(|| {
-                invalid("dn", format!("未找到 DN{dn} 规格"))
-            })?;
+            let rec = crate::fittings_safety_data::find_breather_arrestor(dkind, dn)
+                .ok_or_else(|| invalid("dn", format!("未找到 DN{dn} 规格")))?;
             let label = if is_br { "呼吸阀" } else { "阻火器" };
-            control::progress(0.2, &format!("创建{label} {id}：{} DN{}", rec.standard, rec.dn_mm));
+            control::progress(
+                0.2,
+                &format!("创建{label} {id}：{} DN{}", rec.standard, rec.dn_mm),
+            );
             let (_cid, cname, bname) = create_component(&format!("{dkind}_DN{}", rec.dn_mm))?;
             let flg_r = (rec.dn_mm as f64 * 0.95 + 40.0).min(rec.outer_dia_mm * 0.5);
-            let pt = |dist: f64| [mount_base[0] + d[0] * dist, mount_base[1] + d[1] * dist, mount_base[2] + d[2] * dist];
+            let pt = |dist: f64| {
+                [
+                    mount_base[0] + d[0] * dist,
+                    mount_base[1] + d[1] * dist,
+                    mount_base[2] + d[2] * dist,
+                ]
+            };
             // 底部法兰
-            cmd("solid.cylinder", json!({ "radius": flg_r, "height": 22.0, "base": mount_base, "axis": d, "operation": "new", "body_name": bname }))?;
+            cmd(
+                "solid.cylinder",
+                json!({ "radius": flg_r, "height": 22.0, "base": mount_base, "axis": d, "operation": "new", "body_name": bname }),
+            )?;
             if !preview {
                 let mut tools = Vec::new();
                 if is_br {
                     // 阀体 + 顶部防雨帽
                     let body_h = (rec.total_height_mm - 52.0).max(120.0);
                     let vb = format!("{bname}_vb");
-                    cmd("solid.cylinder", json!({ "radius": rec.outer_dia_mm * 0.36, "height": body_h, "base": pt(20.0), "axis": d, "operation": "new", "body_name": vb }))?;
+                    cmd(
+                        "solid.cylinder",
+                        json!({ "radius": rec.outer_dia_mm * 0.36, "height": body_h, "base": pt(20.0), "axis": d, "operation": "new", "body_name": vb }),
+                    )?;
                     tools.push(vb);
                     let cap = format!("{bname}_cap");
-                    cmd("solid.cylinder", json!({ "radius": rec.outer_dia_mm * 0.5, "height": 34.0, "base": pt(rec.total_height_mm - 34.0), "axis": d, "operation": "new", "body_name": cap }))?;
+                    cmd(
+                        "solid.cylinder",
+                        json!({ "radius": rec.outer_dia_mm * 0.5, "height": 34.0, "base": pt(rec.total_height_mm - 34.0), "axis": d, "operation": "new", "body_name": cap }),
+                    )?;
                     tools.push(cap);
                 } else {
                     // 阻火芯壳体 + 顶部法兰
                     let core_h = (rec.total_height_mm - 44.0).max(80.0);
                     let core = format!("{bname}_core");
-                    cmd("solid.cylinder", json!({ "radius": rec.outer_dia_mm * 0.5, "height": core_h, "base": pt(20.0), "axis": d, "operation": "new", "body_name": core }))?;
+                    cmd(
+                        "solid.cylinder",
+                        json!({ "radius": rec.outer_dia_mm * 0.5, "height": core_h, "base": pt(20.0), "axis": d, "operation": "new", "body_name": core }),
+                    )?;
                     tools.push(core);
                     let top_f = format!("{bname}_topf");
-                    cmd("solid.cylinder", json!({ "radius": flg_r, "height": 22.0, "base": pt(rec.total_height_mm - 22.0), "axis": d, "operation": "new", "body_name": top_f }))?;
+                    cmd(
+                        "solid.cylinder",
+                        json!({ "radius": flg_r, "height": 22.0, "base": pt(rec.total_height_mm - 22.0), "axis": d, "operation": "new", "body_name": top_f }),
+                    )?;
                     tools.push(top_f);
                 }
-                cmd("solid.combine", json!({
-                    "target": bname,
-                    "tools": tools,
-                    "operation": "join",
-                    "keep_tools": false,
-                }))?;
+                cmd(
+                    "solid.combine",
+                    json!({
+                        "target": bname,
+                        "tools": tools,
+                        "operation": "join",
+                        "keep_tools": false,
+                    }),
+                )?;
                 let n_b = if rec.dn_mm >= 100 { 8 } else { 4 };
                 let hr_b = if rec.dn_mm >= 50 { 9.0 } else { 7.0 };
-                cut_bolt_ring(&bname, "bot", mount_base, d, u, v, flg_r * 0.78, hr_b, n_b, 22.0)?;
+                cut_bolt_ring(
+                    &bname,
+                    "bot",
+                    mount_base,
+                    d,
+                    u,
+                    v,
+                    flg_r * 0.78,
+                    hr_b,
+                    n_b,
+                    22.0,
+                )?;
                 if !is_br {
-                    cut_bolt_ring(&bname, "top", pt(rec.total_height_mm - 22.0), d, u, v, flg_r * 0.78, hr_b, n_b, 22.0)?;
+                    cut_bolt_ring(
+                        &bname,
+                        "top",
+                        pt(rec.total_height_mm - 22.0),
+                        d,
+                        u,
+                        v,
+                        flg_r * 0.78,
+                        hr_b,
+                        n_b,
+                        22.0,
+                    )?;
                 }
             }
             params.insert("standard".into(), json!(rec.standard));
@@ -645,7 +1472,14 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             params.insert("outer_dia_mm".into(), json!(rec.outer_dia_mm));
             params.insert("total_height_mm".into(), json!(rec.total_height_mm));
             params.insert("mass_kg".into(), json!(rec.unit_weight_kg));
-            (cname, bname, format!("{} DN{} Ø{:.0}×H{:.0}", rec.standard, rec.dn_mm, rec.outer_dia_mm, rec.total_height_mm))
+            (
+                cname,
+                bname,
+                format!(
+                    "{} DN{} Ø{:.0}×H{:.0}",
+                    rec.standard, rec.dn_mm, rec.outer_dia_mm, rec.total_height_mm
+                ),
+            )
         }
         "platform" => {
             if is_head {
@@ -653,7 +1487,10 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             }
             let width = input.platform_width_mm.unwrap_or(800.0);
             if !(600.0..=1500.0).contains(&width) {
-                return Err(invalid("platform_width_mm", "GB 4053.3 平台宽度需在 600 ~ 1500 mm 之间"));
+                return Err(invalid(
+                    "platform_width_mm",
+                    "GB 4053.3 平台宽度需在 600 ~ 1500 mm 之间",
+                ));
             }
             let arc_deg = input.platform_arc_deg.unwrap_or(180.0);
             if !(45.0..=360.0).contains(&arc_deg) {
@@ -666,8 +1503,12 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             let rail_h = 1050.0;
             let arc_rad = arc_deg.to_radians();
             let full_ring = arc_deg >= 355.0;
-            control::progress(0.2, &format!("创建操作平台 {id}：GB 4053.3 W={width:.0} {arc_deg:.0}°"));
-            let (comp_id, cname, bname) = create_component(&format!("PLATFORM_W{width:.0}_{arc_deg:.0}D"))?;
+            control::progress(
+                0.2,
+                &format!("创建操作平台 {id}：GB 4053.3 W={width:.0} {arc_deg:.0}°"),
+            );
+            let (comp_id, cname, bname) =
+                create_component(&format!("PLATFORM_W{width:.0}_{arc_deg:.0}D"))?;
 
             let a_start = input.angle_deg - arc_deg * 0.5;
             let yz_at = |ang: f64, r: f64| {
@@ -681,22 +1522,28 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
 
             // 1. 平台花纹钢板/格栅踏板
             if full_ring {
-                cmd("solid.cylinder", json!({
-                    "radius": r_ext,
-                    "height": deck_t,
-                    "base": [x_abs, 0.0, 0.0],
-                    "axis": [1.0, 0.0, 0.0],
-                    "operation": "new",
-                    "body_name": bname,
-                }))?;
-                cmd("solid.cylinder", json!({
-                    "radius": r_in,
-                    "height": deck_t + 20.0,
-                    "base": [x_abs - 10.0, 0.0, 0.0],
-                    "axis": [1.0, 0.0, 0.0],
-                    "operation": "cut",
-                    "targets": [bname],
-                }))?;
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": r_ext,
+                        "height": deck_t,
+                        "base": [x_abs, 0.0, 0.0],
+                        "axis": [1.0, 0.0, 0.0],
+                        "operation": "new",
+                        "body_name": bname,
+                    }),
+                )?;
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": r_in,
+                        "height": deck_t + 20.0,
+                        "base": [x_abs - 10.0, 0.0, 0.0],
+                        "axis": [1.0, 0.0, 0.0],
+                        "operation": "cut",
+                        "targets": [bname],
+                    }),
+                )?;
             } else {
                 let segs = ((arc_deg / 15.0).ceil() as usize).clamp(4, 24);
                 let mut pts = Vec::with_capacity((segs + 1) * 2);
@@ -734,40 +1581,93 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 let post_count = if full_ring { n_spans } else { n_spans + 1 };
                 let mut post_angles = Vec::with_capacity(post_count);
                 for i in 0..post_count {
-                    let ang = a_start + arc_deg * (i as f64) / (n_spans as f64);
-                    post_angles.push(ang);
-                    let pb = format!("{bname}_p{i}");
-                    cmd("solid.cylinder", json!({
+                    post_angles.push(a_start + arc_deg * (i as f64) / (n_spans as f64));
+                }
+                // 立杆：1 根种子 + 环形阵列（绕筒体轴线，正向）
+                let p0b = format!("{bname}_p0");
+                cmd(
+                    "solid.cylinder",
+                    json!({
                         "radius": 19.0,
                         "height": rail_h,
-                        "base": pt3_at(x_abs + deck_t - 1.0, ang, post_r),
+                        "base": pt3_at(x_abs + deck_t - 1.0, post_angles[0], post_r),
                         "axis": [1.0, 0.0, 0.0],
                         "operation": "new",
-                        "body_name": pb,
-                    }))?;
-                    tools.push(pb);
+                        "body_name": p0b,
+                    }),
+                )?;
+                tools.push(p0b.clone());
+                if post_count > 1 {
+                    let rep = cmd(
+                        "solid.pattern.circular",
+                        json!({
+                            "bodies": [p0b],
+                            "axis": { "origin": [0.0, 0.0, 0.0], "dir": [1.0, 0.0, 0.0] },
+                            "count": post_count,
+                            "angle": format!("{:.6} deg", arc_deg),
+                            "reversed": true,
+                            "body_name_template": format!("{bname}_p{{i}}"),
+                            "body_name_start": 1,
+                        }),
+                    )?;
+                    if let Some(arr) = rep.get("created_bodies").and_then(|v| v.as_array()) {
+                        for v in arr {
+                            if let Some(n) = v.as_str() {
+                                tools.push(n.to_string());
+                            }
+                        }
+                    }
                 }
 
-                // 2. 顶部扶手（H=1050）与中间横杆（H=525）
-                for i in 0..n_spans {
-                    let a0 = post_angles[i];
-                    let a1 = if full_ring { post_angles[(i + 1) % post_count] } else { post_angles[i + 1] };
-                    for &(h_off, rad, tag) in &[(rail_h, 16.0, "tr"), (525.0, 12.5, "mr")] {
-                        let p0 = pt3_at(x_abs + deck_t + h_off, a0, post_r);
-                        let p1 = pt3_at(x_abs + deck_t + h_off, a1, post_r);
-                        let dv = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
-                        let seg_l = (dv[0] * dv[0] + dv[1] * dv[1] + dv[2] * dv[2]).sqrt();
-                        if seg_l > 1.0 {
-                            let rb = format!("{bname}_{tag}{i}");
-                            cmd("solid.cylinder", json!({
+                // 2. 顶部扶手（H=1050）与中间横杆（H=525）：1 段种子 + 环形阵列
+                let a0 = post_angles[0];
+                let a1 = if full_ring {
+                    post_angles[1 % post_count]
+                } else {
+                    post_angles[1]
+                };
+                for &(h_off, rad, tag) in &[(rail_h, 16.0, "tr"), (525.0, 12.5, "mr")] {
+                    let p0 = pt3_at(x_abs + deck_t + h_off, a0, post_r);
+                    let p1 = pt3_at(x_abs + deck_t + h_off, a1, post_r);
+                    let dv = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+                    let seg_l = (dv[0] * dv[0] + dv[1] * dv[1] + dv[2] * dv[2]).sqrt();
+                    if seg_l > 1.0 {
+                        let rb = format!("{bname}_{tag}0");
+                        cmd(
+                            "solid.cylinder",
+                            json!({
                                 "radius": rad,
                                 "height": seg_l,
                                 "base": p0,
                                 "axis": [dv[0] / seg_l, dv[1] / seg_l, dv[2] / seg_l],
                                 "operation": "new",
                                 "body_name": rb,
-                            }))?;
-                            tools.push(rb);
+                            }),
+                        )?;
+                        tools.push(rb.clone());
+                        if n_spans > 1 {
+                            // 每段张角 = arc/n，n 份首尾相接：总跨角 arc*(n-1)/n
+                            let span = arc_deg * (n_spans as f64 - 1.0) / (n_spans as f64);
+                            let rep = cmd(
+                                "solid.pattern.circular",
+                                json!({
+                                    "bodies": [rb],
+                                    "axis": { "origin": [0.0, 0.0, 0.0], "dir": [1.0, 0.0, 0.0] },
+                                    "count": n_spans,
+                                    "angle": format!("{:.6} deg", span),
+                                    "reversed": true,
+                                    "body_name_template": format!("{bname}_{tag}{{i}}"),
+                                    "body_name_start": 1,
+                                }),
+                            )?;
+                            if let Some(arr) = rep.get("created_bodies").and_then(|v| v.as_array())
+                            {
+                                for v in arr {
+                                    if let Some(n) = v.as_str() {
+                                        tools.push(n.to_string());
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -775,22 +1675,28 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 // 3. 踢脚板（H=100 mm，沿外缘）
                 let kick_b = format!("{bname}_kick");
                 if full_ring {
-                    cmd("solid.cylinder", json!({
-                        "radius": r_ext,
-                        "height": 100.0,
-                        "base": [x_abs + deck_t - 1.0, 0.0, 0.0],
-                        "axis": [1.0, 0.0, 0.0],
-                        "operation": "new",
-                        "body_name": kick_b,
-                    }))?;
-                    cmd("solid.cylinder", json!({
-                        "radius": r_ext - 6.0,
-                        "height": 120.0,
-                        "base": [x_abs + deck_t - 10.0, 0.0, 0.0],
-                        "axis": [1.0, 0.0, 0.0],
-                        "operation": "cut",
-                        "targets": [kick_b],
-                    }))?;
+                    cmd(
+                        "solid.cylinder",
+                        json!({
+                            "radius": r_ext,
+                            "height": 100.0,
+                            "base": [x_abs + deck_t - 1.0, 0.0, 0.0],
+                            "axis": [1.0, 0.0, 0.0],
+                            "operation": "new",
+                            "body_name": kick_b,
+                        }),
+                    )?;
+                    cmd(
+                        "solid.cylinder",
+                        json!({
+                            "radius": r_ext - 6.0,
+                            "height": 120.0,
+                            "base": [x_abs + deck_t - 10.0, 0.0, 0.0],
+                            "axis": [1.0, 0.0, 0.0],
+                            "operation": "cut",
+                            "targets": [kick_b],
+                        }),
+                    )?;
                 } else {
                     let segs = ((arc_deg / 15.0).ceil() as usize).clamp(4, 24);
                     let mut kpts = Vec::with_capacity((segs + 1) * 2);
@@ -844,13 +1750,16 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     tools.push(bb);
                 }
 
-                cmd("solid.combine", json!({
-                    "target": bname,
-                    "tools": tools,
-                    "operation": "join",
-                    "touching": "one_body",
-                    "keep_tools": false,
-                }))?;
+                cmd(
+                    "solid.combine",
+                    json!({
+                        "target": bname,
+                        "tools": tools,
+                        "operation": "join",
+                        "touching": "one_body",
+                        "keep_tools": false,
+                    }),
+                )?;
             }
 
             let area_m2 = 0.5 * (r_ext * r_ext - r_in * r_in) * arc_rad * 1e-6;
@@ -858,11 +1767,18 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             params.insert("standard".into(), json!("GB 4053.3-2009"));
             params.insert("platform_width_mm".into(), json!(width));
             params.insert("platform_arc_deg".into(), json!(arc_deg));
-            params.insert("platform_area_m2".into(), json!((area_m2 * 100.0).round() / 100.0));
+            params.insert(
+                "platform_area_m2".into(),
+                json!((area_m2 * 100.0).round() / 100.0),
+            );
             params.insert("rail_height_mm".into(), json!(rail_h));
             params.insert("bracket_count".into(), json!(n_brackets));
             params.insert("mass_kg".into(), json!((mass_kg * 10.0).round() / 10.0));
-            (cname, bname, format!("GB 4053.3 W={width:.0} {arc_deg:.0}° ({area_m2:.2}m²)"))
+            (
+                cname,
+                bname,
+                format!("GB 4053.3 W={width:.0} {arc_deg:.0}° ({area_m2:.2}m²)"),
+            )
         }
         "ladder" => {
             if is_head {
@@ -870,7 +1786,10 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             }
             let len = input.ladder_length_mm.unwrap_or(3600.0);
             if !(600.0..=15000.0).contains(&len) {
-                return Err(invalid("ladder_length_mm", "GB 4053.1 钢直梯高度需在 600 ~ 15000 mm 之间"));
+                return Err(invalid(
+                    "ladder_length_mm",
+                    "GB 4053.1 钢直梯高度需在 600 ~ 15000 mm 之间",
+                ));
             }
             let standoff = input.standoff_mm.unwrap_or(200.0).clamp(150.0, 400.0);
             let with_cage = input.with_cage.unwrap_or(len > 3000.0);
@@ -879,51 +1798,57 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             let rung_count = (len / rung_pitch).floor().max(2.0) as usize;
             let r_lad = r_out + standoff;
             let tang = [0.0, d[2], -d[1]];
-            let pt_rt = |x: f64, r: f64, s: f64| [
-                x,
-                d[1] * r + tang[1] * s,
-                d[2] * r + tang[2] * s,
-            ];
+            let pt_rt =
+                |x: f64, r: f64, s: f64| [x, d[1] * r + tang[1] * s, d[2] * r + tang[2] * s];
             control::progress(0.2, &format!("创建钢直梯 {id}：GB 4053.1 L={len:.0}"));
             let (_cid, cname, bname) = create_component(&format!("LADDER_L{len:.0}"))?;
 
             // 1. 左梯梁
-            cmd("solid.cylinder", json!({
-                "radius": 18.0,
-                "height": len,
-                "base": pt_rt(x_abs, r_lad, -half_w),
-                "axis": [1.0, 0.0, 0.0],
-                "operation": "new",
-                "body_name": bname,
-            }))?;
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": 18.0,
+                    "height": len,
+                    "base": pt_rt(x_abs, r_lad, -half_w),
+                    "axis": [1.0, 0.0, 0.0],
+                    "operation": "new",
+                    "body_name": bname,
+                }),
+            )?;
 
             if !preview {
                 let mut tools: Vec<String> = Vec::new();
                 // 右梯梁
                 let rrail = format!("{bname}_rr");
-                cmd("solid.cylinder", json!({
-                    "radius": 18.0,
-                    "height": len,
-                    "base": pt_rt(x_abs, r_lad, half_w),
-                    "axis": [1.0, 0.0, 0.0],
-                    "operation": "new",
-                    "body_name": rrail,
-                }))?;
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": 18.0,
+                        "height": len,
+                        "base": pt_rt(x_abs, r_lad, half_w),
+                        "axis": [1.0, 0.0, 0.0],
+                        "operation": "new",
+                        "body_name": rrail,
+                    }),
+                )?;
                 tools.push(rrail);
 
-                // 2. Ø20 踏棍（300 mm 步距，几何渲染上限 24 根）
-                let render_rungs = rung_count.min(24);
+                // 2. Ø20 踏棍（GB 4053.1，300 mm 步距，全数量）
+                let render_rungs = rung_count;
                 for i in 0..render_rungs {
                     let xr = x_abs + (i as f64 + 0.5) * len / (render_rungs as f64);
                     let rb = format!("{bname}_rg{i}");
-                    cmd("solid.cylinder", json!({
-                        "radius": 10.0,
-                        "height": half_w * 2.0,
-                        "base": pt_rt(xr, r_lad, -half_w),
-                        "axis": tang,
-                        "operation": "new",
-                        "body_name": rb,
-                    }))?;
+                    cmd(
+                        "solid.cylinder",
+                        json!({
+                            "radius": 10.0,
+                            "height": half_w * 2.0,
+                            "base": pt_rt(xr, r_lad, -half_w),
+                            "axis": tang,
+                            "operation": "new",
+                            "body_name": rb,
+                        }),
+                    )?;
                     tools.push(rb);
                 }
 
@@ -933,14 +1858,17 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     let xt = x_abs + len * (i as f64) / ((n_ties - 1) as f64);
                     for &(side, stag) in &[(-half_w, "l"), (half_w, "r")] {
                         let tb = format!("{bname}_tie{i}{stag}");
-                        cmd("solid.cylinder", json!({
-                            "radius": 12.0,
-                            "height": standoff + 4.0,
-                            "base": pt_rt(xt, r_out - 2.0, side),
-                            "axis": d,
-                            "operation": "new",
-                            "body_name": tb,
-                        }))?;
+                        cmd(
+                            "solid.cylinder",
+                            json!({
+                                "radius": 12.0,
+                                "height": standoff + 4.0,
+                                "base": pt_rt(xt, r_out - 2.0, side),
+                                "axis": d,
+                                "operation": "new",
+                                "body_name": tb,
+                            }),
+                        )?;
                         tools.push(tb);
                     }
                 }
@@ -951,27 +1879,31 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     let x_c1 = x_abs + len + 1050.0;
                     let cage_h = (x_c1 - x_c0).max(600.0);
                     let r_cage = 350.0;
-                    let r_center = r_lad + r_cage;
+                    // 护笼中心与梯子中心重合，Ø700 笼体真正包围梯子，而不是挂在梯子前方。
+                    let r_center = r_lad;
                     let hoop_angles: [f64; 7] = [-90.0, -60.0, -30.0, 0.0, 30.0, 60.0, 90.0];
                     let cage_pt = |x: f64, deg: f64| {
                         let rad = deg.to_radians();
                         pt_rt(x, r_center + r_cage * rad.cos(), r_cage * rad.sin())
                     };
-                    // 5 根立杆（沿外半圆均布）
-                    for (idx, &deg) in [-60.0, -30.0, 0.0, 30.0, 60.0].iter().enumerate() {
+                    // 7 根立杆（沿外半圆每 30° 一根，含两侧端杆）
+                    for (idx, &deg) in hoop_angles.iter().enumerate() {
                         let vb = format!("{bname}_cv{idx}");
-                        cmd("solid.cylinder", json!({
-                            "radius": 10.0,
-                            "height": cage_h,
-                            "base": cage_pt(x_c0, deg),
-                            "axis": [1.0, 0.0, 0.0],
-                            "operation": "new",
-                            "body_name": vb,
-                        }))?;
+                        cmd(
+                            "solid.cylinder",
+                            json!({
+                                "radius": 10.0,
+                                "height": cage_h,
+                                "base": cage_pt(x_c0, deg),
+                                "axis": [1.0, 0.0, 0.0],
+                                "operation": "new",
+                                "body_name": vb,
+                            }),
+                        )?;
                         tools.push(vb);
                     }
-                    // 水平护笼圈（每 1200 mm 一道，上限 8 道）
-                    let n_hoops = ((cage_h / 1200.0).ceil() as usize + 1).clamp(2, 8);
+                    // 水平护笼圈（每 1200 mm 一道，按实际梯高全数量生成，15 m 梯约 14 道）
+                    let n_hoops = ((cage_h / 1200.0).ceil() as usize + 1).clamp(2, 20);
                     for h in 0..n_hoops {
                         let xh = x_c0 + cage_h * (h as f64) / ((n_hoops - 1) as f64);
                         for s in 0..(hoop_angles.len() - 1) {
@@ -981,27 +1913,33 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                             let seg_l = (dv[0] * dv[0] + dv[1] * dv[1] + dv[2] * dv[2]).sqrt();
                             if seg_l > 1.0 {
                                 let hb = format!("{bname}_ch{h}_{s}");
-                                cmd("solid.cylinder", json!({
-                                    "radius": 10.0,
-                                    "height": seg_l,
-                                    "base": p0,
-                                    "axis": [dv[0] / seg_l, dv[1] / seg_l, dv[2] / seg_l],
-                                    "operation": "new",
-                                    "body_name": hb,
-                                }))?;
+                                cmd(
+                                    "solid.cylinder",
+                                    json!({
+                                        "radius": 10.0,
+                                        "height": seg_l,
+                                        "base": p0,
+                                        "axis": [dv[0] / seg_l, dv[1] / seg_l, dv[2] / seg_l],
+                                        "operation": "new",
+                                        "body_name": hb,
+                                    }),
+                                )?;
                                 tools.push(hb);
                             }
                         }
                     }
                 }
 
-                cmd("solid.combine", json!({
-                    "target": bname,
-                    "tools": tools,
-                    "operation": "join",
-                    "touching": "one_body",
-                    "keep_tools": false,
-                }))?;
+                cmd(
+                    "solid.combine",
+                    json!({
+                        "target": bname,
+                        "tools": tools,
+                        "operation": "join",
+                        "touching": "one_body",
+                        "keep_tools": false,
+                    }),
+                )?;
             }
 
             let cage_len_m = if with_cage && len > 2100.0 {

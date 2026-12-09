@@ -1,0 +1,26 @@
+{
+  "entry": "insert-accessory",
+  "description": "GB 4053.1 12m 钢直梯，验证护笼圈数不受 8 道限制",
+  "design": "base_shell.sc",
+  "params": {
+    "parent_id": "shell_1",
+    "accessory_type": "ladder",
+    "ladder_length_mm": 12000,
+    "with_cage": true,
+    "standoff_mm": 200,
+    "angle_deg": 0,
+    "axial_pos_mm": 300,
+    "material": "Q235B",
+    "if_revision": 1
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "kind": "ladder",
+        "parent_id": "shell_1",
+        "x_mm": 300
+      }
+    }
+  }
+}

@@ -230,181 +230,186 @@ pub fn update(params: &Value) -> Result<Value, PluginError> {
     let raw_cid = opt_str(params, "chamber_id").unwrap_or("ch_1");
     let vessel_vol_m3 = panel::vessel_volume_m3(&doc);
 
-    let (active_chamber_id, chamber_category, eff_volume_m3, cls_note) = if action
-        .eq_ignore_ascii_case("delete")
-    {
-        let before = doc.tech_spec.chambers.len();
-        doc.tech_spec.chambers.retain(|c| c.id != raw_cid);
-        if doc.tech_spec.chambers.len() == before {
-            return Err(invalid(
-                "chamber_id",
-                format!("未找到待删除的压力腔 {raw_cid}"),
-            ));
-        }
-        (
-            raw_cid.to_string(),
-            String::new(),
-            vessel_vol_m3,
-            format!("已删除压力腔 {raw_cid}"),
-        )
-    } else {
-        let target_id = if raw_cid.eq_ignore_ascii_case("new") {
-            next_chamber_id(&doc.tech_spec.chambers)
+    let (active_chamber_id, chamber_category, eff_volume_m3, cls_note) =
+        if action.eq_ignore_ascii_case("delete") {
+            let before = doc.tech_spec.chambers.len();
+            doc.tech_spec.chambers.retain(|c| c.id != raw_cid);
+            if doc.tech_spec.chambers.len() == before {
+                return Err(invalid(
+                    "chamber_id",
+                    format!("未找到待删除的压力腔 {raw_cid}"),
+                ));
+            }
+            (
+                raw_cid.to_string(),
+                String::new(),
+                vessel_vol_m3,
+                format!("已删除压力腔 {raw_cid}"),
+            )
         } else {
-            raw_cid.to_string()
+            let target_id = if raw_cid.eq_ignore_ascii_case("new") {
+                next_chamber_id(&doc.tech_spec.chambers)
+            } else {
+                raw_cid.to_string()
+            };
+
+            let idx = match doc
+                .tech_spec
+                .chambers
+                .iter()
+                .position(|c| c.id == target_id)
+            {
+                Some(i) => i,
+                None => {
+                    doc.tech_spec.chambers.push(Chamber {
+                        id: target_id.clone(),
+                        name: if target_id == "ch_1" {
+                            "主腔".to_string()
+                        } else {
+                            target_id.clone()
+                        },
+                        vessel_category: String::new(),
+                        design_pressure_mpa: None,
+                        work_pressure_mpa: None,
+                        design_temp_c: None,
+                        medium: None,
+                        medium_group: Some("second".to_string()),
+                        toxicity_hazard: Some("mild".to_string()),
+                        corrosion_allowance_mm: Some(2.0),
+                        weld_efficiency: Some(0.85),
+                        ndt_method: Some("RT".to_string()),
+                        ndt_ratio_pct: Some(20.0),
+                        ndt_grade: Some("III".to_string()),
+                        pwht: Some(false),
+                        test_medium: Some("water".to_string()),
+                        test_position: Some("horizontal".to_string()),
+                        test_pressure_mpa: None,
+                        extra: Map::new(),
+                    });
+                    doc.tech_spec.chambers.len() - 1
+                }
+            };
+
+            let ch = &mut doc.tech_spec.chambers[idx];
+            if let Some(name) = opt_str(params, "chamber_name") {
+                ch.name = name.to_string();
+            }
+            if let Some(p) = opt_f64(params, "design_pressure_mpa") {
+                if p < 0.0 {
+                    return Err(invalid("design_pressure_mpa", "设计压力不能为负"));
+                }
+                ch.design_pressure_mpa = Some(p);
+            }
+            if let Some(p) = opt_f64(params, "work_pressure_mpa") {
+                ch.work_pressure_mpa = Some(p);
+            }
+            if let Some(t) = opt_f64(params, "design_temp_c") {
+                ch.design_temp_c = Some(t);
+            }
+            if let Some(m) = opt_str(params, "medium") {
+                ch.medium = Some(m.to_string());
+            }
+            if let Some(mg) = opt_str(params, "medium_group") {
+                if !matches!(mg, "first" | "second") {
+                    return Err(invalid(
+                        "medium_group",
+                        "介质分组仅支持 first（第一组）或 second（第二组）",
+                    ));
+                }
+                ch.medium_group = Some(mg.to_string());
+            }
+            if let Some(tox) = opt_str(params, "toxicity_hazard") {
+                if !matches!(tox, "extreme" | "high" | "moderate" | "mild") {
+                    return Err(invalid(
+                        "toxicity_hazard",
+                        "毒性危害程度仅支持 extreme / high / moderate / mild",
+                    ));
+                }
+                ch.toxicity_hazard = Some(tox.to_string());
+            }
+            if let Some(ca) = opt_f64(params, "corrosion_allowance_mm") {
+                if ca < 0.0 {
+                    return Err(invalid("corrosion_allowance_mm", "腐蚀裕量不能为负"));
+                }
+                ch.corrosion_allowance_mm = Some(ca);
+            }
+            if let Some(phi) = opt_f64(params, "weld_efficiency") {
+                if !(0.1..=1.0).contains(&phi) {
+                    return Err(invalid(
+                        "weld_efficiency",
+                        "焊接接头系数 φ 应在 0.1 ~ 1.0 之间",
+                    ));
+                }
+                ch.weld_efficiency = Some(phi);
+            }
+            if let Some(ndt) = opt_str(params, "ndt_method") {
+                ch.ndt_method = Some(ndt.to_string());
+            }
+            if let Some(ratio) = opt_f64(params, "ndt_ratio_pct") {
+                if !(0.0..=100.0).contains(&ratio) {
+                    return Err(invalid("ndt_ratio_pct", "无损检测比例应在 0 ~ 100% 之间"));
+                }
+                ch.ndt_ratio_pct = Some(ratio);
+            }
+            if let Some(grade) = opt_str(params, "ndt_grade") {
+                ch.ndt_grade = Some(grade.to_string());
+            }
+            if let Some(pwht) = opt_bool(params, "pwht") {
+                ch.pwht = Some(pwht);
+            }
+            if let Some(tm) = opt_str(params, "test_medium") {
+                ch.test_medium = Some(tm.to_string());
+            }
+            if let Some(tp) = opt_str(params, "test_position") {
+                ch.test_position = Some(tp.to_string());
+            }
+            if let Some(pt) = opt_f64(params, "test_pressure_mpa") {
+                if pt < 0.0 {
+                    return Err(invalid("test_pressure_mpa", "耐压试验压力不能为负"));
+                }
+                ch.test_pressure_mpa = Some(pt);
+            }
+            if let Some(v_override) = opt_f64(params, "chamber_volume_m3") {
+                if v_override > 0.0 {
+                    ch.extra.insert("volume_m3".into(), json!(v_override));
+                }
+            }
+
+            let eff_v = ch
+                .extra
+                .get("volume_m3")
+                .and_then(|v| v.as_f64())
+                .filter(|&v| v > 0.0)
+                .unwrap_or(vessel_vol_m3);
+
+            let (ch_cat, note) = match ch.design_pressure_mpa {
+                Some(p) if eff_v > 0.0 => {
+                    let mg = ch.medium_group.as_deref().unwrap_or("second");
+                    let res = classify_tsg21(mg, p, eff_v);
+                    ch.vessel_category = res.category.to_string();
+                    (res.category.to_string(), res.note)
+                }
+                Some(_) => (
+                    ch.vessel_category.clone(),
+                    "尚未建模且未填写腔体容积，暂无法按图 A-1/A-2 划类".to_string(),
+                ),
+                None => (
+                    ch.vessel_category.clone(),
+                    "未填写设计压力，暂未划类".to_string(),
+                ),
+            };
+
+            (target_id, ch_cat, eff_v, note)
         };
-
-        let idx = match doc
-            .tech_spec
-            .chambers
-            .iter()
-            .position(|c| c.id == target_id)
-        {
-            Some(i) => i,
-            None => {
-                doc.tech_spec.chambers.push(Chamber {
-                    id: target_id.clone(),
-                    name: if target_id == "ch_1" {
-                        "主腔".to_string()
-                    } else {
-                        target_id.clone()
-                    },
-                    vessel_category: String::new(),
-                    design_pressure_mpa: None,
-                    work_pressure_mpa: None,
-                    design_temp_c: None,
-                    medium: None,
-                    medium_group: Some("second".to_string()),
-                    toxicity_hazard: Some("mild".to_string()),
-                    corrosion_allowance_mm: Some(2.0),
-                    weld_efficiency: Some(0.85),
-                    ndt_method: Some("RT".to_string()),
-                    ndt_ratio_pct: Some(20.0),
-                    ndt_grade: Some("III".to_string()),
-                    pwht: Some(false),
-                    test_medium: Some("water".to_string()),
-                    test_position: Some("horizontal".to_string()),
-                    test_pressure_mpa: None,
-                    extra: Map::new(),
-                });
-                doc.tech_spec.chambers.len() - 1
-            }
-        };
-
-        let ch = &mut doc.tech_spec.chambers[idx];
-        if let Some(name) = opt_str(params, "chamber_name") {
-            ch.name = name.to_string();
-        }
-        if let Some(p) = opt_f64(params, "design_pressure_mpa") {
-            if p < 0.0 {
-                return Err(invalid("design_pressure_mpa", "设计压力不能为负"));
-            }
-            ch.design_pressure_mpa = Some(p);
-        }
-        if let Some(p) = opt_f64(params, "work_pressure_mpa") {
-            ch.work_pressure_mpa = Some(p);
-        }
-        if let Some(t) = opt_f64(params, "design_temp_c") {
-            ch.design_temp_c = Some(t);
-        }
-        if let Some(m) = opt_str(params, "medium") {
-            ch.medium = Some(m.to_string());
-        }
-        if let Some(mg) = opt_str(params, "medium_group") {
-            if !matches!(mg, "first" | "second") {
-                return Err(invalid(
-                    "medium_group",
-                    "介质分组仅支持 first（第一组）或 second（第二组）",
-                ));
-            }
-            ch.medium_group = Some(mg.to_string());
-        }
-        if let Some(tox) = opt_str(params, "toxicity_hazard") {
-            if !matches!(tox, "extreme" | "high" | "moderate" | "mild") {
-                return Err(invalid(
-                    "toxicity_hazard",
-                    "毒性危害程度仅支持 extreme / high / moderate / mild",
-                ));
-            }
-            ch.toxicity_hazard = Some(tox.to_string());
-        }
-        if let Some(ca) = opt_f64(params, "corrosion_allowance_mm") {
-            if ca < 0.0 {
-                return Err(invalid("corrosion_allowance_mm", "腐蚀裕量不能为负"));
-            }
-            ch.corrosion_allowance_mm = Some(ca);
-        }
-        if let Some(phi) = opt_f64(params, "weld_efficiency") {
-            if !(0.1..=1.0).contains(&phi) {
-                return Err(invalid("weld_efficiency", "焊接接头系数 φ 应在 0.1 ~ 1.0 之间"));
-            }
-            ch.weld_efficiency = Some(phi);
-        }
-        if let Some(ndt) = opt_str(params, "ndt_method") {
-            ch.ndt_method = Some(ndt.to_string());
-        }
-        if let Some(ratio) = opt_f64(params, "ndt_ratio_pct") {
-            if !(0.0..=100.0).contains(&ratio) {
-                return Err(invalid("ndt_ratio_pct", "无损检测比例应在 0 ~ 100% 之间"));
-            }
-            ch.ndt_ratio_pct = Some(ratio);
-        }
-        if let Some(grade) = opt_str(params, "ndt_grade") {
-            ch.ndt_grade = Some(grade.to_string());
-        }
-        if let Some(pwht) = opt_bool(params, "pwht") {
-            ch.pwht = Some(pwht);
-        }
-        if let Some(tm) = opt_str(params, "test_medium") {
-            ch.test_medium = Some(tm.to_string());
-        }
-        if let Some(tp) = opt_str(params, "test_position") {
-            ch.test_position = Some(tp.to_string());
-        }
-        if let Some(pt) = opt_f64(params, "test_pressure_mpa") {
-            if pt < 0.0 {
-                return Err(invalid("test_pressure_mpa", "耐压试验压力不能为负"));
-            }
-            ch.test_pressure_mpa = Some(pt);
-        }
-        if let Some(v_override) = opt_f64(params, "chamber_volume_m3") {
-            if v_override > 0.0 {
-                ch.extra.insert("volume_m3".into(), json!(v_override));
-            }
-        }
-
-        let eff_v = ch
-            .extra
-            .get("volume_m3")
-            .and_then(|v| v.as_f64())
-            .filter(|&v| v > 0.0)
-            .unwrap_or(vessel_vol_m3);
-
-        let (ch_cat, note) = match ch.design_pressure_mpa {
-            Some(p) if eff_v > 0.0 => {
-                let mg = ch.medium_group.as_deref().unwrap_or("second");
-                let res = classify_tsg21(mg, p, eff_v);
-                ch.vessel_category = res.category.to_string();
-                (res.category.to_string(), res.note)
-            }
-            Some(_) => (
-                ch.vessel_category.clone(),
-                "尚未建模且未填写腔体容积，暂无法按图 A-1/A-2 划类".to_string(),
-            ),
-            None => (
-                ch.vessel_category.clone(),
-                "未填写设计压力，暂未划类".to_string(),
-            ),
-        };
-
-        (target_id, ch_cat, eff_v, note)
-    };
 
     // 3) 整机容器类别推导或人工覆写校验
     let mode = opt_str(params, "vessel_category_mode").unwrap_or("auto");
     if mode.eq_ignore_ascii_case("override") {
         let ov_cat = opt_str(params, "vessel_category_override").ok_or_else(|| {
-            invalid("vessel_category_override", "人工覆写模式下必须选择目标容器类别（I / II / III）")
+            invalid(
+                "vessel_category_override",
+                "人工覆写模式下必须选择目标容器类别（I / II / III）",
+            )
         })?;
         if !matches!(ov_cat, "I" | "II" | "III") {
             return Err(invalid(
@@ -522,7 +527,10 @@ mod tests {
             test_pressure_mpa: None,
             extra: Map::new(),
         };
-        assert_eq!(overall_category(&[mk("ch_1", "I"), mk("ch_2", "III")]), "III");
+        assert_eq!(
+            overall_category(&[mk("ch_1", "I"), mk("ch_2", "III")]),
+            "III"
+        );
         assert_eq!(overall_category(&[mk("ch_1", "I"), mk("ch_2", "II")]), "II");
         assert_eq!(overall_category(&[mk("ch_1", "non_regulated")]), "");
     }

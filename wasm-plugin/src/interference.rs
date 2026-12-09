@@ -371,11 +371,12 @@ pub fn analyze(doc: &Document, opts: &CheckOptions) -> CheckReport {
                     continue;
                 };
                 // 环焊缝坐标：相邻两槽位拼接处
-                let seam_x = if (sa.end_mm() - sb.start_mm).abs() <= (sb.end_mm() - sa.start_mm).abs() {
-                    sa.end_mm()
-                } else {
-                    sb.end_mm()
-                };
+                let seam_x =
+                    if (sa.end_mm() - sb.start_mm).abs() <= (sb.end_mm() - sa.start_mm).abs() {
+                        sa.end_mm()
+                    } else {
+                        sb.end_mm()
+                    };
                 checked_welds += 1;
 
                 for n in &nozzles {
@@ -542,8 +543,7 @@ pub fn analyze(doc: &Document, opts: &CheckOptions) -> CheckReport {
             let ax_clear = (n.axial_mm - sx).abs() - eff_half_w - r_n;
             // 鞍座位于底部 180°（-Y）
             let ang_from_bottom = angle_diff_deg(n.angle_deg, 180.0);
-            let ang_clear_mm =
-                ro * ((ang_from_bottom - eff_half_ang) * PI / 180.0) - r_n;
+            let ang_clear_mm = ro * ((ang_from_bottom - eff_half_ang) * PI / 180.0) - r_n;
 
             if ax_clear < 0.0 && ang_clear_mm < 0.0 {
                 let pen = ax_clear.max(ang_clear_mm);
@@ -692,7 +692,10 @@ pub fn analyze(doc: &Document, opts: &CheckOptions) -> CheckReport {
 /// `pv-check-interference` 运行时入口。
 pub fn run(params: &Value) -> Result<Value, PluginError> {
     let mut opts = CheckOptions::default();
-    if let Some(v) = params.get("min_nozzle_clearance_mm").and_then(|x| x.as_f64()) {
+    if let Some(v) = params
+        .get("min_nozzle_clearance_mm")
+        .and_then(|x| x.as_f64())
+    {
         if v < 0.0 {
             return Err(invalid("min_nozzle_clearance_mm", "净距阈值不能为负"));
         }
@@ -704,13 +707,19 @@ pub fn run(params: &Value) -> Result<Value, PluginError> {
         }
         opts.min_weld_clearance_mm = Some(v);
     }
-    if let Some(v) = params.get("min_saddle_clearance_mm").and_then(|x| x.as_f64()) {
+    if let Some(v) = params
+        .get("min_saddle_clearance_mm")
+        .and_then(|x| x.as_f64())
+    {
         if v < 0.0 {
             return Err(invalid("min_saddle_clearance_mm", "鞍座净距阈值不能为负"));
         }
         opts.min_saddle_clearance_mm = v;
     }
-    if let Some(v) = params.get("insulation_thickness_mm").and_then(|x| x.as_f64()) {
+    if let Some(v) = params
+        .get("insulation_thickness_mm")
+        .and_then(|x| x.as_f64())
+    {
         if v < 0.0 {
             return Err(invalid("insulation_thickness_mm", "保温层厚度不能为负"));
         }
@@ -856,9 +865,15 @@ mod tests {
         });
 
         let r = analyze(&doc, &CheckOptions::default());
-        assert!(r.issues.iter().any(|i| i.kind == "nozzle_long_weld_overlap"));
+        assert!(r
+            .issues
+            .iter()
+            .any(|i| i.kind == "nozzle_long_weld_overlap"));
         assert!(r.issues.iter().any(|i| i.kind == "nozzle_saddle_overlap"));
-        assert!(r.issues.iter().any(|i| i.kind == "insulation_projection_short"));
+        assert!(r
+            .issues
+            .iter()
+            .any(|i| i.kind == "insulation_projection_short"));
         assert_eq!(r.checked_nozzles, 2);
         assert_eq!(r.checked_welds, 2);
         assert_eq!(r.checked_saddles, 1);

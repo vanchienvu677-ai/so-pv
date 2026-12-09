@@ -117,7 +117,10 @@ pub fn resolve_parent(
         cone_large_di_mm: cone_l,
         cone_small_di_mm: cone_s,
         crown_radius_mm: comp.params.get("crown_radius_mm").and_then(|v| v.as_f64()),
-        knuckle_radius_mm: comp.params.get("knuckle_radius_mm").and_then(|v| v.as_f64()),
+        knuckle_radius_mm: comp
+            .params
+            .get("knuckle_radius_mm")
+            .and_then(|v| v.as_f64()),
         straight_flange_mm: comp
             .params
             .get("straight_flange_mm")
@@ -139,7 +142,10 @@ pub fn resolve_axial_x(
     if axial_pos_mm < 0.0 || axial_pos_mm > slot.length_mm {
         return Err(invalid(
             "axial_pos_mm",
-            format!("轴向位置需在{parent_label} 0 ~ {:.1} mm 范围内", slot.length_mm),
+            format!(
+                "轴向位置需在{parent_label} 0 ~ {:.1} mm 范围内",
+                slot.length_mm
+            ),
         ));
     }
     Ok(if axial_ref == "right_tl" {
@@ -225,7 +231,15 @@ pub fn head_outer_surface_x(parent: &ResolvedParent, offset_mm: f64) -> f64 {
 mod tests {
     use super::*;
 
-    fn make_head(kind: &str, dir: &str, start: f64, len: f64, di: f64, t: f64, h2: f64) -> ResolvedParent {
+    fn make_head(
+        kind: &str,
+        dir: &str,
+        start: f64,
+        len: f64,
+        di: f64,
+        t: f64,
+        h2: f64,
+    ) -> ResolvedParent {
         ResolvedParent {
             id: "head_1".into(),
             kind: kind.into(),
@@ -241,8 +255,16 @@ mod tests {
             material: "Q345R".into(),
             cone_large_di_mm: di,
             cone_small_di_mm: di,
-            crown_radius_mm: if kind == "dished_head" { Some(di) } else { None },
-            knuckle_radius_mm: if kind == "dished_head" { Some(0.10 * di) } else { None },
+            crown_radius_mm: if kind == "dished_head" {
+                Some(di)
+            } else {
+                None
+            },
+            knuckle_radius_mm: if kind == "dished_head" {
+                Some(0.10 * di)
+            } else {
+                None
+            },
             straight_flange_mm: Some(h2),
         }
     }
@@ -285,8 +307,14 @@ mod tests {
             start_mm: 100.0,
             length_mm: 4000.0,
         };
-        assert_eq!(resolve_axial_x(&slot, "left_tl", 500.0, "父筒节").unwrap(), 600.0);
-        assert_eq!(resolve_axial_x(&slot, "right_tl", 500.0, "父筒节").unwrap(), 3600.0);
+        assert_eq!(
+            resolve_axial_x(&slot, "left_tl", 500.0, "父筒节").unwrap(),
+            600.0
+        );
+        assert_eq!(
+            resolve_axial_x(&slot, "right_tl", 500.0, "父筒节").unwrap(),
+            3600.0
+        );
         assert!(resolve_axial_x(&slot, "center", 500.0, "父筒节").is_err());
         assert!(resolve_axial_x(&slot, "left_tl", 4001.0, "父筒节").is_err());
     }

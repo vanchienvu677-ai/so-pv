@@ -35,6 +35,7 @@ with open(p, 'w', encoding='utf-8') as f:
 PY
 "$CLI" plugin check "$STAGE"
 "$CLI" plugin test "$STAGE" --require-cases
+python3 "$ROOT/tests/edit_transactions.py" "$CLI" "$STAGE"
 
 echo "=== 4/4 完成"
 ls -lh "$ROOT/plugin.wasm"

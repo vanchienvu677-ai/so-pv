@@ -1,0 +1,27 @@
+{
+  "entry": "insert-manhole",
+  "description": "在夹具筒节 shell_1 上插入 HG/T 21531 DN150 PN25 带颈对焊手孔",
+  "design": "base_shell.sc",
+  "params": {
+    "parent_id": "shell_1",
+    "standard": "HG/T 21531-2014",
+    "dn": 150,
+    "pressure_rating": "PN25",
+    "tag": "H3",
+    "angle_deg": 0,
+    "axial_pos_mm": 1500,
+    "if_revision": 1
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "kind": "manhole",
+        "dn": 150,
+        "parent_id": "shell_1",
+        "h1_mm": 180,
+        "neck_s_mm": 6.0
+      }
+    }
+  }
+}

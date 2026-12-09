@@ -1,7 +1,7 @@
 //! 声明式原位编辑与依赖级联重建引擎（借鉴 vcad 稳定 node_id + cascade 更新机制）。
 //!
 //! 职责：
-//! 1. 当 `insert-*` 传入非空 `edit_id`（且非预览模式）时，按「删旧组件 → 重建新体 → 恢复原稳定 ID 与槽位顺序」
+//! 1. 当 `insert-*` 传入非空 `edit_id`（且非预览模式）时，按「重建新体 → 恢复原稳定 ID 与槽位顺序 → 删除旧组件」
 //!    完成原位替换，彻底告别“改尺寸只能删了重画”；
 //! 2. 依赖级联（Cascade）：
 //!    - 主构件（筒节/封头/锥段）修改后自动调用 `geometry::sync_layout` 对齐串联坐标；
@@ -19,6 +19,33 @@ use crate::schema::Document;
 use crate::store::{self, cmd};
 use crate::vessel_flange;
 use serde_json::{json, Map, Value};
+use std::cell::RefCell;
+
+#[derive(Default)]
+struct EditBuild {
+    main_index: Option<usize>,
+    opening: Option<Value>,
+}
+
+thread_local! {
+    static EDIT_BUILD: RefCell<Option<EditBuild>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn edit_main_index() -> Option<usize> {
+    EDIT_BUILD.with(|edit| edit.borrow().as_ref().and_then(|edit| edit.main_index))
+}
+
+/// 原位编辑先删除旧管口及其切孔，再对父件执行新切孔，避免相同位置重复切割。
+pub(crate) fn cut_parent_opening(args: Value) -> Result<(), PluginError> {
+    EDIT_BUILD.with(|edit| {
+        if let Some(edit) = edit.borrow_mut().as_mut() {
+            edit.opening = Some(args);
+        } else {
+            cmd("solid.cylinder", args)?;
+        }
+        Ok(())
+    })
+}
 
 /// 提取可选的 `edit_id` 字段（空字符串视为新建）。
 pub fn extract_edit_id(params: &Value) -> Option<String> {
@@ -38,6 +65,7 @@ struct EditSnapshot {
     old_kind: String,
     old_component: Option<String>,
     old_di_mm: Option<f64>,
+    girth_ids: Vec<String>,
 }
 
 fn is_head_kind(kind: &str) -> bool {
@@ -51,11 +79,23 @@ fn main_di_of(params: &Map<String, Value>) -> Option<f64> {
     params.get("diameter_mm").and_then(|v| v.as_f64())
 }
 
-fn capture_and_remove_old(edit_id: &str) -> Result<EditSnapshot, PluginError> {
-    let mut doc = store::open(None)?;
+fn capture_and_remove_old(
+    edit_id: &str,
+    if_revision: Option<u64>,
+) -> Result<EditSnapshot, PluginError> {
+    let mut doc = store::open(if_revision)?;
     let a = doc.assembly_mut();
 
     if let Some(pos) = a.main_components.iter().position(|c| c.id == edit_id) {
+        if a.attachments.iter().any(|att| {
+            att.parent_id.as_deref() == Some(edit_id)
+                && att.params.get("opening").and_then(Value::as_str) == Some("cut")
+        }) {
+            return Err(invalid(
+                "edit_id",
+                "此主构件带有真实开孔，原位重建会丢失开孔或其特征引用",
+            ));
+        }
         let old = a.main_components.remove(pos);
         // 清理指向该主构件的旧纵焊缝，环焊缝将在后续 sync 中保持一致
         a.welds
@@ -66,9 +106,12 @@ fn capture_and_remove_old(edit_id: &str) -> Result<EditSnapshot, PluginError> {
             Some(old.component.clone())
         };
         let old_di = main_di_of(&old.params);
-        if let Some(ref cname) = comp {
-            let _ = cmd("component.delete", json!({ "name": cname }));
-        }
+        let girth_ids = a
+            .welds
+            .iter()
+            .filter(|w| w.kind == "girth")
+            .map(|w| w.id.clone())
+            .collect();
         store::save(&mut doc)?;
         return Ok(EditSnapshot {
             is_main: true,
@@ -77,6 +120,7 @@ fn capture_and_remove_old(edit_id: &str) -> Result<EditSnapshot, PluginError> {
             old_kind: old.kind,
             old_component: comp,
             old_di_mm: old_di,
+            girth_ids,
         });
     }
 
@@ -85,9 +129,6 @@ fn capture_and_remove_old(edit_id: &str) -> Result<EditSnapshot, PluginError> {
         a.welds
             .retain(|w| w.attachment_id.as_deref() != Some(edit_id));
         let comp = old.component.clone().filter(|s| !s.is_empty());
-        if let Some(ref cname) = comp {
-            let _ = cmd("component.delete", json!({ "name": cname }));
-        }
         store::save(&mut doc)?;
         return Ok(EditSnapshot {
             is_main: false,
@@ -96,6 +137,7 @@ fn capture_and_remove_old(edit_id: &str) -> Result<EditSnapshot, PluginError> {
             old_kind: old.kind,
             old_component: comp,
             old_di_mm: None,
+            girth_ids: Vec::new(),
         });
     }
 
@@ -110,29 +152,31 @@ fn restore_identity_and_slot(snap: &EditSnapshot, new_id: &str) -> Result<(), Pl
     let mut doc = store::open(None)?;
     let a = doc.assembly_mut();
     if snap.is_main {
-        if let Some(cur_pos) = a.main_components.iter().position(|c| c.id == new_id) {
-            let mut item = a.main_components.remove(cur_pos);
-            item.id = snap.old_id.clone();
-            let target_idx = snap.index.min(a.main_components.len());
-            a.main_components.insert(target_idx, item);
-            for w in &mut a.welds {
-                if w.component_id.as_deref() == Some(new_id) {
-                    w.component_id = Some(snap.old_id.clone());
-                }
-                if let Some(ref mut pair) = w.joint {
-                    for s in pair.iter_mut() {
-                        if s == new_id {
-                            *s = snap.old_id.clone();
-                        }
-                    }
-                }
+        let cur_pos = a
+            .main_components
+            .iter()
+            .position(|c| c.id == new_id)
+            .ok_or_else(|| invalid("edit_id", "重建未生成主构件记录"))?;
+        let mut item = a.main_components.remove(cur_pos);
+        item.id = snap.old_id.clone();
+        a.main_components.insert(snap.index, item);
+        // 原有环焊缝已经引用了稳定 ID；丢弃新建入口为追加构件生成的临时环焊缝。
+        a.welds
+            .retain(|w| w.kind != "girth" || snap.girth_ids.contains(&w.id));
+        for w in &mut a.welds {
+            if w.component_id.as_deref() == Some(new_id) {
+                w.component_id = Some(snap.old_id.clone());
             }
         }
-    } else if let Some(cur_pos) = a.attachments.iter().position(|t| t.id == new_id) {
+    } else {
+        let cur_pos = a
+            .attachments
+            .iter()
+            .position(|t| t.id == new_id)
+            .ok_or_else(|| invalid("edit_id", "重建未生成附属件记录"))?;
         let mut item = a.attachments.remove(cur_pos);
         item.id = snap.old_id.clone();
-        let target_idx = snap.index.min(a.attachments.len());
-        a.attachments.insert(target_idx, item);
+        a.attachments.insert(snap.index, item);
         for w in &mut a.welds {
             if w.attachment_id.as_deref() == Some(new_id) {
                 w.attachment_id = Some(snap.old_id.clone());
@@ -144,21 +188,26 @@ fn restore_identity_and_slot(snap: &EditSnapshot, new_id: &str) -> Result<(), Pl
 }
 
 /// 当筒节直径变化时，级联重建同径封头与挂靠该筒节的鞍座/设备法兰。
-fn cascade_shell_diameter(shell_id: &str, old_di: f64, new_di: f64) -> Vec<String> {
+fn cascade_shell_diameter(
+    shell_id: &str,
+    old_di: f64,
+    new_di: f64,
+) -> Result<(Vec<String>, Vec<Value>), PluginError> {
     if (new_di - old_di).abs() < 1e-3 {
-        return Vec::new();
+        return Ok((Vec::new(), Vec::new()));
     }
     let Ok(snap) = store::load() else {
-        return Vec::new();
+        return Ok((Vec::new(), Vec::new()));
     };
     let Some(doc) = snap.document else {
-        return Vec::new();
+        return Ok((Vec::new(), Vec::new()));
     };
     let Some(a) = doc.assembly() else {
-        return Vec::new();
+        return Ok((Vec::new(), Vec::new()));
     };
 
     let mut cascaded = Vec::new();
+    let mut failures = Vec::new();
 
     // 1) 同径封头跟随直径变化
     let matching_heads: Vec<(String, String, Map<String, Value>)> = a
@@ -180,14 +229,15 @@ fn cascade_shell_diameter(shell_id: &str, old_di: f64, new_di: f64) -> Vec<Strin
         hparams.remove("if_revision");
         let req = Value::Object(hparams);
         let res = match hkind.as_str() {
-            "elliptical_head" => run_in_place_edit(&hid, || geometry::insert_head(&req)),
-            "dished_head" => run_in_place_edit(&hid, || geometry::insert_dished_head(&req)),
-            "spherical_head" => run_in_place_edit(&hid, || geometry::insert_spherical_head(&req)),
-            "flat_head" => run_in_place_edit(&hid, || geometry::insert_flat_head(&req)),
+            "elliptical_head" => run_cascade_edit(&hid, || geometry::insert_head(&req)),
+            "dished_head" => run_cascade_edit(&hid, || geometry::insert_dished_head(&req)),
+            "spherical_head" => run_cascade_edit(&hid, || geometry::insert_spherical_head(&req)),
+            "flat_head" => run_cascade_edit(&hid, || geometry::insert_flat_head(&req)),
             _ => continue,
         };
-        if res.is_ok() {
-            cascaded.push(hid);
+        match res? {
+            Ok(_) => cascaded.push(hid),
+            Err(error) => failures.push(json!({ "id": hid, "error": format!("{error:?}") })),
         }
     }
 
@@ -224,7 +274,9 @@ fn cascade_shell_diameter(shell_id: &str, old_di: f64, new_di: f64) -> Vec<Strin
         if akind == "vessel_flange" {
             aparams.insert("dn".into(), json!(new_di));
         } else if akind == "saddle" {
-            if aparams.get("representation").and_then(|v| v.as_str()) == Some("standard_nb_t_47065_1") {
+            if aparams.get("representation").and_then(|v| v.as_str())
+                == Some("standard_nb_t_47065_1")
+            {
                 for k in [
                     "center_height_mm",
                     "saddle_width_mm",
@@ -237,51 +289,82 @@ fn cascade_shell_diameter(shell_id: &str, old_di: f64, new_di: f64) -> Vec<Strin
                 }
             }
         } else if akind == "heating_coil" {
-            let placement = aparams.get("placement").and_then(|v| v.as_str()).unwrap_or("internal");
-            let rec_d = if placement == "external" { new_di + 140.0 } else { (new_di - 200.0).max(200.0) };
+            let placement = aparams
+                .get("placement")
+                .and_then(|v| v.as_str())
+                .unwrap_or("internal");
+            let rec_d = if placement == "external" {
+                new_di + 140.0
+            } else {
+                (new_di - 200.0).max(200.0)
+            };
             aparams.insert("coil_diameter_mm".into(), json!(rec_d));
-        } else if matches!(akind.as_str(), "demister" | "packing_support" | "liquid_distributor" | "liquid_collector") {
+        } else if matches!(
+            akind.as_str(),
+            "demister" | "packing_support" | "liquid_distributor" | "liquid_collector"
+        ) {
             aparams.insert("diameter_mm".into(), json!(new_di));
         }
         let req = Value::Object(aparams);
         let res = match akind.as_str() {
-            "saddle" => run_in_place_edit(&aid, || saddle::insert(&req)),
-            "vessel_flange" => run_in_place_edit(&aid, || vessel_flange::insert(&req)),
-            "heating_coil" => run_in_place_edit(&aid, || coil::insert(&req)),
-            "platform" | "ladder" => run_in_place_edit(&aid, || accessory::insert(&req)),
-            _ => run_in_place_edit(&aid, || internal::insert(&req)),
+            "saddle" => run_cascade_edit(&aid, || saddle::insert(&req)),
+            "vessel_flange" => run_cascade_edit(&aid, || vessel_flange::insert(&req)),
+            "heating_coil" => run_cascade_edit(&aid, || coil::insert(&req)),
+            "platform" | "ladder" => run_cascade_edit(&aid, || accessory::insert(&req)),
+            _ => run_cascade_edit(&aid, || internal::insert(&req)),
         };
-        if res.is_ok() {
-            cascaded.push(aid);
+        match res? {
+            Ok(_) => cascaded.push(aid),
+            Err(error) => failures.push(json!({ "id": aid, "error": format!("{error:?}") })),
         }
     }
 
-    cascaded
+    Ok((cascaded, failures))
 }
 
-fn run_in_place_edit<F>(edit_id: &str, builder: F) -> Result<Value, PluginError>
-where
-    F: FnOnce() -> Result<Value, PluginError>,
-{
-    let snap = capture_and_remove_old(edit_id)?;
-    let mut reply = builder()?;
-    if let Some(new_id) = reply.get("id").and_then(|v| v.as_str()).map(str::to_string) {
-        restore_identity_and_slot(&snap, &new_id)?;
-        if let Some(obj) = reply.as_object_mut() {
-            obj.insert("id".into(), json!(snap.old_id));
-            obj.insert("edited".into(), json!(true));
-        }
+fn run_in_place_edit(
+    edit_id: &str,
+    if_revision: Option<u64>,
+    builder: impl FnOnce() -> Result<Value, PluginError>,
+) -> Result<(EditSnapshot, Value), PluginError> {
+    let snap = capture_and_remove_old(edit_id, if_revision)?;
+    EDIT_BUILD.with(|edit| {
+        *edit.borrow_mut() = Some(EditBuild {
+            main_index: snap.is_main.then_some(snap.index),
+            opening: None,
+        });
+    });
+    let result = builder();
+    let edit = EDIT_BUILD.with(|edit| edit.borrow_mut().take().unwrap());
+    let mut reply = result?;
+    let new_id = reply
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| invalid("edit_id", "重建未返回构件 ID"))?;
+    restore_identity_and_slot(&snap, new_id)?;
+    apply_vertical_orientation_if_needed(&reply)?;
+    if let Some(name) = &snap.old_component {
+        cmd("component.delete", json!({ "component": name }))?;
     }
-    Ok(reply)
+    if let Some(opening) = edit.opening {
+        cmd("solid.cylinder", opening)?;
+    }
+    reply["id"] = json!(snap.old_id);
+    reply["edited"] = json!(true);
+    Ok((snap, reply))
 }
 
-/// 统一执行入口：若 `params` 携带 `edit_id`（且非预览模式），执行原位替换 + 依赖级联 + 自动串联重排；
-/// 否则直接透传执行新建逻辑。
+fn run_cascade_edit(
+    edit_id: &str,
+    builder: impl FnOnce() -> Result<Value, PluginError>,
+) -> Result<Result<(EditSnapshot, Value), PluginError>, PluginError> {
+    // 这些级联只重建封头/附件，删除旧组件后没有父件切孔等后续写操作。
+    geometry::try_with_rollback(|| run_in_place_edit(edit_id, None, builder))
+}
+
 /// 若当前装配为立式（vertical），将刚在标准 +X 坐标系中建好的实体绕 Y 轴旋转 -90°（+X → +Z）。
-pub fn apply_vertical_orientation_if_needed(reply: &Value) {
-    let Ok(snap) = store::load() else {
-        return;
-    };
+fn apply_vertical_orientation_if_needed(reply: &Value) -> Result<(), PluginError> {
+    let snap = store::load()?;
     let is_vert = snap
         .document
         .as_ref()
@@ -289,44 +372,19 @@ pub fn apply_vertical_orientation_if_needed(reply: &Value) {
         .map(|a| a.orientation.eq_ignore_ascii_case("vertical"))
         .unwrap_or(false);
     if !is_vert {
-        return;
+        return Ok(());
     }
-    if let Some(body) = reply.get("body").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
-        let _ = cmd(
-            "solid.move",
-            json!({
-                "bodies": [body],
-                "origin": [0.0, 0.0, 0.0],
-                "axis": [0.0, 1.0, 0.0],
-                "angle": -90.0,
-            }),
-        );
+    if let Some(body) = reply
+        .get("body")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+    {
+        geometry::rotate_vertical_body(body)?;
     }
+    Ok(())
 }
 
-/// 若原位编辑的是已在父筒节上真实挖孔（opening == cut）的管口/人孔，先自动重建父筒节补平旧孔。
-fn heal_cut_parent_shell_if_needed(edit_id: &str) -> Option<String> {
-    let snap = store::load().ok()?;
-    let doc = snap.document?;
-    let a = doc.assembly()?;
-    let att = a.attachments.iter().find(|t| t.id == edit_id)?;
-    if att.kind != "nozzle_manhole" || att.params.get("opening").and_then(|v| v.as_str()) != Some("cut") {
-        return None;
-    }
-    let pid = att.parent_id.as_deref()?;
-    let parent = a.main_components.iter().find(|c| c.id == pid && c.kind == "shell")?;
-    let mut sh_params = parent.params.clone();
-    sh_params.remove("body");
-    sh_params.remove("component_name");
-    sh_params.remove("if_revision");
-    let req = Value::Object(sh_params);
-    if run_in_place_edit(pid, || geometry::insert_shell(&req)).is_ok() {
-        Some(pid.to_string())
-    } else {
-        None
-    }
-}
-
+/// 插入入口共用的原位编辑与串联重排逻辑。
 pub fn execute_insert<F>(entry: &str, params: &Value, builder: F) -> Result<Value, PluginError>
 where
     F: FnOnce(&Value) -> Result<Value, PluginError>,
@@ -335,8 +393,12 @@ where
     let Some(edit_id) = extract_edit_id(params).filter(|_| !preview) else {
         let reply = builder(params)?;
         if !preview {
-            apply_vertical_orientation_if_needed(&reply);
-            if let Some(cid) = reply.get("id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+            apply_vertical_orientation_if_needed(&reply)?;
+            if let Some(cid) = reply
+                .get("id")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+            {
                 store::pref_set_str("last_selected_row", cid);
             }
             sync_host_parameters_best_effort();
@@ -344,46 +406,44 @@ where
         return Ok(reply);
     };
 
-    let healed_parent = heal_cut_parent_shell_if_needed(&edit_id);
-
+    let if_revision = params
+        .get("if_revision")
+        .filter(|value| !value.is_null())
+        .map(|value| {
+            value
+                .as_u64()
+                .ok_or_else(|| invalid("if_revision", "数据修订号应为非负整数"))
+        })
+        .transpose()?;
     let mut clean_params = params.clone();
     if let Some(obj) = clean_params.as_object_mut() {
         obj.remove("if_revision");
         obj.remove("edit_id");
     }
 
-    let snap = capture_and_remove_old(&edit_id)?;
-    let mut reply = builder(&clean_params)?;
-    if let Some(new_id) = reply.get("id").and_then(|v| v.as_str()).map(str::to_string) {
-        restore_identity_and_slot(&snap, &new_id)?;
-        if let Some(obj) = reply.as_object_mut() {
-            obj.insert("id".into(), json!(snap.old_id));
-            obj.insert("edited".into(), json!(true));
+    let (snap, mut reply) = run_in_place_edit(&edit_id, if_revision, || builder(&clean_params))?;
+    let (cascaded, cascade_failures) = match (
+        snap.old_di_mm,
+        clean_params.get("diameter_mm").and_then(Value::as_f64),
+    ) {
+        (Some(old_di), Some(new_di)) if snap.old_kind == "shell" => {
+            cascade_shell_diameter(&snap.old_id, old_di, new_di)?
         }
-    }
-    apply_vertical_orientation_if_needed(&reply);
-    store::pref_set_str("last_selected_row", &snap.old_id);
-
-    let mut cascaded = Vec::new();
-    if let Some(hp) = healed_parent {
-        cascaded.push(hp);
-    }
-    if snap.old_kind == "shell" {
-        if let (Some(old_di), Some(new_di)) = (
-            snap.old_di_mm,
-            clean_params.get("diameter_mm").and_then(|v| v.as_f64()),
-        ) {
-            cascaded.extend(cascade_shell_diameter(&snap.old_id, old_di, new_di));
-        }
-    }
-
+        _ => (Vec::new(), Vec::new()),
+    };
     if snap.is_main || entry == "insert-shell" {
-        let _ = geometry::sync_layout(&json!({}));
+        geometry::sync_layout(&json!({}))?;
     }
+    let document = store::open(None)?;
+    reply["data_revision"] = json!(document.data_revision);
+    store::pref_set_str("last_selected_row", &snap.old_id);
 
     if let Some(obj) = reply.as_object_mut() {
         if !cascaded.is_empty() {
             obj.insert("cascaded_ids".into(), json!(cascaded));
+        }
+        if !cascade_failures.is_empty() {
+            obj.insert("cascade_failures".into(), json!(cascade_failures));
         }
         if let Some(ref old_c) = snap.old_component {
             obj.insert("replaced_component".into(), json!(old_c));
@@ -414,7 +474,10 @@ pub fn sync_host_parameters_best_effort() {
         .filter(|c| c.kind == "shell")
         .filter_map(|c| c.params.get("length_mm").and_then(|v| v.as_f64()))
         .sum();
-    let tn = sh.params.get("nominal_thickness_mm").and_then(|v| v.as_f64());
+    let tn = sh
+        .params
+        .get("nominal_thickness_mm")
+        .and_then(|v| v.as_f64());
     let p_mpa = doc
         .tech_spec
         .chambers
@@ -441,14 +504,26 @@ pub fn sync_host_parameters_best_effort() {
         } else {
             format!("{val:.3}")
         };
-        if cmd("parameters.change", json!({ "name": name, "expression": expr })).is_err() {
-            let _ = cmd("parameters.add", json!({ "name": name, "expression": expr }));
+        if cmd(
+            "parameters.change",
+            json!({ "name": name, "expression": expr }),
+        )
+        .is_err()
+        {
+            let _ = cmd(
+                "parameters.add",
+                json!({ "name": name, "expression": expr }),
+            );
         }
     }
 }
 
 /// 供单元测试：提取受筒节直径变化影响的下游构件 ID 列表（纯函数）。
-pub fn dependent_ids_for_shell_diameter(doc: &Document, shell_id: &str, old_di: f64) -> Vec<String> {
+pub fn dependent_ids_for_shell_diameter(
+    doc: &Document,
+    shell_id: &str,
+    old_di: f64,
+) -> Vec<String> {
     let Some(a) = doc.assembly() else {
         return Vec::new();
     };
@@ -477,6 +552,63 @@ mod tests {
     use super::*;
     use crate::schema::{Attachment, Document, MainComponent};
     use serde_json::{json, Map};
+    use std::{cell::RefCell, rc::Rc};
+
+    #[test]
+    fn failed_cascade_keeps_previous_component_and_document() {
+        let mut document = Document::default();
+        document.assembly_mut().main_components.push(MainComponent {
+            id: "shell_1".into(),
+            kind: "shell".into(),
+            component: "OLD_SHELL".into(),
+            params: Map::new(),
+            extra: Map::new(),
+        });
+        let before = json!(document);
+        let current = Rc::new(RefCell::new(before.clone()));
+        let deleted = Rc::new(RefCell::new(Vec::new()));
+        let next_id = Rc::new(RefCell::new(1_u64));
+        let result = store::with_test_commands(
+            {
+                let current = Rc::clone(&current);
+                let deleted = Rc::clone(&deleted);
+                move |command, args| match command {
+                    "storage.get" => Ok(json!({ "document": *current.borrow(), "format": 2 })),
+                    "storage.set" => {
+                        *current.borrow_mut() = args["document"].clone();
+                        Ok(Value::Null)
+                    }
+                    "component.create" => {
+                        let mut id = next_id.borrow_mut();
+                        *id += 1;
+                        Ok(json!({ "component": *id }))
+                    }
+                    "component.rename" => Ok(Value::Null),
+                    "component.delete" => {
+                        deleted.borrow_mut().push(args["component"].clone());
+                        Ok(Value::Null)
+                    }
+                    _ => panic!("未预期的宿主命令 {command}"),
+                }
+            },
+            || {
+                run_cascade_edit("shell_1", || {
+                    assert!(store::open(None)?
+                        .assembly()
+                        .unwrap()
+                        .main_components
+                        .is_empty());
+                    assert!(deleted.borrow().is_empty());
+                    geometry::create_component("FIRST")?;
+                    geometry::create_component("SECOND")?;
+                    Err(invalid("length_mm", "模拟重建失败"))
+                })
+            },
+        );
+        assert!(matches!(result, Ok(Err(PluginError::InvalidInput(_)))));
+        assert_eq!(*current.borrow(), before);
+        assert_eq!(*deleted.borrow(), vec![json!(3), json!(2)]);
+    }
 
     #[test]
     fn extract_edit_id_handles_blank_and_valid() {
@@ -496,14 +628,20 @@ mod tests {
             id: "head_1".into(),
             kind: "elliptical_head".into(),
             component: "HEAD_1".into(),
-            params: json!({ "diameter_mm": 1600.0 }).as_object().cloned().unwrap(),
+            params: json!({ "diameter_mm": 1600.0 })
+                .as_object()
+                .cloned()
+                .unwrap(),
             extra: Map::new(),
         });
         a.main_components.push(MainComponent {
             id: "shell_1".into(),
             kind: "shell".into(),
             component: "SHELL_1".into(),
-            params: json!({ "diameter_mm": 1600.0 }).as_object().cloned().unwrap(),
+            params: json!({ "diameter_mm": 1600.0 })
+                .as_object()
+                .cloned()
+                .unwrap(),
             extra: Map::new(),
         });
         a.attachments.push(Attachment {

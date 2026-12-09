@@ -8,7 +8,7 @@ use crate::catalog;
 use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
 use crate::error::invalid;
-use crate::geometry::{create_component, track_move};
+use crate::geometry::create_component;
 use crate::parent_resolve::{resolve_axial_x, resolve_parent};
 use crate::schema::Attachment;
 use crate::store::{self, cmd};
@@ -194,9 +194,16 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         .unwrap_or("BI")
         .trim()
         .to_ascii_uppercase();
-    if !matches!(saddle_type.as_str(), "A" | "BI" | "BII") {
-        return Err(invalid("saddle_type", "支座型式只能是 A / BI / BII"));
+    if !matches!(
+        saddle_type.as_str(),
+        "A" | "BI" | "BII" | "BIII" | "BIV" | "BV"
+    ) {
+        return Err(invalid(
+            "saddle_type",
+            "支座型式只能是 A / BI / BII / BIII / BIV / BV",
+        ));
     }
+    let is_bent = saddle_type == "BV";
     let end_kind = input
         .end_kind
         .as_deref()
@@ -213,11 +220,20 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         return Err(invalid("ref_end", "轴向基准只能是 left_tl 或 right_tl"));
     }
 
-    let wrap = input.wrap_angle_deg.unwrap_or(120.0);
+    // BII / BIV 为 150° 包角；A / BI / BIII / BV 为 120°。
+    let default_wrap = if matches!(saddle_type.as_str(), "BII" | "BIV") {
+        150.0
+    } else {
+        120.0
+    };
+    let wrap = input.wrap_angle_deg.unwrap_or(default_wrap);
     if (wrap - 120.0).abs() > 1e-9 && (wrap - 150.0).abs() > 1e-9 {
         return Err(invalid("wrap_angle_deg", "包角只能是 120° 或 150°"));
     }
-    let with_wear = input.with_wear_plate.unwrap_or(true);
+    // BIII / BIV / BV 为标准无垫板型式；A / BI / BII 默认带垫板。
+    let with_wear = input
+        .with_wear_plate
+        .unwrap_or(!matches!(saddle_type.as_str(), "BIII" | "BIV" | "BV"));
     let use_std = input.use_standard_table.unwrap_or(true);
     let grade = input.material.as_deref().unwrap_or("Q235B");
     let host_material = catalog::host_material(grade)?;
@@ -248,20 +264,49 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     let ri = di / 2.0;
     let r_od = ri + shell_t;
     let std_dims = catalog::saddle_standard_dims(di, &saddle_type);
-    let center_h = input.center_height_mm.unwrap_or(if use_std { std_dims.center_height_mm } else { 1500.0 });
-    let width = input.saddle_width_mm.unwrap_or(if use_std { std_dims.saddle_width_mm } else { 300.0 });
-    let web_t = input.web_thickness_mm.unwrap_or(if use_std { std_dims.web_thk_mm } else { 12.0 });
-    let base_t = input.base_plate_thickness_mm.unwrap_or(if use_std { std_dims.base_thk_mm } else { 20.0 });
-    let base_w = input.base_width_mm.unwrap_or(if use_std { std_dims.base_width_mm } else { 2000.0 });
-    let wear_t = input.wear_plate_thickness_mm.unwrap_or(if use_std { std_dims.wear_thk_mm } else { shell_t });
+    // BV 为弯制支座，不设横向筋板；元数据不能继续沿用查表筋板数。
+    let rib_count = if is_bent { 0 } else { std_dims.rib_count };
+    let center_h = input.center_height_mm.unwrap_or(if use_std {
+        std_dims.center_height_mm
+    } else {
+        1500.0
+    });
+    let width = input.saddle_width_mm.unwrap_or(if use_std {
+        std_dims.saddle_width_mm
+    } else {
+        300.0
+    });
+    let web_t = input
+        .web_thickness_mm
+        .unwrap_or(if use_std { std_dims.web_thk_mm } else { 12.0 });
+    let base_t =
+        input
+            .base_plate_thickness_mm
+            .unwrap_or(if use_std { std_dims.base_thk_mm } else { 20.0 });
+    let base_w = input.base_width_mm.unwrap_or(if use_std {
+        std_dims.base_width_mm
+    } else {
+        2000.0
+    });
+    let wear_t = input.wear_plate_thickness_mm.unwrap_or(if use_std {
+        std_dims.wear_thk_mm
+    } else {
+        shell_t
+    });
     if !(100.0..=4000.0).contains(&width) {
-        return Err(invalid("saddle_width_mm", "支座轴向宽度需在 100 ~ 4000 mm 之间"));
+        return Err(invalid(
+            "saddle_width_mm",
+            "支座轴向宽度需在 100 ~ 4000 mm 之间",
+        ));
     }
     if !(4.0..=80.0).contains(&web_t) {
         return Err(invalid("web_thickness_mm", "腹板厚度需在 4 ~ 80 mm 之间"));
     }
     if !(6.0..=150.0).contains(&base_t) {
-        return Err(invalid("base_plate_thickness_mm", "底板厚度需在 6 ~ 150 mm 之间"));
+        return Err(invalid(
+            "base_plate_thickness_mm",
+            "底板厚度需在 6 ~ 150 mm 之间",
+        ));
     }
     if !(300.0..=8000.0).contains(&base_w) {
         return Err(invalid("base_width_mm", "底板宽度需在 300 ~ 8000 mm 之间"));
@@ -269,7 +314,10 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     if width < 3.0 * web_t {
         return Err(invalid(
             "saddle_width_mm",
-            format!("支座宽度需至少容纳两块腹板（≥ 3 × 腹板厚 = {:.1} mm）", 3.0 * web_t),
+            format!(
+                "支座宽度需至少容纳两块腹板（≥ 3 × 腹板厚 = {:.1} mm）",
+                3.0 * web_t
+            ),
         ));
     }
     if with_wear && !(2.0..=60.0).contains(&wear_t) {
@@ -291,7 +339,9 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     check_a(input.a_mm, l_span, ri).map_err(|e| invalid("a_mm", e))?;
 
     let half = wrap / 2.0;
-    let arc_t = web_t; // 弧板厚度没有独立输入，取腹板厚
+    // 标准鞍座的弧形托板就是垫板（δ4），不再另叠一层同厚弧板；
+    // 无垫板的 BⅢ 型才用腹板厚度做本体弧板。
+    let arc_t = if with_wear { 0.0 } else { web_t };
     let r_arc_in = r_od + if with_wear { wear_t } else { 0.0 };
     let r_arc_out = r_arc_in + arc_t;
     if center_h < r_arc_out + 50.0 {
@@ -319,7 +369,11 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     };
 
     let preview = store::is_preview();
-    let rep = if use_std { "standard_nb_t_47065_1" } else { "custom" };
+    let rep = if use_std {
+        "standard_nb_t_47065_1"
+    } else {
+        "custom"
+    };
     let mut created_ids = Vec::with_capacity(specs.len());
     let mut first_id = String::new();
     let mut first_comp = String::new();
@@ -354,41 +408,61 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         sketch_polygon(&sk_web_r, &web_pts)?;
         extrude(&sk_web_r, web_t, width - web_t, "join", &body)?;
 
-        // 3) 弧板：环形扇区，沿 +X 拉伸一个支座宽度
-        let sk_arc = format!("Sk_SaddleArc_{comp_id}");
-        sketch_polygon(&sk_arc, &band_profile(r_arc_in, r_arc_out, half))?;
-        extrude(&sk_arc, width, 0.0, "join", &body)?;
+        // 3) 本体弧板：无垫板时按腹板厚度建；有垫板时由垫板兼作弧板，避免双层叠料。
+        if arc_t > 0.5 {
+            let sk_arc = format!("Sk_SaddleArc_{comp_id}");
+            sketch_polygon(&sk_arc, &band_profile(r_arc_in, r_arc_out, half))?;
+            extrude(&sk_arc, width, 0.0, "join", &body)?;
+        }
 
-        // 4) 纵向筋板（NB/T 47065.1-2018：4 筋或 6 筋，夹在两腹板之间）
-        if !preview {
+        // 4) 筋板（NB/T 47065.1-2018：横向梯形板，沿轴向均布于两腹板之间）
+        if !preview && !is_bent {
             let rib_n = std_dims.rib_count.max(2) as usize;
-            let rib_t = std_dims.rib_thk_mm;
-            let rib_span_x = (width - 2.0 * web_t + 2.0).max(20.0);
-            let rib_x0 = web_t - 1.0;
-            let span_y = bottom_half * 1.65;
-            for i in 0..rib_n {
-                let z_c = if rib_n == 1 {
-                    0.0
-                } else {
-                    -span_y * 0.5 + span_y * (i as f64) / ((rib_n - 1) as f64)
-                };
-                let y_top = -((r_arc_in * r_arc_in - z_c * z_c).max(100.0).sqrt()) + 2.0;
-                let y_bot = bottom_y - 2.0;
-                if y_top > y_bot + 20.0 {
+            let rib_t = if use_std {
+                std_dims.rib_thk_mm
+            } else {
+                web_t.max(6.0)
+            };
+            let rib_h = if use_std {
+                std_dims.rib_len_mm
+            } else {
+                (center_h - r_od).max(80.0) * 0.9
+            };
+            let rib_bot = if use_std {
+                std_dims.rib_bottom_width_mm.max(2.0 * rib_t + 20.0)
+            } else {
+                (base_w * 0.32).clamp(120.0, width * 0.9)
+            };
+            let rib_top = if use_std {
+                std_dims.rib_width_mm.max(rib_t)
+            } else {
+                (rib_bot * 0.7).max(rib_t)
+            };
+            let y_bot = bottom_y - 2.0;
+            let y_top = (bottom_y + rib_h).min(-r_arc_in + 2.0);
+            if y_top > y_bot + 20.0 {
+                let x_lo = web_t + 1.0;
+                let x_hi = width - web_t - 1.0;
+                let span = (x_hi - x_lo - rib_t).max(0.0);
+                for i in 0..rib_n {
+                    let x0 = if rib_n <= 1 {
+                        (x_lo + x_hi - rib_t) / 2.0
+                    } else {
+                        x_lo + span * (i as f64) / ((rib_n - 1) as f64)
+                    };
                     let sk_rib = format!("Sk_SaddleRib_{comp_id}_{i}");
                     sketch_polygon(
                         &sk_rib,
                         &[
-                            [y_bot, z_c - rib_t / 2.0],
-                            [y_bot, z_c + rib_t / 2.0],
-                            [y_top, z_c + rib_t / 2.0],
-                            [y_top, z_c - rib_t / 2.0],
+                            [y_bot, -rib_bot / 2.0],
+                            [y_bot, rib_bot / 2.0],
+                            [y_top, rib_top / 2.0],
+                            [y_top, -rib_top / 2.0],
                         ],
                     )?;
-                    extrude(&sk_rib, rib_span_x, rib_x0, "join", &body)?;
+                    extrude(&sk_rib, rib_t, x0, "join", &body)?;
                 }
             }
-
             // 5) 底板地脚螺栓孔（2孔或4孔）
             let bolt_r = std_dims.bolt_hole_mm / 2.0;
             let z_off = (std_dims.bolt_pitch_mm / 2.0).min(base_w / 2.0 - 25.0);
@@ -400,24 +474,58 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             };
             for &bx in &x_offsets {
                 for &bz in &[-z_off, z_off] {
-                    cmd(
-                        "solid.cylinder",
-                        json!({
-                            "radius": bolt_r,
-                            "height": base_t + 20.0,
-                            "base": [bx, -center_h - 10.0, bz],
-                            "axis": [0.0, 1.0, 0.0],
-                            "operation": "cut",
-                            "targets": [body],
-                        }),
-                    )?;
+                    let slot_len = std_dims.bolt_slot_len_mm.max(2.0 * bolt_r);
+                    if *cur_end == "sliding" && slot_len > 2.0 * bolt_r + 0.5 {
+                        // 滑动端地脚螺栓孔为长圆孔：两端圆柱 + 中间矩形，沿筒体轴向（X）开长。
+                        let half_move = (slot_len - 2.0 * bolt_r) / 2.0;
+                        for dx in [-half_move, half_move] {
+                            cmd(
+                                "solid.cylinder",
+                                json!({
+                                    "radius": bolt_r,
+                                    "height": base_t + 20.0,
+                                    "base": [bx + dx, -center_h - 10.0, bz],
+                                    "axis": [0.0, 1.0, 0.0],
+                                    "operation": "cut",
+                                    "targets": [body],
+                                }),
+                            )?;
+                        }
+                        cmd(
+                            "solid.box",
+                            json!({
+                                "length": 2.0 * half_move,
+                                "width": 2.0 * bolt_r,
+                                "height": base_t + 20.0,
+                                "corner": [bx - half_move, -center_h - 10.0, bz - bolt_r],
+                                "operation": "cut",
+                                "targets": [body],
+                            }),
+                        )?;
+                    } else {
+                        cmd(
+                            "solid.cylinder",
+                            json!({
+                                "radius": bolt_r,
+                                "height": base_t + 20.0,
+                                "base": [bx, -center_h - 10.0, bz],
+                                "axis": [0.0, 1.0, 0.0],
+                                "operation": "cut",
+                                "targets": [body],
+                            }),
+                        )?;
+                    }
                 }
             }
         }
 
         // 6) 耐磨板：同轴带，内径 = 筒体外径，宽 b4、包角 +12°
         if with_wear {
-            let wear_w = if use_std { std_dims.wear_width_mm.max(width + 20.0) } else { width + 20.0 };
+            let wear_w = if use_std {
+                std_dims.wear_width_mm.max(width + 20.0)
+            } else {
+                width + 20.0
+            };
             let wear_off = (width - wear_w) / 2.0;
             let sk_wear = format!("Sk_SaddleWear_{comp_id}");
             sketch_polygon(&sk_wear, &band_profile(r_od, r_od + wear_t, half + 6.0))?;
@@ -429,7 +537,6 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             "solid.move",
             json!({ "bodies": [body], "translate": [dx, 0.0, 0.0] }),
         )?;
-        track_move(&body, dx);
         if !preview {
             cmd(
                 "material.assign",
@@ -463,8 +570,15 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         params.insert("body".into(), json!(body));
         params.insert("component_name".into(), json!(comp_name));
         params.insert("abs_x_mm".into(), json!(x_center));
-        params.insert("rib_count".into(), json!(std_dims.rib_count));
+        params.insert("rib_count".into(), json!(rib_count));
+        params.insert("rib_len_mm".into(), json!(std_dims.rib_len_mm));
+        params.insert("rib_width_mm".into(), json!(std_dims.rib_width_mm));
+        params.insert(
+            "rib_bottom_width_mm".into(),
+            json!(std_dims.rib_bottom_width_mm),
+        );
         params.insert("bolt_hole_mm".into(), json!(std_dims.bolt_hole_mm));
+        params.insert("bolt_slot_len_mm".into(), json!(std_dims.bolt_slot_len_mm));
         params.insert("representation".into(), json!(rep));
         params.insert("standard_ref".into(), json!("NB/T 47065.1-2018"));
 
@@ -490,6 +604,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         "ok": true,
         "preview": preview,
         "kind": "saddle",
+        "saddle_type": saddle_type,
         "id": first_id,
         "ids": created_ids,
         "paired": pair_mode,
@@ -502,6 +617,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         "center_height_mm": center_h,
         "center_height_semantics": "底板底面至筒体中心线",
         "wear_plate": with_wear,
+        "rib_count": rib_count,
         "representation": rep,
         "data_revision": revision,
     }))

@@ -1,0 +1,28 @@
+{
+  "entry": "insert-manhole",
+  "description": "HG/T 21515 常压人孔 DN400 FF",
+  "design": "base_shell.sc",
+  "params": {
+    "parent_id": "shell_1",
+    "standard": "HG/T 21515-2014",
+    "dn": 400,
+    "pressure_rating": "常压",
+    "tag": "MT",
+    "angle_deg": 0,
+    "axial_pos_mm": 1500,
+    "with_davit": false,
+    "if_revision": 1
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "kind": "manhole",
+        "standard": "HG/T 21515-2014",
+        "dn": 400,
+        "rf_od_mm": 0,
+        "hub_od_mm": 0
+      }
+    }
+  }
+}

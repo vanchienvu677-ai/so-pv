@@ -330,10 +330,11 @@ mod vertical_tests {
             id: "head_1".into(),
             kind: "spherical_head".into(),
             component: "C_head_1".into(),
-            params: json!({ "diameter_basis": "ID", "diameter_mm": 2400.0, "straight_flange_mm": 25.0 })
-                .as_object()
-                .cloned()
-                .unwrap(),
+            params:
+                json!({ "diameter_basis": "ID", "diameter_mm": 2400.0, "straight_flange_mm": 25.0 })
+                    .as_object()
+                    .cloned()
+                    .unwrap(),
             extra: Map::new(),
         }];
         let slots = layout(&comps).unwrap();

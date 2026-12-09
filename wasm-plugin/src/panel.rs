@@ -7,10 +7,10 @@ use crate::craft::plugin::ui::{
     self, ButtonSpec, Column, Datum, Declarations, DockZone, Layout, Node, PanelSpec,
     SelectionMode, Tab, TableSpec, Widget, WorkspaceSpec,
 };
+use crate::mass;
 use crate::schema::{Attachment, Document, MainComponent};
 use crate::store;
 use crate::topology;
-use crate::mass;
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
@@ -343,11 +343,7 @@ pub fn declarations() -> Declarations {
             id: ws.id,
             name: ws.name,
             icon: ws.icon,
-            applies_to: ws
-                .applies_to
-                .iter()
-                .map(|k| parse_design_kind(k))
-                .collect(),
+            applies_to: ws.applies_to.iter().map(|k| parse_design_kind(k)).collect(),
             ribbon: ws
                 .ribbon
                 .into_iter()
@@ -570,36 +566,108 @@ fn spec_of(kind: &str, params: &serde_json::Map<String, serde_json::Value>) -> S
             g("actual_tube_count").unwrap_or(0.0),
             g("heat_transfer_area_m2").unwrap_or(0.0)
         ),
-        "demister" => format!("HG/T 21618 Ø{:.0}×{:.0}", g("diameter_mm").unwrap_or(0.0), g("height_mm").unwrap_or(100.0)),
-        "impingement_plate" => format!("Ø{:.0}×δ{:.0}", g("diameter_mm").unwrap_or(0.0), g("thickness_mm").unwrap_or(10.0)),
-        "vortex_breaker" => format!("{:.0}×{:.0}", g("diameter_mm").unwrap_or(0.0), g("height_mm").unwrap_or(120.0)),
-        "packing_support" => format!("Ø{:.0}×{:.0}", g("diameter_mm").unwrap_or(0.0), g("height_mm").unwrap_or(50.0)),
-        "insulation_ring" => format!("宽{:.0}×δ{:.0}", g("ring_width_mm").unwrap_or(65.0), g("thickness_mm").unwrap_or(6.0)),
-        "tray_support_ring" => format!("JB/T 1205 宽{:.0}×δ{:.0}", g("ring_width_mm").unwrap_or(65.0), g("thickness_mm").unwrap_or(10.0)),
-        "liquid_distributor" => format!("HG/T 21513 Ø{:.0}×H{:.0}", g("diameter_mm").unwrap_or(0.0), g("height_mm").unwrap_or(200.0)),
-        "liquid_collector" => format!("HG/T 21513 Ø{:.0}×H{:.0}", g("diameter_mm").unwrap_or(0.0), g("height_mm").unwrap_or(250.0)),
-        "dished_head" => format!("THA DN{:.0} × δ{:.0}", g("diameter_mm").unwrap_or(0.0), g("nominal_thickness_mm").unwrap_or(0.0)),
+        "demister" => format!(
+            "HG/T 21618 Ø{:.0}×{:.0}",
+            g("diameter_mm").unwrap_or(0.0),
+            g("height_mm").unwrap_or(100.0)
+        ),
+        "impingement_plate" => format!(
+            "Ø{:.0}×δ{:.0}",
+            g("diameter_mm").unwrap_or(0.0),
+            g("thickness_mm").unwrap_or(10.0)
+        ),
+        "vortex_breaker" => format!(
+            "{:.0}×{:.0}",
+            g("diameter_mm").unwrap_or(0.0),
+            g("height_mm").unwrap_or(120.0)
+        ),
+        "packing_support" => format!(
+            "Ø{:.0}×{:.0}",
+            g("diameter_mm").unwrap_or(0.0),
+            g("height_mm").unwrap_or(50.0)
+        ),
+        "insulation_ring" => format!(
+            "宽{:.0}×δ{:.0}",
+            g("ring_width_mm").unwrap_or(65.0),
+            g("thickness_mm").unwrap_or(6.0)
+        ),
+        "tray_support_ring" => format!(
+            "JB/T 1205 宽{:.0}×δ{:.0}",
+            g("ring_width_mm").unwrap_or(65.0),
+            g("thickness_mm").unwrap_or(10.0)
+        ),
+        "liquid_distributor" => format!(
+            "HG/T 21513 Ø{:.0}×H{:.0}",
+            g("diameter_mm").unwrap_or(0.0),
+            g("height_mm").unwrap_or(200.0)
+        ),
+        "liquid_collector" => format!(
+            "HG/T 21513 Ø{:.0}×H{:.0}",
+            g("diameter_mm").unwrap_or(0.0),
+            g("height_mm").unwrap_or(250.0)
+        ),
+        "dished_head" => format!(
+            "THA DN{:.0} × δ{:.0}",
+            g("diameter_mm").unwrap_or(0.0),
+            g("nominal_thickness_mm").unwrap_or(0.0)
+        ),
         "spherical_head" => format!(
             "SHA({}) DN{:.0} × δ{:.0}",
-            params.get("direction").and_then(|v| v.as_str()).unwrap_or("+X"),
+            params
+                .get("direction")
+                .and_then(|v| v.as_str())
+                .unwrap_or("+X"),
             g("diameter_mm").unwrap_or(0.0),
             g("nominal_thickness_mm").unwrap_or(0.0)
         ),
         "flat_head" => format!(
             "FHA({}) DN{:.0} × δ{:.0}",
-            params.get("direction").and_then(|v| v.as_str()).unwrap_or("+X"),
+            params
+                .get("direction")
+                .and_then(|v| v.as_str())
+                .unwrap_or("+X"),
             g("diameter_mm").unwrap_or(0.0),
-            g("thickness_mm").or_else(|| g("nominal_thickness_mm")).unwrap_or(0.0)
+            g("thickness_mm")
+                .or_else(|| g("nominal_thickness_mm"))
+                .unwrap_or(0.0)
         ),
-        "vessel_flange" => format!("{} DN{:.0}", params.get("standard").and_then(|v| v.as_str()).unwrap_or("NB/T 47023"), g("dn").unwrap_or(0.0)),
+        "vessel_flange" => format!(
+            "{} DN{:.0}",
+            params
+                .get("standard")
+                .and_then(|v| v.as_str())
+                .unwrap_or("NB/T 47023"),
+            g("dn").unwrap_or(0.0)
+        ),
         "sight_glass" => format!("HG/T 21620 DN{:.0}", g("dn").unwrap_or(80.0)),
-        "level_gauge" => format!("L={:.0} DN{:.0}", g("center_distance_mm").unwrap_or(800.0), g("dn").unwrap_or(20.0)),
+        "level_gauge" => format!(
+            "L={:.0} DN{:.0}",
+            g("center_distance_mm").unwrap_or(800.0),
+            g("dn").unwrap_or(20.0)
+        ),
         "earthing_lug" => format!("50×50×8 ∠{:.0}°", g("angle_deg").unwrap_or(0.0)),
-        "safety_valve" => format!("GB/T 12243 DN{:.0}×{:.0}", g("dn").unwrap_or(50.0), g("outlet_dn_mm").unwrap_or(80.0)),
+        "safety_valve" => format!(
+            "GB/T 12243 DN{:.0}×{:.0}",
+            g("dn").unwrap_or(50.0),
+            g("outlet_dn_mm").unwrap_or(80.0)
+        ),
         "breather_valve" => format!("SY/T 0511.1 DN{:.0}", g("dn").unwrap_or(100.0)),
         "flame_arrestor" => format!("GB/T 13347 DN{:.0}", g("dn").unwrap_or(100.0)),
-        "platform" => format!("GB 4053.3 W={:.0} {:.0}° ({:.2}m²)", g("platform_width_mm").unwrap_or(800.0), g("platform_arc_deg").unwrap_or(180.0), g("platform_area_m2").unwrap_or(0.0)),
-        "ladder" => format!("GB 4053.1 L={:.0}{}", g("ladder_length_mm").unwrap_or(3600.0), if params.get("with_cage").and_then(|v| v.as_bool()) == Some(true) { " 含护笼" } else { "" }),
+        "platform" => format!(
+            "GB 4053.3 W={:.0} {:.0}° ({:.2}m²)",
+            g("platform_width_mm").unwrap_or(800.0),
+            g("platform_arc_deg").unwrap_or(180.0),
+            g("platform_area_m2").unwrap_or(0.0)
+        ),
+        "ladder" => format!(
+            "GB 4053.1 L={:.0}{}",
+            g("ladder_length_mm").unwrap_or(3600.0),
+            if params.get("with_cage").and_then(|v| v.as_bool()) == Some(true) {
+                " 含护笼"
+            } else {
+                ""
+            }
+        ),
         _ => String::new(),
     }
 }
@@ -623,7 +691,6 @@ struct EngineeringMetrics {
     total_bodies: usize,
     cg_mm: Option<[f64; 3]>,
 }
-
 
 fn parse_measure_reply(
     requested: &[String],
@@ -699,7 +766,12 @@ fn measure_live_bodies(
                 continue;
             }
         }
-        if let Some(b) = c.params.get("body").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+        if let Some(b) = c
+            .params
+            .get("body")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+        {
             bodies.push(b.to_string());
         }
     }
@@ -714,7 +786,12 @@ fn measure_live_bodies(
                 }
             }
         }
-        if let Some(b) = t.params.get("body").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+        if let Some(b) = t
+            .params
+            .get("body")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+        {
             bodies.push(b.to_string());
         }
     }
@@ -738,7 +815,9 @@ pub fn measure_summary(doc: &Document) -> Option<serde_json::Value> {
     let real_m = estimate_metrics_with_measured(doc, &measured);
     let total_area_m2: f64 = measured.values().map(|b| b.surface_area_mm2).sum::<f64>() * 1e-6;
     let delta_pct = if param_m.metal_kg > 1e-6 {
-        Some(round2((real_m.metal_kg - param_m.metal_kg) / param_m.metal_kg * 100.0))
+        Some(round2(
+            (real_m.metal_kg - param_m.metal_kg) / param_m.metal_kg * 100.0,
+        ))
     } else {
         None
     };
@@ -772,24 +851,25 @@ fn estimate_metrics_with_measured(
     let mut m = EngineeringMetrics::default();
     let mut cg_weighted = [0.0_f64; 3];
     let mut cg_mass = 0.0_f64;
-    let mut record_mass = |body: Option<&str>, rho: f64, param_kg: f64, m: &mut EngineeringMetrics| {
-        if body.is_some() {
-            m.total_bodies += 1;
-        }
-        if let Some(mb) = body.and_then(|b| measured.get(b)) {
-            let real_kg = mb.volume_mm3 * 1e-9 * rho;
-            m.metal_kg += real_kg;
-            m.measured_bodies += 1;
-            if let Some(c) = mb.centroid_mm {
-                cg_weighted[0] += c[0] * real_kg;
-                cg_weighted[1] += c[1] * real_kg;
-                cg_weighted[2] += c[2] * real_kg;
-                cg_mass += real_kg;
+    let mut record_mass =
+        |body: Option<&str>, rho: f64, param_kg: f64, m: &mut EngineeringMetrics| {
+            if body.is_some() {
+                m.total_bodies += 1;
             }
-        } else {
-            m.metal_kg += param_kg;
-        }
-    };
+            if let Some(mb) = body.and_then(|b| measured.get(b)) {
+                let real_kg = mb.volume_mm3 * 1e-9 * rho;
+                m.metal_kg += real_kg;
+                m.measured_bodies += 1;
+                if let Some(c) = mb.centroid_mm {
+                    cg_weighted[0] += c[0] * real_kg;
+                    cg_weighted[1] += c[1] * real_kg;
+                    cg_weighted[2] += c[2] * real_kg;
+                    cg_mass += real_kg;
+                }
+            } else {
+                m.metal_kg += param_kg;
+            }
+        };
     if let Ok(slots) = topology::layout(&a.main_components) {
         if let (Some(first), Some(last)) = (
             slots.iter().map(|s| s.start_mm).reduce(f64::min),
@@ -846,29 +926,19 @@ fn estimate_metrics_with_measured(
 /// 查询当前设计中真实存在的组件名集合（只含有实体的非根组件）；
 /// 失败时返回 None（降级为仅按 storage 显示）。
 fn live_component_names() -> Option<HashSet<String>> {
-    let reply = store::cmd(
-        "component.list",
-        json!({ "compact": true, "bodies": true }),
-    )
-    .ok()?;
+    let reply = store::cmd("component.list", json!({ "compact": true, "bodies": true })).ok()?;
     let arr = reply.get("components")?.as_array()?;
     let mut set = HashSet::with_capacity(arr.len());
     for item in arr {
         // 根组件（parent 为 null / 无实体）不算构件。
-        if item.get("parent").map(|p| p.is_null()).unwrap_or(true) {
+        if item.get("parent")?.is_null() {
             continue;
         }
-        let has_bodies = item
-            .get("bodies")
-            .and_then(|v| v.as_array())
-            .map(|a| !a.is_empty())
-            .unwrap_or(false);
-        if !has_bodies {
+        let bodies = item.get("bodies")?.as_array()?;
+        if bodies.is_empty() {
             continue;
         }
-        if let Some(name) = item.get("name").and_then(|v| v.as_str()) {
-            set.insert(name.to_string());
-        }
+        set.insert(item.get("name")?.as_str()?.to_string());
     }
     Some(set)
 }
@@ -905,11 +975,7 @@ fn managed_component_names(doc: &Document) -> HashSet<String> {
 }
 
 /// 在结构树末尾追加未纳管行：设备树可见、标注「未纳管」，插件不移动/不修改/不删除。
-fn push_unmanaged_rows(
-    data: &mut Vec<Datum>,
-    start_row: usize,
-    unmanaged: &[String],
-) -> usize {
+fn push_unmanaged_rows(data: &mut Vec<Datum>, start_row: usize, unmanaged: &[String]) -> usize {
     let mut row = start_row;
     for name in unmanaged {
         data.push(text(format!("/tree/{row}/id"), format!("unmanaged:{name}")));
@@ -1281,6 +1347,8 @@ fn project(
 
     let issue_note = if issue_count > 0 {
         format!("存在 {issue_count} 项模型异常")
+    } else if live.is_none() {
+        "模型几何未核验".to_string()
     } else {
         "模型一致".to_string()
     };
@@ -1311,10 +1379,13 @@ fn project(
     let cat_note = if doc.tech_spec.vessel_category.trim().is_empty() {
         String::new()
     } else {
-        format!(" · {}", crate::tech_spec::category_label(&doc.tech_spec.vessel_category))
+        format!(
+            " · {}",
+            crate::tech_spec::category_label(&doc.tech_spec.vessel_category)
+        )
     };
 
-    push_receipts(doc, issue_count, &metrics, &mut data);
+    push_receipts(doc, issue_count, live.is_some(), &metrics, &mut data);
 
     let next_hint = next_step_hint(doc);
     data.push(text(
@@ -1335,6 +1406,7 @@ fn project(
 fn push_receipts(
     doc: &Document,
     issue_count: usize,
+    geometry_checked: bool,
     metrics: &EngineeringMetrics,
     data: &mut Vec<Datum>,
 ) {
@@ -1345,7 +1417,14 @@ fn push_receipts(
         .assembly()
         .map(|a| topology::layout(&a.main_components).is_ok())
         .unwrap_or(true);
-    if topo_ok && issue_count == 0 {
+    if !topo_ok || issue_count > 0 {
+        rows.push((
+            "r_topo",
+            "几何与拓扑",
+            "❌ 违背".into(),
+            format!("存在 {issue_count} 项模型异常或串联断开"),
+        ));
+    } else if geometry_checked {
         rows.push((
             "r_topo",
             "几何与拓扑",
@@ -1356,8 +1435,8 @@ fn push_receipts(
         rows.push((
             "r_topo",
             "几何与拓扑",
-            "❌ 违背".into(),
-            format!("存在 {issue_count} 项模型异常或串联断开"),
+            "⚠️ 未核验".into(),
+            "无法读取宿主模型几何 · 点「刷新」重试".into(),
         ));
     }
 
@@ -1368,7 +1447,10 @@ fn push_receipts(
             "r_interf",
             "干涉与规范",
             "❌ 违背".into(),
-            format!("{} 项冲突 / {} 项告警（点「干涉」查明细）", rep.error_count, rep.warning_count),
+            format!(
+                "{} 项冲突 / {} 项告警（点「干涉」查明细）",
+                rep.error_count, rep.warning_count
+            ),
         ));
     } else if rep.warning_count > 0 {
         rows.push((
@@ -1382,7 +1464,10 @@ fn push_receipts(
             "r_interf",
             "干涉与规范",
             "✅ 通过".into(),
-            format!("已核 {} 管口 / {} 焊缝 / {} 鞍座", rep.checked_nozzles, rep.checked_welds, rep.checked_saddles),
+            format!(
+                "已核 {} 管口 / {} 焊缝 / {} 鞍座",
+                rep.checked_nozzles, rep.checked_welds, rep.checked_saddles
+            ),
         ));
     }
 
@@ -1415,14 +1500,21 @@ fn push_receipts(
                 "r_tsg21",
                 "TSG 21 划类",
                 "⚠️ 已过期".into(),
-                format!("容积已变为 {:.2}m³，当前应为{}（请重核特性表）", metrics.volume_m3, live_res.label),
+                format!(
+                    "容积已变为 {:.2}m³，当前应为{}（请重核特性表）",
+                    metrics.volume_m3, live_res.label
+                ),
             ));
         } else {
             rows.push((
                 "r_tsg21",
                 "TSG 21 划类",
                 "✅ 通过".into(),
-                format!("{} · p={p:.2} MPa · V={:.2} m³", crate::tech_spec::category_label(saved_cat), metrics.volume_m3),
+                format!(
+                    "{} · p={p:.2} MPa · V={:.2} m³",
+                    crate::tech_spec::category_label(saved_cat),
+                    metrics.volume_m3
+                ),
             ));
         }
     }
@@ -1447,14 +1539,20 @@ fn push_receipts(
                 "r_mass",
                 "B-Rep 实测质量",
                 "✅ 通过".into(),
-                format!("实测 {:.1} kg vs 估算 {:.1} kg（偏差 {:.1}%）", metrics.metal_kg, param_kg, delta_pct),
+                format!(
+                    "实测 {:.1} kg vs 估算 {:.1} kg（偏差 {:.1}%）",
+                    metrics.metal_kg, param_kg, delta_pct
+                ),
             ));
         } else {
             rows.push((
                 "r_mass",
                 "B-Rep 实测质量",
                 "⚠️ 需核对".into(),
-                format!("实测 {:.1} kg vs 估算 {:.1} kg（偏差 {:.1}% > 5%）", metrics.metal_kg, param_kg, delta_pct),
+                format!(
+                    "实测 {:.1} kg vs 估算 {:.1} kg（偏差 {:.1}% > 5%）",
+                    metrics.metal_kg, param_kg, delta_pct
+                ),
             ));
         }
     }
@@ -1565,7 +1663,10 @@ fn next_step_hint(doc: &Document) -> &'static str {
 }
 
 /// 将结构树中选中的行映射为其所属建模/特性表入口与预填参数，供 `forms@0.1` 打开原生表单。
-pub fn form_target_for_row(doc: &Document, row_id: &str) -> Option<(&'static str, serde_json::Value)> {
+pub fn form_target_for_row(
+    doc: &Document,
+    row_id: &str,
+) -> Option<(&'static str, serde_json::Value)> {
     let a = doc.assembly()?;
     if row_id == a.id {
         return Some((
@@ -1589,6 +1690,7 @@ pub fn form_target_for_row(doc: &Document, row_id: &str) -> Option<(&'static str
         };
         let mut p = c.params.clone();
         p.insert("edit_id".to_string(), json!(c.id));
+        p.insert("if_revision".to_string(), json!(doc.data_revision));
         return Some((entry, serde_json::Value::Object(p)));
     }
     if let Some(t) = a.attachments.iter().find(|t| t.id == row_id) {
@@ -1610,15 +1712,22 @@ pub fn form_target_for_row(doc: &Document, row_id: &str) -> Option<(&'static str
             "demister" | "impingement_plate" | "vortex_breaker" | "packing_support"
             | "insulation_ring" | "tray_support_ring" | "liquid_distributor"
             | "liquid_collector" => "insert-internal",
-            "lifting_lug" | "nameplate" | "earthing_lug" | "sight_glass" | "level_gauge" | "safety_valve" | "breather_valve" | "flame_arrestor" | "platform" | "ladder" => {
+            "lifting_lug" | "nameplate" | "earthing_lug" | "sight_glass" | "level_gauge"
+            | "safety_valve" | "breather_valve" | "flame_arrestor" | "platform" | "ladder" => {
                 "insert-accessory"
             }
             _ => return None,
         };
         let mut p = t.params.clone();
         p.insert("edit_id".to_string(), json!(t.id));
+        p.insert("if_revision".to_string(), json!(doc.data_revision));
+        if t.kind == "nozzle_manhole" {
+            let cut = t.params.get("opening").and_then(serde_json::Value::as_str) == Some("cut");
+            p.insert("cut_opening".to_string(), json!(cut));
+        }
         if let Some(ref pid) = t.parent_id {
-            p.entry("parent_id".to_string()).or_insert_with(|| json!(pid));
+            p.entry("parent_id".to_string())
+                .or_insert_with(|| json!(pid));
         }
         return Some((entry, serde_json::Value::Object(p)));
     }
@@ -1657,7 +1766,11 @@ pub fn inspect(row_id: &str) -> Result<bool, PluginError> {
                 &mut data,
                 &name,
                 "装配点",
-                &format!("{} 件主构件 · {} 件附属件", a.main_components.len(), a.attachments.len()),
+                &format!(
+                    "{} 件主构件 · {} 件附属件",
+                    a.main_components.len(),
+                    a.attachments.len()
+                ),
                 "—",
                 "",
                 "装配点",
@@ -1670,16 +1783,17 @@ pub fn inspect(row_id: &str) -> Result<bool, PluginError> {
                 &name,
                 kind_label(&c.kind),
                 &spec_of(&c.kind, &c.params),
-                if a.name.is_empty() { "装配点" } else { a.name.as_str() },
+                if a.name.is_empty() {
+                    "装配点"
+                } else {
+                    a.name.as_str()
+                },
                 &params_summary(&c.params),
                 main_status(c, live.as_ref()),
             );
         } else if let Some(t) = a.attachments.iter().find(|t| t.id == row_id) {
             found = true;
-            let parent = t
-                .parent_id
-                .as_deref()
-                .unwrap_or("整机级（不挂靠主构件）");
+            let parent = t.parent_id.as_deref().unwrap_or("整机级（不挂靠主构件）");
             let name = labelled(&t.id, t.component.as_deref().unwrap_or(""));
             push_detail(
                 &mut data,
@@ -1719,7 +1833,8 @@ fn labelled(id: &str, name: &str) -> String {
     }
 }
 
-fn push_detail(    data: &mut Vec<Datum>,
+fn push_detail(
+    data: &mut Vec<Datum>,
     name: &str,
     kind: &str,
     spec: &str,
@@ -1825,7 +1940,10 @@ mod tests {
         let declared = &manifest["runtime"]["ui"];
         let actual = super::declarations();
 
-        assert_eq!(actual.ui_version as u64, declared["ui_version"].as_u64().unwrap());
+        assert_eq!(
+            actual.ui_version as u64,
+            declared["ui_version"].as_u64().unwrap()
+        );
         assert_eq!(actual.panels[0].id, "vessel");
 
         let expected: Vec<Vec<Vec<String>>> = declared["workspaces"][0]["ribbon"]
@@ -1863,7 +1981,10 @@ mod tests {
 
     #[test]
     fn detail_name_leads_with_row_id() {
-        assert_eq!(labelled("shell_1", "SHELL_DN2400_c5"), "shell_1 · SHELL_DN2400_c5");
+        assert_eq!(
+            labelled("shell_1", "SHELL_DN2400_c5"),
+            "shell_1 · SHELL_DN2400_c5"
+        );
         assert_eq!(labelled("shell_1", ""), "shell_1");
         assert_eq!(labelled("shell_1", "shell_1"), "shell_1");
     }
@@ -1916,6 +2037,40 @@ mod tests {
 
         let att_deleted = att("n4", Some("shell_1"), Some("NOZZLE_GONE"));
         assert_eq!(attach_status(&att_deleted, &mains, Some(&live)), "模型已删");
+    }
+
+    #[test]
+    fn topology_receipt_requires_live_geometry() {
+        use crate::craft::plugin::types::Value as PanelValue;
+        use crate::error::failed;
+        use crate::schema::Document;
+        use crate::store;
+        use serde_json::json;
+        use std::collections::HashMap;
+
+        let mut doc = Document::default();
+        let mut shell = mc("shell_1", "SHELL_1");
+        shell.params.insert("length_mm".into(), json!(3000.0));
+        doc.assembly_mut().main_components.push(shell);
+        let status = |live| {
+            let row = super::project(&doc, live, &HashMap::new())
+                .into_iter()
+                .find(|row| row.path == "/receipts/0/status")
+                .unwrap();
+            let PanelValue::Text(status) = row.value else {
+                panic!("缺少凭证状态")
+            };
+            status
+        };
+        let live = store::with_test_commands(
+            |name, _| Err(failed(name, "组件查询超限")),
+            super::live_component_names,
+        );
+        assert_eq!(status(live.as_ref()), "⚠️ 未核验");
+        let missing = HashSet::new();
+        assert_eq!(status(Some(&missing)), "❌ 违背");
+        let present = HashSet::from(["SHELL_1".to_string()]);
+        assert_eq!(status(Some(&present)), "✅ 通过");
     }
 
     #[test]
@@ -2051,10 +2206,11 @@ mod tests {
             id: "shell_1".into(),
             kind: "shell".into(),
             component: "SHELL_1".into(),
-            params: json!({ "diameter_mm": 2000.0, "nominal_thickness_mm": 12.0, "length_mm": 4000.0 })
-                .as_object()
-                .cloned()
-                .unwrap(),
+            params:
+                json!({ "diameter_mm": 2000.0, "nominal_thickness_mm": 12.0, "length_mm": 4000.0 })
+                    .as_object()
+                    .cloned()
+                    .unwrap(),
             extra: Map::new(),
         });
         doc.assembly_mut().attachments.push(Attachment {

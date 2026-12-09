@@ -81,7 +81,10 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         }
     });
     if !(150.0..=6000.0).contains(&coil_dia) {
-        return Err(invalid("coil_diameter_mm", "盘管中心圆直径需在 150 ~ 6000 mm 之间"));
+        return Err(invalid(
+            "coil_diameter_mm",
+            "盘管中心圆直径需在 150 ~ 6000 mm 之间",
+        ));
     }
     let coil_len = turns * pitch;
     let x_offset = input
@@ -95,9 +98,17 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     let id = doc.next_id("coil");
     control::progress(
         0.25,
-        &format!("创建{}盘管 {id}：Ø{coil_dia:.0} × {turns:.0}圈", if placement == "external" { "外" } else { "内" }),
+        &format!(
+            "创建{}盘管 {id}：Ø{coil_dia:.0} × {turns:.0}圈",
+            if placement == "external" {
+                "外"
+            } else {
+                "内"
+            }
+        ),
     );
-    let (_comp_id, comp_name, body) = create_component(&format!("COIL_{placement}_DN{coil_dia:.0}"))?;
+    let (_comp_id, comp_name, body) =
+        create_component(&format!("COIL_{placement}_DN{coil_dia:.0}"))?;
     let preview = store::is_preview();
 
     cmd(

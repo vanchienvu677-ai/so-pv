@@ -173,62 +173,91 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             (cname, bname, format!("防冲板 Ø{plate_d:.0}×δ{thk:.0}"))
         }
         "vortex_breaker" => {
-            // 十字防涡板：两块正交板置于出料口内侧
+            // 出料口内侧十字防涡板：两块正交立板 + 中心导流柱。
+            // 立板从筒体内壁向中心伸入 h，沿轴向/切向各跨 span，形成四个导流象限。
             let span = input.diameter_mm.unwrap_or(200.0);
             let h = input.height_mm.unwrap_or(120.0);
             let thk = input.thickness_mm.unwrap_or(8.0);
-            let d = radial_dir(input.angle_deg);
-            let r_in = di / 2.0;
             control::progress(0.25, &format!("创建防涡板 {id}：{span:.0}×{h:.0}"));
-            let (cid, cname, bname) = create_component("VORTEX_BREAKER")?;
-            // 简化：在 YZ 平面沿径向建十字主肋板
-            let t_vec = [0.0, d[2], -d[1]];
-            let pt = |r: f64, s: f64| [d[1] * r + t_vec[1] * s, d[2] * r + t_vec[2] * s];
-            let pts1 = vec![
-                pt(r_in - h, -thk / 2.0),
-                pt(r_in, -thk / 2.0),
-                pt(r_in, thk / 2.0),
-                pt(r_in - h, thk / 2.0),
+            let (_cid, cname, bname) = create_component("VORTEX_BREAKER")?;
+            let r_shell = di / 2.0;
+            let d_out = radial_dir(input.angle_deg);
+            let n_in = [-d_out[0], -d_out[1], -d_out[2]];
+            let axial = [1.0, 0.0, 0.0];
+            let tang = [0.0, d_out[2], -d_out[1]];
+            let p0 = [x_abs, d_out[1] * r_shell, d_out[2] * r_shell];
+            let blade_pts = vec![
+                [-span / 2.0, 0.0],
+                [span / 2.0, 0.0],
+                [span / 2.0, h],
+                [-span / 2.0, h],
             ];
-            let sk1 = format!("Sk_Vortex1_{cid}");
-            cmd("sketch.create", json!({ "plane": "YZ", "name": sk1 }))?;
-            cmd("sketch.line", json!({ "points": pts1, "closed": true }))?;
-            cmd(
-                "solid.extrude",
-                json!({
-                    "sketch": sk1,
-                    "distance": span,
-                    "start_offset": x_abs - span / 2.0,
-                    "direction": "positive",
-                    "operation": "new",
-                    "body_name": bname,
-                }),
-            )?;
-            if !preview {
-                let pts2 = vec![
-                    pt(r_in - h, -span / 2.0),
-                    pt(r_in, -span / 2.0),
-                    pt(r_in, span / 2.0),
-                    pt(r_in - h, span / 2.0),
-                ];
-                let sk2 = format!("Sk_Vortex2_{cid}");
-                cmd("sketch.create", json!({ "plane": "YZ", "name": sk2 }))?;
-                cmd("sketch.line", json!({ "points": pts2, "closed": true }))?;
+            let mut first = true;
+            for (bi, (x_dir, y_dir)) in [(axial, n_in), (tang, n_in)].iter().enumerate() {
+                let sk = format!("Sk_Vortex{bi}_{_cid}");
                 cmd(
-                    "solid.extrude",
+                    "sketch.create",
                     json!({
-                        "sketch": sk2,
-                        "distance": thk,
-                        "start_offset": x_abs - thk / 2.0,
-                        "direction": "positive",
+                        "plane": {
+                            "origin": p0,
+                            "x_dir": x_dir,
+                            "y_dir": y_dir,
+                        },
+                        "name": sk,
+                    }),
+                )?;
+                cmd(
+                    "sketch.line",
+                    json!({ "points": blade_pts.clone(), "closed": true }),
+                )?;
+                let mut args = json!({
+                    "sketch": sk,
+                    "distance": thk,
+                    "start_offset": -thk / 2.0,
+                    "direction": "positive",
+                    "operation": if first { "new" } else { "join" },
+                });
+                if first {
+                    args["body_name"] = json!(bname);
+                    first = false;
+                } else {
+                    args["targets"] = json!([bname]);
+                }
+                cmd("solid.extrude", args)?;
+            }
+            let hub_od = (thk * 4.0).max(span * 0.12);
+            if !preview {
+                let hub = format!("{bname}_hub");
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": hub_od / 2.0,
+                        "height": h,
+                        "base": p0,
+                        "axis": n_in,
+                        "operation": "new",
+                        "body_name": hub,
+                    }),
+                )?;
+                cmd(
+                    "solid.combine",
+                    json!({
+                        "target": bname,
+                        "tools": [hub],
                         "operation": "join",
-                        "targets": [bname],
+                        "keep_tools": false,
                     }),
                 )?;
             }
             params.insert("diameter_mm".into(), json!(span));
             params.insert("height_mm".into(), json!(h));
-            (cname, bname, format!("防涡板 {span:.0}×{h:.0}"))
+            params.insert("blade_count".into(), json!(4));
+            params.insert("hub_od_mm".into(), json!(hub_od));
+            (
+                cname,
+                bname,
+                format!("防涡板 十字四象限 Ø{span:.0}×H{h:.0}"),
+            )
         }
         "packing_support" => {
             let h = input.height_mm.unwrap_or(50.0);
@@ -256,8 +285,12 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             let ring_t = input.thickness_mm.unwrap_or(6.0);
             let r_in = di / 2.0 + t_shell;
             let r_out = r_in + ring_w;
-            control::progress(0.25, &format!("创建保温支撑圈 {id}：宽{ring_w:.0}×δ{ring_t:.0}"));
-            let (_cid, cname, bname) = create_component(&format!("INSUL_RING_{ring_w:.0}x{ring_t:.0}"))?;
+            control::progress(
+                0.25,
+                &format!("创建保温支撑圈 {id}：宽{ring_w:.0}×δ{ring_t:.0}"),
+            );
+            let (_cid, cname, bname) =
+                create_component(&format!("INSUL_RING_{ring_w:.0}x{ring_t:.0}"))?;
             cmd(
                 "solid.cylinder",
                 json!({
@@ -288,15 +321,24 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         }
         "tray_support_ring" => {
             // JB/T 1205 / HG/T 20585 塔板支承圈：环宽按塔径 50~75 mm，厚度 10~12 mm
-            let ring_w = input
-                .height_mm
-                .unwrap_or_else(|| if di <= 1200.0 { 50.0 } else if di <= 2400.0 { 65.0 } else { 75.0 });
+            let ring_w = input.height_mm.unwrap_or_else(|| {
+                if di <= 1200.0 {
+                    50.0
+                } else if di <= 2400.0 {
+                    65.0
+                } else {
+                    75.0
+                }
+            });
             let ring_t = input
                 .thickness_mm
                 .unwrap_or_else(|| if di <= 1600.0 { 10.0 } else { 12.0 });
             let r_out = di / 2.0;
             let r_in = (r_out - ring_w).max(50.0);
-            control::progress(0.25, &format!("创建塔板支承圈 {id}：宽{ring_w:.0}×δ{ring_t:.0}"));
+            control::progress(
+                0.25,
+                &format!("创建塔板支承圈 {id}：宽{ring_w:.0}×δ{ring_t:.0}"),
+            );
             let (_cid, cname, bname) = create_component(&format!("TRAY_RING_DN{di:.0}"))?;
             cmd(
                 "solid.cylinder",
@@ -324,7 +366,11 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             params.insert("diameter_mm".into(), json!(di));
             params.insert("ring_width_mm".into(), json!(ring_w));
             params.insert("thickness_mm".into(), json!(ring_t));
-            (cname, bname, format!("塔板支承圈 宽{ring_w:.0}×δ{ring_t:.0}"))
+            (
+                cname,
+                bname,
+                format!("塔板支承圈 宽{ring_w:.0}×δ{ring_t:.0}"),
+            )
         }
         "liquid_distributor" => {
             // 槽盘式液体分布器：环形外筒 + 底板
@@ -368,7 +414,10 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             let d_col = input.diameter_mm.unwrap_or((di - 16.0).max(200.0));
             let h = input.height_mm.unwrap_or(250.0);
             let thk = input.thickness_mm.unwrap_or(6.0);
-            control::progress(0.25, &format!("创建液体收集器/受液盘 {id}：Ø{d_col:.0}×H{h:.0}"));
+            control::progress(
+                0.25,
+                &format!("创建液体收集器/受液盘 {id}：Ø{d_col:.0}×H{h:.0}"),
+            );
             let (_cid, cname, bname) = create_component(&format!("LIQ_COLL_DN{d_col:.0}"))?;
             cmd(
                 "solid.cylinder",

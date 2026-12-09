@@ -291,7 +291,10 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
 
     // ---- 尺寸：优先查 NB/T 11025-2022 标准 D2 表，未命中时按公式推算 ----
     let pipe_od = link.as_ref().and_then(|l| l.pipe_od_mm);
-    let std_d2 = link.as_ref().and_then(|l| l.dn).and_then(catalog::repad_standard_od);
+    let std_d2 = link
+        .as_ref()
+        .and_then(|l| l.dn)
+        .and_then(catalog::repad_standard_od);
     let provisional_od = pipe_od.map(|p| p + 2.0 * (1.5 * t_shell).max(50.0));
     let (repad_od_mm, od_source) = match input.repad_od_mm {
         Some(v) => (v, "user"),

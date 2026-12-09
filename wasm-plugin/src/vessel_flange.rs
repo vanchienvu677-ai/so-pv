@@ -52,7 +52,10 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         .to_string();
     let pn_mpa = input.pressure_mpa.unwrap_or(1.6);
     if !(0.25..=6.4).contains(&pn_mpa) {
-        return Err(invalid("pressure_mpa", "设备法兰公称压力需在 0.25 ~ 6.4 MPa 之间"));
+        return Err(invalid(
+            "pressure_mpa",
+            "设备法兰公称压力需在 0.25 ~ 6.4 MPa 之间",
+        ));
     }
     let facing = input.facing.as_deref().unwrap_or("RF").to_ascii_uppercase();
     let with_bolt_holes = input.with_bolt_holes.unwrap_or(true);
@@ -131,40 +134,111 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     )?;
 
     if !preview {
-        // 长颈/乙型平焊法兰颈部过渡段（-X 时法兰环位于 [x_abs - thk, x_abs]，颈部紧贴 x_abs 往 +X 延伸）
-        let neck_h = (dims.total_height_mm - dims.thickness_mm).max(0.0);
-        if neck_h > 1.0 {
+        // 颈部：NB/T 47023 按 δ1/δ2 锥颈 + 直段建实体；47022 短颈保持圆柱过渡。
+        let neck_total = (dims.total_height_mm - dims.thickness_mm).max(0.0);
+        if neck_total > 1.0 {
             let neck_body = format!("{body}_neck");
-            let x_neck = if sign < 0.0 {
-                x_abs - 1.0
+            if dims.neck_height_mm > 1.0 {
+                // 长颈对焊：锥颈大端 δ2 贴法兰环，小端 δ1 对接筒体，锥颈高 h。
+                let cone_h = dims.neck_height_mm.min(neck_total);
+                let straight_h = (neck_total - cone_h).max(0.0);
+                let tip_r = dn / 2.0 + dims.neck_tip_thk_mm;
+                let root_r = dn / 2.0 + dims.neck_root_thk_mm;
+                let cone_base_x = if sign < 0.0 { x_abs } else { x_abs - cone_h };
+                let (cone_r, cone_top_r) = if sign < 0.0 {
+                    (root_r, tip_r)
+                } else {
+                    (tip_r, root_r)
+                };
+                cmd(
+                    "solid.cone",
+                    json!({
+                        "radius": cone_r,
+                        "top_radius": cone_top_r,
+                        "height": cone_h,
+                        "base": [cone_base_x, 0.0, 0.0],
+                        "axis": [1.0, 0.0, 0.0],
+                        "operation": "new",
+                        "body_name": neck_body,
+                    }),
+                )?;
+                if straight_h > 1.0 {
+                    let tip_body = format!("{body}_neck_tip");
+                    let tip_base_x = if sign < 0.0 {
+                        x_abs + cone_h
+                    } else {
+                        x_abs - neck_total
+                    };
+                    cmd(
+                        "solid.cylinder",
+                        json!({
+                            "radius": tip_r,
+                            "height": straight_h,
+                            "base": [tip_base_x, 0.0, 0.0],
+                            "axis": [1.0, 0.0, 0.0],
+                            "operation": "new",
+                            "body_name": tip_body,
+                        }),
+                    )?;
+                    cmd(
+                        "solid.combine",
+                        json!({
+                            "target": neck_body,
+                            "tools": [tip_body],
+                            "operation": "join",
+                            "keep_tools": false,
+                        }),
+                    )?;
+                }
+                let bore_x = if sign < 0.0 {
+                    x_abs - 10.0
+                } else {
+                    x_abs - neck_total - 10.0
+                };
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": dn / 2.0,
+                        "height": neck_total + 20.0,
+                        "base": [bore_x, 0.0, 0.0],
+                        "axis": [1.0, 0.0, 0.0],
+                        "operation": "cut",
+                        "targets": [neck_body],
+                    }),
+                )?;
             } else {
-                x_abs - neck_h
-            };
-            let max_neck_r = (dims.bolt_circle_mm / 2.0 - dims.bolt_hole_mm / 2.0 - 4.0)
-                .max(dn / 2.0 + 6.0);
-            let neck_r = (dn / 2.0 + 36.0).min(max_neck_r);
-            cmd(
-                "solid.cylinder",
-                json!({
-                    "radius": neck_r,
-                    "height": neck_h + 1.0,
-                    "base": [x_neck, 0.0, 0.0],
-                    "axis": [1.0, 0.0, 0.0],
-                    "operation": "new",
-                    "body_name": neck_body,
-                }),
-            )?;
-            cmd(
-                "solid.cylinder",
-                json!({
-                    "radius": dn / 2.0,
-                    "height": neck_h + 20.0,
-                    "base": [x_neck - 10.0, 0.0, 0.0],
-                    "axis": [1.0, 0.0, 0.0],
-                    "operation": "cut",
-                    "targets": [neck_body],
-                }),
-            )?;
+                // 47022 短颈：标准总高 H 减去法兰环厚 δ 即为短节长度。
+                let max_neck_r =
+                    (dims.bolt_circle_mm / 2.0 - dims.bolt_hole_mm / 2.0 - 4.0).max(dn / 2.0 + 6.0);
+                let neck_r = (dn / 2.0 + 36.0).min(max_neck_r);
+                let x_neck = if sign < 0.0 {
+                    x_abs - 1.0
+                } else {
+                    x_abs - neck_total
+                };
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": neck_r,
+                        "height": neck_total + 1.0,
+                        "base": [x_neck, 0.0, 0.0],
+                        "axis": [1.0, 0.0, 0.0],
+                        "operation": "new",
+                        "body_name": neck_body,
+                    }),
+                )?;
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": dn / 2.0,
+                        "height": neck_total + 20.0,
+                        "base": [x_neck - 10.0, 0.0, 0.0],
+                        "axis": [1.0, 0.0, 0.0],
+                        "operation": "cut",
+                        "targets": [neck_body],
+                    }),
+                )?;
+            }
             cmd(
                 "solid.combine",
                 json!({
@@ -194,26 +268,31 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             )?;
         }
 
-        // 容器法兰密封面台阶（RF 突面 2 mm / MFM 凹凸面 4 mm / TG 榫槽面 4 mm；FF 全平面无台阶）
-        if facing != "FF" {
-            let face_h = if facing == "RF" { 2.0 } else { 4.0 };
-            let gsk_od = crate::flange_ext_data::nbt47024_gasket(pn_mpa, dn)
-                .map(|g| g.outer_d_mm + 6.0)
-                .unwrap_or((dims.bolt_circle_mm - dims.bolt_hole_mm - 10.0).max(dn + 40.0));
-            let face_r = (gsk_od * 0.5).min(dims.bolt_circle_mm * 0.5 - dims.bolt_hole_mm * 0.5 - 2.0);
-            if face_r > dn * 0.5 + 8.0 {
-                let face_body = format!("{body}_face");
-                let x_face = if sign < 0.0 {
-                    x_ring - face_h
-                } else {
-                    x_ring + dims.thickness_mm - 0.5
-                };
+        // 密封面：RF 突面 D2、MFM 榫面 D4、TG 槽面 D2/D3，FF 全平面。
+        let outer_face_x = if sign < 0.0 {
+            x_ring
+        } else {
+            x_ring + dims.thickness_mm
+        };
+        if facing == "RF" || facing == "MFM" {
+            let (face_h, face_r) = if facing == "RF" {
+                (2.0, dims.seal_od_mm / 2.0)
+            } else {
+                (4.0, dims.tongue_od_mm / 2.0)
+            };
+            let face_body = format!("{body}_face");
+            let face_base_x = if sign < 0.0 {
+                outer_face_x - face_h
+            } else {
+                outer_face_x - 0.5
+            };
+            if face_r > dn / 2.0 + 1.0 {
                 cmd(
                     "solid.cylinder",
                     json!({
                         "radius": face_r,
                         "height": face_h + 0.5,
-                        "base": [x_face, 0.0, 0.0],
+                        "base": [face_base_x, 0.0, 0.0],
                         "axis": [1.0, 0.0, 0.0],
                         "operation": "new",
                         "body_name": face_body,
@@ -224,7 +303,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     json!({
                         "radius": dn / 2.0,
                         "height": face_h + 12.0,
-                        "base": [x_face - 6.0, 0.0, 0.0],
+                        "base": [face_base_x - 6.0, 0.0, 0.0],
                         "axis": [1.0, 0.0, 0.0],
                         "operation": "cut",
                         "targets": [face_body],
@@ -240,6 +319,44 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     }),
                 )?;
             }
+        } else if facing == "TG" {
+            let groove_body = format!("{body}_groove");
+            let groove_base_x = if sign < 0.0 {
+                outer_face_x - 4.0
+            } else {
+                outer_face_x - 0.5
+            };
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": dims.seal_od_mm / 2.0,
+                    "height": 4.5,
+                    "base": [groove_base_x, 0.0, 0.0],
+                    "axis": [1.0, 0.0, 0.0],
+                    "operation": "new",
+                    "body_name": groove_body,
+                }),
+            )?;
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": dims.seal_id_mm / 2.0,
+                    "height": 14.0,
+                    "base": [groove_base_x - 5.0, 0.0, 0.0],
+                    "axis": [1.0, 0.0, 0.0],
+                    "operation": "cut",
+                    "targets": [groove_body],
+                }),
+            )?;
+            cmd(
+                "solid.combine",
+                json!({
+                    "target": body,
+                    "tools": [groove_body],
+                    "operation": "cut",
+                    "keep_tools": false,
+                }),
+            )?;
         }
 
         cmd(

@@ -113,7 +113,10 @@ fn unit(a: &[f64; 3]) -> Option<[f64; 3]> {
 
 /// 轴向平行（忽略正反）。
 fn axes_parallel(a: &[f64; 3], b: &[f64; 3]) -> bool {
-    unit(a).zip(unit(b)).map(|(x, y)| dot(&x, &y).abs() > 0.999).unwrap_or(false)
+    unit(a)
+        .zip(unit(b))
+        .map(|(x, y)| dot(&x, &y).abs() > 0.999)
+        .unwrap_or(false)
 }
 
 /// 两圆柱同轴线：轴平行且 origin 连线垂直于轴。
@@ -124,7 +127,11 @@ fn colinear(c1: &Cyl, c2: &Cyl) -> bool {
     let axis = unit(&c1.axis).unwrap_or([1.0, 0.0, 0.0]);
     let v = sub(&c2.origin, &c1.origin);
     let along = dot(&v, &axis);
-    let radial = [v[0] - along * axis[0], v[1] - along * axis[1], v[2] - along * axis[2]];
+    let radial = [
+        v[0] - along * axis[0],
+        v[1] - along * axis[1],
+        v[2] - along * axis[2],
+    ];
     len3(&radial) < 1e-3
 }
 
@@ -133,7 +140,9 @@ fn group_coaxial(faces: &[Face]) -> Vec<([f64; 3], Vec<&Cyl>)> {
     let mut groups: Vec<([f64; 3], Vec<&Cyl>)> = Vec::new();
     for face in faces {
         let Some(cyl) = &face.cyl else { continue };
-        let Some(axis) = unit(&cyl.axis) else { continue };
+        let Some(axis) = unit(&cyl.axis) else {
+            continue;
+        };
         let found = groups.iter_mut().find(|(ga, members)| {
             axes_parallel(ga, &cyl.axis) && members.iter().all(|m| colinear(m, cyl))
         });
@@ -152,11 +161,7 @@ fn group_coaxial(faces: &[Face]) -> Vec<([f64; 3], Vec<&Cyl>)> {
 }
 
 /// 与轴垂直的平面端盖（|n·axis| ≈ 1），返回质心在轴上的投影。
-fn end_caps<'a>(
-    faces: &'a [Face],
-    axis: &[f64; 3],
-    cyls: &[&Cyl],
-) -> Vec<(f64, &'a Face)> {
+fn end_caps<'a>(faces: &'a [Face], axis: &[f64; 3], cyls: &[&Cyl]) -> Vec<(f64, &'a Face)> {
     let origin_ref = cyls.first().map(|c| c.origin).unwrap_or([0.0; 3]);
     let mut caps = Vec::new();
     for face in faces {
@@ -218,7 +223,9 @@ fn name_bonus(name: &str, kind: &str, di: f64) -> f64 {
         _ => false,
     };
     // 名字里带 DN 数值且与几何吻合 → 强佐证。
-    let dn_match = extract_dn(&lower).map(|d| (d - di).abs() < 5.0).unwrap_or(false);
+    let dn_match = extract_dn(&lower)
+        .map(|d| (d - di).abs() < 5.0)
+        .unwrap_or(false);
     let mut bonus = 0.0;
     if keyword {
         bonus += 0.05;
@@ -361,11 +368,20 @@ fn thickness_flat_like(length: &f64, dia: f64, name: &str) -> (bool, String) {
 }
 
 fn centroid_of(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0, (a[2] + b[2]) / 2.0]
+    [
+        (a[0] + b[0]) / 2.0,
+        (a[1] + b[1]) / 2.0,
+        (a[2] + b[2]) / 2.0,
+    ]
 }
 
 /// EHA 封头判定：非柱非面的回转面（样条）+ 短直边同轴圆柱对。
-fn guess_elliptical_head(axis: &[f64; 3], cyls: &[&Cyl], faces: &[Face], name: &str) -> Option<Guess> {
+fn guess_elliptical_head(
+    axis: &[f64; 3],
+    cyls: &[&Cyl],
+    faces: &[Face],
+    name: &str,
+) -> Option<Guess> {
     let spline_count = faces
         .iter()
         .filter(|f| f.surface != "cylinder" && f.surface != "plane" && f.surface != "sphere")
@@ -430,17 +446,11 @@ fn guess_spherical_head(faces: &[Face], cyls_main: &[&Cyl], name: &str) -> Optio
     if !(300.0..=5000.0).contains(&di) {
         return None;
     }
-    let center = cyls_main
-        .first()
-        .map(|c| c.origin)
-        .unwrap_or([0.0; 3]);
+    let center = cyls_main.first().map(|c| c.origin).unwrap_or([0.0; 3]);
     Some(Guess {
         kind: "spherical_head",
         confidence: (0.7 + name_bonus(name, "spherical_head", di)).min(0.9),
-        params: map2(&[
-            ("diameter_basis", json!("ID")),
-            ("diameter_mm", r2(di)),
-        ]),
+        params: map2(&[("diameter_basis", json!("ID")), ("diameter_mm", r2(di))]),
         missing: vec!["nominal_thickness_mm", "material"],
         signals: vec![format!("球面特征 Ø{di:.1} + 圆柱对接颈")],
         center,
@@ -467,7 +477,9 @@ fn guess_nozzle(axis: &[f64; 3], cyls: &[&Cyl], faces: &[Face], name: &str) -> O
     let wall_pair = radii_asc
         .windows(2)
         .find(|w| w[1] - w[0] >= 1.5 && w[1] - w[0] <= 20.0);
-    let pipe_r = wall_pair.map(|w| w[1]).unwrap_or_else(|| *radii_asc.first().unwrap_or(&r_max));
+    let pipe_r = wall_pair
+        .map(|w| w[1])
+        .unwrap_or_else(|| *radii_asc.first().unwrap_or(&r_max));
     let pipe_od = 2.0 * pipe_r;
     if !(10.0..=900.0).contains(&pipe_od) {
         return None;
@@ -595,10 +607,7 @@ struct LiveComp {
 }
 
 fn live_components() -> Result<Vec<LiveComp>, crate::craft::plugin::types::PluginError> {
-    let reply = store::cmd(
-        "component.list",
-        json!({ "compact": true, "bodies": true }),
-    )?;
+    let reply = store::cmd("component.list", json!({ "compact": true, "bodies": true }))?;
     let empty: Vec<Value> = Vec::new();
     let mut out = Vec::new();
     for item in reply
@@ -611,7 +620,11 @@ fn live_components() -> Result<Vec<LiveComp>, crate::craft::plugin::types::Plugi
         if item.get("parent").map(|p| p.is_null()).unwrap_or(true) {
             continue;
         }
-        let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let name = item
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
         let bodies: Vec<String> = item
             .get("bodies")
             .and_then(|v| v.as_array())
@@ -659,11 +672,8 @@ fn managed_ids(doc: &crate::schema::Document) -> (HashSet<String>, HashSet<Strin
 
 pub fn scan() -> Result<Value, crate::craft::plugin::types::PluginError> {
     let snap = store::load()?;
-    let (managed_names, managed_bodies) = snap
-        .document
-        .as_ref()
-        .map(managed_ids)
-        .unwrap_or_default();
+    let (managed_names, managed_bodies) =
+        snap.document.as_ref().map(managed_ids).unwrap_or_default();
     let live = live_components()?;
 
     let mut candidates: Vec<Value> = Vec::new();
@@ -700,7 +710,8 @@ pub fn scan() -> Result<Value, crate::craft::plugin::types::PluginError> {
             let bbox: Option<[f64; 6]> = measure.as_ref().and_then(|m| {
                 let min = vec3(m.get("bbox").and_then(|b| b.get("min")));
                 let max = vec3(m.get("bbox").and_then(|b| b.get("max")));
-                min.zip(max).map(|(a, b)| [a[0], a[1], a[2], b[0], b[1], b[2]])
+                min.zip(max)
+                    .map(|(a, b)| [a[0], a[1], a[2], b[0], b[1], b[2]])
             });
             scanned += 1;
             match classify(&faces_reply, bbox, &comp.name) {
@@ -718,8 +729,7 @@ pub fn scan() -> Result<Value, crate::craft::plugin::types::PluginError> {
                 }
                 None => {
                     let parsed = parse_faces(&faces_reply);
-                    let kinds: Vec<&str> =
-                        parsed.iter().map(|f| f.surface.as_str()).collect();
+                    let kinds: Vec<&str> = parsed.iter().map(|f| f.surface.as_str()).collect();
                     unmanaged.push(json!({
                         "component": comp.name,
                         "body": body,
@@ -764,7 +774,13 @@ struct ConfirmInput {
     items: Vec<ConfirmItem>,
 }
 
-const SUPPORTED_KINDS: &[&str] = &["shell", "elliptical_head", "nozzle", "spherical_head", "flat_head"];
+const SUPPORTED_KINDS: &[&str] = &[
+    "shell",
+    "elliptical_head",
+    "nozzle",
+    "spherical_head",
+    "flat_head",
+];
 
 pub fn confirm(raw: &Value) -> Result<Value, crate::craft::plugin::types::PluginError> {
     let input: ConfirmInput = serde_json::from_value(raw.clone())
@@ -788,16 +804,16 @@ pub fn confirm(raw: &Value) -> Result<Value, crate::craft::plugin::types::Plugin
     let mut doc = store::open(input.if_revision)?;
     if let Some(orientation) = &input.orientation {
         if orientation != "horizontal" && orientation != "vertical" {
-            return Err(invalid("orientation", "orientation 只能是 horizontal 或 vertical"));
+            return Err(invalid(
+                "orientation",
+                "orientation 只能是 horizontal 或 vertical",
+            ));
         }
         doc.assembly_mut().orientation = orientation.clone();
     }
 
     let live_all = live_components()?;
-    let live: HashMap<&str, &LiveComp> = live_all
-        .iter()
-        .map(|c| (c.name.as_str(), c))
-        .collect();
+    let live: HashMap<&str, &LiveComp> = live_all.iter().map(|c| (c.name.as_str(), c)).collect();
     let (_, managed_bodies) = managed_ids(&doc);
 
     // 重新识别（确认阶段拿最新几何），应用人工覆盖。
@@ -830,10 +846,7 @@ pub fn confirm(raw: &Value) -> Result<Value, crate::craft::plugin::types::Plugin
         }
         let faces_reply = store::cmd("model.faces", json!({ "body": body }))?;
         let guess = classify(&faces_reply, None, &comp.name);
-        let mut params = guess
-            .as_ref()
-            .map(|g| g.params.clone())
-            .unwrap_or_default();
+        let mut params = guess.as_ref().map(|g| g.params.clone()).unwrap_or_default();
         let center = guess.as_ref().map(|g| g.center).unwrap_or([0.0; 3]);
         if let Some(overrides) = &item.params {
             for (k, v) in overrides {
@@ -914,8 +927,12 @@ pub fn confirm(raw: &Value) -> Result<Value, crate::craft::plugin::types::Plugin
     // 全装配串联槽位（含既有受管件）：id → [start, end]。
     let slot_map: HashMap<String, (f64, f64)> = {
         let assembly = doc.assembly().cloned().unwrap_or_default();
-        let slots = topology::layout(&assembly.main_components)
-            .map_err(|e| invalid("items", format!("收编清单无法与既有受管件串联成连续轴：{e}")))?;
+        let slots = topology::layout(&assembly.main_components).map_err(|e| {
+            invalid(
+                "items",
+                format!("收编清单无法与既有受管件串联成连续轴：{e}"),
+            )
+        })?;
         slots
             .into_iter()
             .map(|s| {
@@ -1025,9 +1042,9 @@ fn nozzle_axis_of(body: &str) -> Result<[f64; 3], crate::craft::plugin::types::P
     let groups = group_coaxial(&faces);
     let mut groups = groups;
     groups.sort_by(|a, b| b.1.len().cmp(&a.1.len()));
-    let (axis, _) = groups.first().ok_or_else(|| {
-        failed("model.faces", format!("实体 {body} 没有可判读的圆柱面"))
-    })?;
+    let (axis, _) = groups
+        .first()
+        .ok_or_else(|| failed("model.faces", format!("实体 {body} 没有可判读的圆柱面")))?;
     unit(&axis).ok_or_else(|| failed("model.faces", "轴向向量退化"))
 }
 
@@ -1098,15 +1115,22 @@ pub fn scan_conflicts(
     }
     let axis_idx = if vertical { 2usize } else { 0usize };
     let bbox_key = if vertical { "bbox_z_mm" } else { "bbox_x_mm" };
-    let env_key = if vertical { "envelope_z_mm" } else { "envelope_x_mm" };
-    let env_start = slots.iter().map(|s| s.start_mm).fold(f64::INFINITY, f64::min);
-    let env_end = slots.iter().map(|s| s.end_mm()).fold(f64::NEG_INFINITY, f64::max);
+    let env_key = if vertical {
+        "envelope_z_mm"
+    } else {
+        "envelope_x_mm"
+    };
+    let env_start = slots
+        .iter()
+        .map(|s| s.start_mm)
+        .fold(f64::INFINITY, f64::min);
+    let env_end = slots
+        .iter()
+        .map(|s| s.end_mm())
+        .fold(f64::NEG_INFINITY, f64::max);
     let snap = store::load()?;
-    let (managed_names, managed_bodies) = snap
-        .document
-        .as_ref()
-        .map(managed_ids)
-        .unwrap_or_default();
+    let (managed_names, managed_bodies) =
+        snap.document.as_ref().map(managed_ids).unwrap_or_default();
     let live = live_components()?;
     let mut conflicts = Vec::new();
     let mut checked = 0usize;
@@ -1247,9 +1271,20 @@ mod tests {
     fn hollow_cylinder_pair_is_shell() {
         let g = classify(&shell_faces(), None, "筒体-1").expect("应识别为筒节");
         assert_eq!(g.kind, "shell");
-        assert_eq!(g.params.get("diameter_mm").and_then(|v| v.as_f64()), Some(2400.0));
-        assert_eq!(g.params.get("nominal_thickness_mm").and_then(|v| v.as_f64()), Some(14.0));
-        assert_eq!(g.params.get("length_mm").and_then(|v| v.as_f64()), Some(4000.0));
+        assert_eq!(
+            g.params.get("diameter_mm").and_then(|v| v.as_f64()),
+            Some(2400.0)
+        );
+        assert_eq!(
+            g.params
+                .get("nominal_thickness_mm")
+                .and_then(|v| v.as_f64()),
+            Some(14.0)
+        );
+        assert_eq!(
+            g.params.get("length_mm").and_then(|v| v.as_f64()),
+            Some(4000.0)
+        );
         assert!(g.confidence >= 0.8);
     }
 
@@ -1264,8 +1299,16 @@ mod tests {
     fn revolved_faces_with_short_flange_is_eha_head() {
         let g = classify(&head_faces(), None, "head_a").expect("应识别为封头");
         assert_eq!(g.kind, "elliptical_head");
-        assert_eq!(g.params.get("diameter_mm").and_then(|v| v.as_f64()), Some(2400.0));
-        assert_eq!(g.params.get("nominal_thickness_mm").and_then(|v| v.as_f64()), Some(14.0));
+        assert_eq!(
+            g.params.get("diameter_mm").and_then(|v| v.as_f64()),
+            Some(2400.0)
+        );
+        assert_eq!(
+            g.params
+                .get("nominal_thickness_mm")
+                .and_then(|v| v.as_f64()),
+            Some(14.0)
+        );
     }
 
     #[test]
@@ -1273,7 +1316,10 @@ mod tests {
         let g = classify(&nozzle_faces(), None, "N1").expect("应识别为管口");
         assert_eq!(g.kind, "nozzle");
         assert_eq!(g.params.get("dn").and_then(|v| v.as_f64()), Some(100.0));
-        assert_eq!(g.params.get("pipe_series").and_then(|v| v.as_str()), Some("A"));
+        assert_eq!(
+            g.params.get("pipe_series").and_then(|v| v.as_str()),
+            Some("A")
+        );
         assert!(g.confidence >= 0.8);
     }
 
@@ -1308,9 +1354,21 @@ mod tests {
 
     #[test]
     fn colinear_and_parallel_math() {
-        let c1 = Cyl { axis: [1.0, 0.0, 0.0], origin: [0.0, 0.0, 0.0], radius: 10.0 };
-        let c2 = Cyl { axis: [1.0, 0.0, 0.0], origin: [50.0, 0.0, 0.0], radius: 8.0 };
-        let c3 = Cyl { axis: [1.0, 0.0, 0.0], origin: [50.0, 5.0, 0.0], radius: 8.0 };
+        let c1 = Cyl {
+            axis: [1.0, 0.0, 0.0],
+            origin: [0.0, 0.0, 0.0],
+            radius: 10.0,
+        };
+        let c2 = Cyl {
+            axis: [1.0, 0.0, 0.0],
+            origin: [50.0, 0.0, 0.0],
+            radius: 8.0,
+        };
+        let c3 = Cyl {
+            axis: [1.0, 0.0, 0.0],
+            origin: [50.0, 5.0, 0.0],
+            radius: 8.0,
+        };
         assert!(colinear(&c1, &c2));
         assert!(!colinear(&c1, &c3));
     }

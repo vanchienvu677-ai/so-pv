@@ -63,10 +63,16 @@ pub fn plan_horizontal_tank(params: &Value) -> Result<HorizontalTankPlan, Plugin
         return Err(invalid("diameter_mm", "筒体内径应在 300 ~ 5000 mm 之间"));
     }
     if !(500.0..=30000.0).contains(&shell_length_mm) {
-        return Err(invalid("shell_length_mm", "筒节长度应在 500 ~ 30000 mm 之间"));
+        return Err(invalid(
+            "shell_length_mm",
+            "筒节长度应在 500 ~ 30000 mm 之间",
+        ));
     }
     if !(4.0..=200.0).contains(&nominal_thickness_mm) {
-        return Err(invalid("nominal_thickness_mm", "名义壁厚应在 4 ~ 200 mm 之间"));
+        return Err(invalid(
+            "nominal_thickness_mm",
+            "名义壁厚应在 4 ~ 200 mm 之间",
+        ));
     }
     if design_pressure_mpa < 0.0 {
         return Err(invalid("design_pressure_mpa", "设计压力不能为负"));
@@ -87,7 +93,10 @@ pub fn plan_horizontal_tank(params: &Value) -> Result<HorizontalTankPlan, Plugin
     if saddle_a_mm * 2.0 >= shell_length_mm {
         return Err(invalid(
             "saddle_a_mm",
-            format!("双鞍座距切线距离 2×A={:.0} mm 不得大于等于筒长 {shell_length_mm:.0} mm", saddle_a_mm * 2.0),
+            format!(
+                "双鞍座距切线距离 2×A={:.0} mm 不得大于等于筒长 {shell_length_mm:.0} mm",
+                saddle_a_mm * 2.0
+            ),
         ));
     }
 
@@ -148,22 +157,54 @@ fn insert_head_by_type(plan: &HorizontalTankPlan, direction: &str) -> Result<Val
     }
 }
 
+fn rotate_vertical_bodies(bodies: &[(String, String)]) -> Result<(), PluginError> {
+    if bodies.is_empty() {
+        return Ok(());
+    }
+    // 全部本体同轴 -90°，合并成一次 solid.move：省去逐件 component.activate + move（满配塔器约 24 次）。
+    let names: Vec<&str> = bodies.iter().map(|(_, body)| body.as_str()).collect();
+    store::cmd(
+        "solid.move",
+        json!({
+            "bodies": names,
+            "origin": [0.0, 0.0, 0.0],
+            "axis": [0.0, 1.0, 0.0],
+            "angle": -90.0,
+        }),
+    )?;
+    Ok(())
+}
+
 /// `pv-wizard-horizontal-tank` 运行时入口：一键生成卧式储罐 / 立式容器 / 填料塔器 / BEM 换热器。
 pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
     let plan = plan_horizontal_tank(params)?;
     let preview = store::is_preview();
-    let is_vertical = matches!(plan.vessel_preset.as_str(), "vertical_vessel" | "packed_tower");
+    let is_vertical = matches!(
+        plan.vessel_preset.as_str(),
+        "vertical_vessel" | "packed_tower"
+    );
 
     if !preview {
         let mut doc = store::open(None)?;
-        doc.assembly_mut().orientation = if is_vertical { "vertical" } else { "horizontal" }.into();
-        let _ = store::save(&mut doc);
+        doc.assembly_mut().orientation = if is_vertical {
+            "vertical"
+        } else {
+            "horizontal"
+        }
+        .into();
+        store::save(&mut doc)?;
     }
 
-    let mut created_bodies: Vec<String> = Vec::new();
+    // 逐件立起，旋转特征保存在各自组件内。
+    let mut vertical_bodies = Vec::new();
     let mut push_body = |v: &Value| {
-        if let Some(b) = v.get("body").and_then(|x| x.as_str()).filter(|s| !s.is_empty()) {
-            created_bodies.push(b.to_string());
+        if is_vertical {
+            if let (Some(component), Some(body)) = (
+                v.get("component").and_then(Value::as_str),
+                v.get("body").and_then(Value::as_str),
+            ) {
+                vertical_bodies.push((component.to_string(), body.to_string()));
+            }
         }
     };
 
@@ -190,24 +231,22 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
     push_body(&right_head);
 
     let mut created_ids = vec![
-        left_head.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        left_head
+            .get("id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
         shell_id.clone(),
-        right_head.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        right_head
+            .get("id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
     ];
 
     // 实时预览模式只生成主体包络（封头 + 筒节 + 封头），立式样板同步立起沿 +Z 预览
     if preview {
-        if is_vertical && !created_bodies.is_empty() {
-            let _ = store::cmd(
-                "solid.move",
-                json!({
-                    "bodies": created_bodies,
-                    "origin": [0.0, 0.0, 0.0],
-                    "axis": [0.0, 1.0, 0.0],
-                    "angle": -90.0,
-                }),
-            );
-        }
+        rotate_vertical_bodies(&vertical_bodies)?;
         return Ok(json!({
             "ok": true,
             "preview": true,
@@ -236,7 +275,10 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
             }
             if plan.vessel_preset == "packed_tower" {
                 let l = plan.shell_length_mm;
-                for (itype, ax) in [("packing_support", (l * 0.25).round()), ("demister", (l * 0.85).round())] {
+                for (itype, ax) in [
+                    ("packing_support", (l * 0.25).round()),
+                    ("demister", (l * 0.85).round()),
+                ] {
                     let it = internal::insert(&json!({
                         "parent_id": shell_id,
                         "internal_type": itype,
@@ -375,18 +417,7 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
         }
     }
 
-    // 立式样板：将整机全部实体一次性绕世界原点 Y 轴旋转 -90°（+X → +Z 竖直立起）
-    if is_vertical && !created_bodies.is_empty() {
-        let _ = store::cmd(
-            "solid.move",
-            json!({
-                "bodies": created_bodies,
-                "origin": [0.0, 0.0, 0.0],
-                "axis": [0.0, 1.0, 0.0],
-                "angle": -90.0,
-            }),
-        );
-    }
+    rotate_vertical_bodies(&vertical_bodies)?;
 
     // 6) 写入技术特性表并自动推导 TSG 21-2016 容器类别
     let ts_reply = tech_spec::update(&json!({

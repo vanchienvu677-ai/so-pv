@@ -1,0 +1,23 @@
+{
+  "entry": "insert-support",
+  "description": "DN2400 鞍座 BV 型 A=400",
+  "design": "base_shell.sc",
+  "params": {
+    "parent_id": "shell_1",
+    "a_mm": 400,
+    "saddle_type": "BV",
+    "if_revision": 1
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "kind": "saddle",
+        "saddle_type": "BV",
+        "wrap_angle_deg": 120,
+        "wear_plate": false,
+        "rib_count": 0
+      }
+    }
+  }
+}

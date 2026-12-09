@@ -123,7 +123,11 @@ pub fn evaluate(doc: &Document) -> StrengthReport {
     // 1) 主受压元件内压计算厚度 vs 有效厚度（GB/T 150.3-2024）
     let mut max_stress_ratio = 1.0_f64;
     for c in &a.main_components {
-        let d = c.params.get("diameter_mm").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let d = c
+            .params
+            .get("diameter_mm")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0);
         let tn = c
             .params
             .get("nominal_thickness_mm")
@@ -133,17 +137,33 @@ pub fn evaluate(doc: &Document) -> StrengthReport {
         if d <= 0.0 || tn <= 0.0 {
             continue;
         }
-        let basis = c.params.get("diameter_basis").and_then(|v| v.as_str()).unwrap_or("ID");
+        let basis = c
+            .params
+            .get("diameter_basis")
+            .and_then(|v| v.as_str())
+            .unwrap_or("ID");
         let di = if basis.eq_ignore_ascii_case("OD") {
             (d - 2.0 * tn).max(0.0)
         } else {
             d
         };
-        let mat = c.params.get("material").and_then(|v| v.as_str()).unwrap_or("Q345R");
+        let mat = c
+            .params
+            .get("material")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Q345R");
         let (s20, st) = allowable_stress_mpa(mat, temp_c);
         max_stress_ratio = max_stress_ratio.max(s20 / st);
-        let c1 = c.params.get("negative_tolerance_mm").and_then(|v| v.as_f64()).unwrap_or(c1_default);
-        let c2 = c.params.get("corrosion_allowance_mm").and_then(|v| v.as_f64()).unwrap_or(c2_default);
+        let c1 = c
+            .params
+            .get("negative_tolerance_mm")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(c1_default);
+        let c2 = c
+            .params
+            .get("corrosion_allowance_mm")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(c2_default);
         let delta_eff = (tn - c1 - c2).max(0.0);
 
         let delta_calc = match c.kind.as_str() {
@@ -231,10 +251,9 @@ pub fn evaluate(doc: &Document) -> StrengthReport {
     }
 
     // 3) TSG 21 耐压试验压力校核
-    let test_med = ch
-        .and_then(|c| c.test_medium.as_deref())
-        .unwrap_or("water");
-    let coeff = if test_med.eq_ignore_ascii_case("air") || test_med.eq_ignore_ascii_case("nitrogen") {
+    let test_med = ch.and_then(|c| c.test_medium.as_deref()).unwrap_or("water");
+    let coeff = if test_med.eq_ignore_ascii_case("air") || test_med.eq_ignore_ascii_case("nitrogen")
+    {
         1.10
     } else {
         1.25
@@ -254,8 +273,16 @@ pub fn evaluate(doc: &Document) -> StrengthReport {
         }
     }
 
-    rep.error_count = rep.findings.iter().filter(|f| f.severity == "error").count();
-    rep.warning_count = rep.findings.iter().filter(|f| f.severity == "warning").count();
+    rep.error_count = rep
+        .findings
+        .iter()
+        .filter(|f| f.severity == "error")
+        .count();
+    rep.warning_count = rep
+        .findings
+        .iter()
+        .filter(|f| f.severity == "warning")
+        .count();
     rep
 }
 
@@ -316,7 +343,10 @@ mod tests {
         });
 
         let r = evaluate(&doc);
-        assert!(r.findings.iter().any(|f| f.kind == "thickness_insufficient"));
+        assert!(r
+            .findings
+            .iter()
+            .any(|f| f.kind == "thickness_insufficient"));
         assert!(r.findings.iter().any(|f| f.kind == "flange_under_rated"));
         assert!(r.findings.iter().any(|f| f.kind == "nozzle_needs_repad"));
         assert!(r.findings.iter().any(|f| f.kind == "test_pressure_low"));

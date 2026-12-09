@@ -1,0 +1,27 @@
+{
+  "entry": "insert-manhole",
+  "description": "在夹具筒节 shell_1 上插入 HG/T 21523 DN500 PN16 水平吊盖带颈平焊人孔",
+  "design": "base_shell.sc",
+  "params": {
+    "parent_id": "shell_1",
+    "standard": "HG/T 21523-2014",
+    "dn": 500,
+    "pressure_rating": "PN16",
+    "tag": "M3",
+    "angle_deg": 0,
+    "axial_pos_mm": 1500,
+    "if_revision": 1
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "kind": "manhole",
+        "dn": 500,
+        "parent_id": "shell_1",
+        "h1_mm": 320,
+        "neck_s_mm": 10.0
+      }
+    }
+  }
+}

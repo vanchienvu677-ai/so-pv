@@ -192,9 +192,31 @@ pub fn attachment_mass_kg(att: &Attachment) -> f64 {
                 .unwrap_or(0.0);
             let len = att
                 .params
-                .get("projection_mm")
+                .get("h1_mm")
                 .and_then(|v| v.as_f64())
-                .unwrap_or(0.0)
+                .unwrap_or_else(|| {
+                    // 旧模型 projection_mm 为“外伸总高”，扣法兰与盖厚得到筒节高度。
+                    let proj = att
+                        .params
+                        .get("projection_mm")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.0);
+                    let ft = att
+                        .params
+                        .get("flange_thickness_mm")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.0);
+                    let ct = att
+                        .params
+                        .get("cover_thickness_mm")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.0);
+                    if proj > 0.0 {
+                        (proj - ft - ct).max(60.0)
+                    } else {
+                        0.0
+                    }
+                })
                 + att
                     .params
                     .get("inner_protrusion_mm")
@@ -213,9 +235,39 @@ pub fn attachment_mass_kg(att: &Attachment) -> f64 {
                 .get("flange_thickness_mm")
                 .and_then(|v| v.as_f64())
                 .unwrap_or(0.0);
-            let flg_mm3 = if flg_od > od && flg_t > 0.0 {
+            let rf_od = att
+                .params
+                .get("rf_od_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let rf_h = if rf_od > od + 4.0 { 2.0 } else { 0.0 };
+            let flg_base_t = (flg_t - rf_h).max(0.0);
+            let flg_mm3 = if flg_od > od && flg_base_t > 0.0 {
                 let r_f = flg_od * 0.5;
-                PI * (r_f * r_f - r_in * r_in).max(0.0) * flg_t
+                PI * (r_f * r_f - r_in * r_in).max(0.0) * flg_base_t
+            } else {
+                0.0
+            };
+            let rf_mm3 = if rf_od > od + 4.0 && rf_h > 0.0 {
+                PI * ((rf_od * 0.5).powi(2) - r_in * r_in).max(0.0) * rf_h
+            } else {
+                0.0
+            };
+            let hub_od = att
+                .params
+                .get("hub_od_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let hub_len = att
+                .params
+                .get("hub_len_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let hub_mm3 = if hub_od > od + 0.5 && hub_len > 0.0 {
+                let r1 = od * 0.5;
+                let r2 = hub_od * 0.5;
+                let frustum = PI * hub_len / 3.0 * (r1 * r1 + r1 * r2 + r2 * r2);
+                (frustum - PI * r_in * r_in * hub_len).max(0.0)
             } else {
                 0.0
             };
@@ -234,7 +286,7 @@ pub fn attachment_mass_kg(att: &Attachment) -> f64 {
             } else {
                 0.0
             };
-            (metal_mm3 + flg_mm3 + cover_mm3) * 1e-9 * rho
+            (metal_mm3 + flg_mm3 + rf_mm3 + hub_mm3 + cover_mm3) * 1e-9 * rho
         }
         "repad" => {
             let d_pad = att
@@ -477,11 +529,7 @@ pub fn attachment_mass_kg(att: &Attachment) -> f64 {
                 .get("od_mm")
                 .and_then(|v| v.as_f64())
                 .unwrap_or(0.0);
-            let dn = att
-                .params
-                .get("dn")
-                .and_then(|v| v.as_f64())
-                .unwrap_or(0.0);
+            let dn = att.params.get("dn").and_then(|v| v.as_f64()).unwrap_or(0.0);
             let thk = att
                 .params
                 .get("thickness_mm")
