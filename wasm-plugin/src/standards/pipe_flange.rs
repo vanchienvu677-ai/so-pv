@@ -132,7 +132,7 @@ pub struct FlangeDims {
 
 /// 将 `vcad_flange_data::VcadFlangeRec` 转为 `FlangeDims`。
 fn vcad_rec_to_flange_dims(
-    r: &crate::vcad_flange_data::VcadFlangeRec,
+    r: &crate::standards::data::vcad_flange_data::VcadFlangeRec,
     pipe_od_mm: f64,
 ) -> FlangeDims {
     let bc = r.bolt_circle_mm as f64;
@@ -174,11 +174,11 @@ pub fn flange_dims(standard: &str, rating: &str, dn: f64, pipe_od_mm: f64) -> Fl
 
     // 显式指定 HG/T 20623A / 20623B 大直径管法兰（DN650~1500）时直接查 VcAD 官方表
     if std_u.contains("20623") {
-        if let Some((rat_x10, _)) = crate::vcad_flange_data::parse_rating_x10(rating) {
-            if let Some(std_code) = crate::vcad_flange_data::parse_std_code(standard, true, dn) {
-                if let Some(r) = crate::vcad_flange_data::lookup(
+        if let Some((rat_x10, _)) = crate::standards::data::vcad_flange_data::parse_rating_x10(rating) {
+            if let Some(std_code) = crate::standards::data::vcad_flange_data::parse_std_code(standard, true, dn) {
+                if let Some(r) = crate::standards::data::vcad_flange_data::lookup(
                     std_code,
-                    crate::vcad_flange_data::FTYPE_WN,
+                    crate::standards::data::vcad_flange_data::FTYPE_WN,
                     rat_x10,
                     dn.round().clamp(1.0, u16::MAX as f64) as u16,
                 ) {
@@ -192,16 +192,16 @@ pub fn flange_dims(standard: &str, rating: &str, dn: f64, pipe_od_mm: f64) -> Fl
     let hp_hit = if is_class {
         let cls = parse_rating_num(rating);
         if cls == 900 || cls == 2500 {
-            crate::flange_ext_data::hgt20615_hp_flange(cls, dn)
+            crate::standards::data::flange_ext_data::hgt20615_hp_flange(cls, dn)
         } else if dn > 600.5 {
-            crate::flange_ext_data::asme_b1647_series_a_flange(cls, dn)
+            crate::standards::data::flange_ext_data::asme_b1647_series_a_flange(cls, dn)
         } else {
             None
         }
     } else {
         let pn = parse_rating_num(rating);
         if pn == 100 || pn == 160 {
-            crate::flange_ext_data::hgt20592_hp_flange(pn, dn)
+            crate::standards::data::flange_ext_data::hgt20592_hp_flange(pn, dn)
         } else {
             None
         }
@@ -749,21 +749,21 @@ pub fn flange_dims(standard: &str, rating: &str, dn: f64, pipe_od_mm: f64) -> Fl
         }
     } else {
         // 本地精简表未命中时（如 DN900~DN2000、PN2.5、HG/T 20623A/B 等）查 VcAD 完整国标表
-        if let Some((rat_x10, rat_is_class)) = crate::vcad_flange_data::parse_rating_x10(rating) {
+        if let Some((rat_x10, rat_is_class)) = crate::standards::data::vcad_flange_data::parse_rating_x10(rating) {
             if let Some(std_code) =
-                crate::vcad_flange_data::parse_std_code(standard, is_class || rat_is_class, dn)
+                crate::standards::data::vcad_flange_data::parse_std_code(standard, is_class || rat_is_class, dn)
             {
                 let dn_u16 = dn.round().clamp(1.0, u16::MAX as f64) as u16;
-                if let Some(r) = crate::vcad_flange_data::lookup(
+                if let Some(r) = crate::standards::data::vcad_flange_data::lookup(
                     std_code,
-                    crate::vcad_flange_data::FTYPE_WN,
+                    crate::standards::data::vcad_flange_data::FTYPE_WN,
                     rat_x10,
                     dn_u16,
                 )
                 .or_else(|| {
-                    crate::vcad_flange_data::lookup(
+                    crate::standards::data::vcad_flange_data::lookup(
                         std_code,
-                        crate::vcad_flange_data::FTYPE_PL,
+                        crate::standards::data::vcad_flange_data::FTYPE_PL,
                         rat_x10,
                         dn_u16,
                     )
@@ -864,8 +864,8 @@ pub fn flange_dims_by_type(
     let is_b1647_only =
         (std_u.contains("9124.2") || std_u.contains("B16.47")) && !std_u.contains("20623");
     if let (Some((rat_x10, rat_is_class)), Some(ftype_code)) = (
-        crate::vcad_flange_data::parse_rating_x10(rating),
-        crate::vcad_flange_data::parse_ftype_code(flange_type),
+        crate::standards::data::vcad_flange_data::parse_rating_x10(rating),
+        crate::standards::data::vcad_flange_data::parse_ftype_code(flange_type),
     ) {
         let is_class = rat_is_class
             || std_u.contains("20615")
@@ -873,13 +873,13 @@ pub fn flange_dims_by_type(
             || std_u.contains("9124.2")
             || std_u.contains("B16")
             || std_u.contains("ASME");
-        if !(is_b1647_only && dn > 600.5 && ftype_code == crate::vcad_flange_data::FTYPE_WN) {
+        if !(is_b1647_only && dn > 600.5 && ftype_code == crate::standards::data::vcad_flange_data::FTYPE_WN) {
             if let Some(std_code) =
-                crate::vcad_flange_data::parse_std_code(standard, is_class, dn)
+                crate::standards::data::vcad_flange_data::parse_std_code(standard, is_class, dn)
             {
                 let dn_u16 = dn.round().clamp(1.0, u16::MAX as f64) as u16;
                 if let Some(rec) =
-                    crate::vcad_flange_data::lookup(std_code, ftype_code, rat_x10, dn_u16)
+                    crate::standards::data::vcad_flange_data::lookup(std_code, ftype_code, rat_x10, dn_u16)
                 {
                     return vcad_rec_to_flange_dims(rec, pipe_od_mm);
                 }
@@ -920,7 +920,7 @@ pub struct ClassStudDims {
 pub fn class_stud_dims(rating: &str, dn: f64) -> Option<ClassStudDims> {
     let cls = parse_rating_num(rating);
     if cls == 900 || cls == 2500 {
-        return crate::flange_ext_data::hgt20634_hp_stud(cls, dn).map(|(d, rf, rj, n)| {
+        return crate::standards::data::flange_ext_data::hgt20634_hp_stud(cls, dn).map(|(d, rf, rj, n)| {
             ClassStudDims {
                 bolt_dia_mm: d,
                 rf_len_mm: rf,
@@ -1109,7 +1109,7 @@ pub struct PnStudDims {
 pub fn pn_stud_dims(rating: &str, dn: f64) -> Option<PnStudDims> {
     let pn = parse_rating_num(rating);
     if pn == 100 || pn == 160 {
-        return crate::flange_ext_data::hgt20613_hp_stud(pn, dn).map(|(d, l, n)| PnStudDims {
+        return crate::standards::data::flange_ext_data::hgt20613_hp_stud(pn, dn).map(|(d, l, n)| PnStudDims {
             bolt_dia_mm: d,
             stud_len_mm: l,
             count: n,
@@ -1257,7 +1257,8 @@ pub fn pn_stud_dims(rating: &str, dn: f64) -> Option<PnStudDims> {
 pub fn pn_gasket_dims(rating: &str, dn: f64) -> Option<ClassGasketDims> {
     let pn = parse_rating_num(rating);
     // (dn, D1, D3_16_40, D3_63, D4_16, D4_25, D4_40, D4_63)
-    const TABLE: &[(f64, f64, f64, f64, f64, f64, f64, f64)] = &[
+    type PnGasketRow = (f64, f64, f64, f64, f64, f64, f64, f64);
+    const TABLE: &[PnGasketRow] = &[
         (15.0, 22.0, 38.0, 38.0, 51.0, 51.0, 51.0, 61.0),
         (20.0, 27.0, 45.0, 45.0, 61.0, 61.0, 61.0, 72.0),
         (25.0, 34.0, 52.0, 52.0, 71.0, 71.0, 71.0, 82.0),
@@ -1427,7 +1428,7 @@ mod tests {
 /// 返回 (密封面直径 d_mm, 凹凸面深度 f2, 榫槽面深度 f3)。
 /// - 突面 RF：f1 = 2.0（不随 DN 变）
 /// - 凹凸面 FM/M：f2；榫槽面 T/TG：f3
-/// d 列随 PN 分档（PN2.5/6/10/16/25/≥40）；榫/槽的 d 按同 PN 的 d 列取值。
+///   d 列随 PN 分档（PN2.5/6/10/16/25/≥40）；榫/槽的 d 按同 PN 的 d 列取值。
 pub fn facing_dims(rating: &str, dn: f64) -> Option<(f64, f64, f64)> {
     let rat_u = rating.to_ascii_uppercase().replace(' ', "");
     // 列顺序：PN2.5, PN6, PN10, PN16, PN25, ≥40

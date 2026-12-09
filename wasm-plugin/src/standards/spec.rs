@@ -70,7 +70,7 @@ pub fn validate_manhole_spec(standard: &str, dn: f64, rating: &str) -> Result<()
     let rat_u = rating.to_ascii_uppercase().replace(' ', "");
 
     let dn_ok = if std_u.contains("21529") || std_u.contains("21530") || std_u.contains("21531") {
-        crate::parts_ext_data::handhole_combo_ok(standard, dn, rating)
+        crate::standards::data::parts_ext_data::handhole_combo_ok(standard, dn, rating)
     } else {
         spec.dn_choices.iter().any(|&c| (c - dn).abs() < 1.0)
     };
@@ -262,7 +262,7 @@ mod tests {
 
     #[test]
     fn invariant_vcad_flanges_geometry_and_monotonicity() {
-        use crate::vcad_flange_data::{STD_HG20623A, VCAD_FLANGES};
+        use crate::standards::data::vcad_flange_data::{STD_HG20623A, VCAD_FLANGES};
         use std::collections::BTreeMap;
 
         assert_eq!(VCAD_FLANGES.len(), 1866);
@@ -316,7 +316,7 @@ mod tests {
 
     #[test]
     fn invariant_handhole_bolt_to_hole_mapping() {
-        use crate::parts_ext_data::handhole_dims;
+        use crate::standards::data::parts_ext_data::handhole_dims;
 
         let valid_combos = [
             ("HG/T 21529-2014", 150.0, "PN6"),

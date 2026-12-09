@@ -3,6 +3,7 @@
 //! 按设备专业域划分为独立子模块，并通过 `spec` 模块提供 UI 与建造器共享的唯一真实数据源（SSOT）。
 
 pub mod accessory;
+pub mod data;
 pub mod head_repad;
 pub mod lookup;
 pub mod manhole;

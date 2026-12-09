@@ -114,7 +114,7 @@ pub fn saddle_standard_dims(di_mm: f64, saddle_type: &str) -> SaddleStandardDims
     let is_bii = saddle_type.eq_ignore_ascii_case("BII");
     let is_biv = saddle_type.eq_ignore_ascii_case("BIV");
     // NB/T 47065.1-2018 表 5~7 小直径鞍座（DN168~950，120°包角）
-    const TABLE_SMALL: &[(
+    type SaddleRow = (
         f64,
         f64,
         f64,
@@ -130,7 +130,8 @@ pub fn saddle_standard_dims(di_mm: f64, saddle_type: &str) -> SaddleStandardDims
         f64,
         f64,
         u32,
-    )] = &[
+    );
+    const TABLE_SMALL: &[SaddleRow] = &[
         (
             168.0, 200.0, 180.0, 120.0, 8.0, 8.0, 96.0, 8.0, 130.0, 6.0, 100.0, 0.0, 24.0, 25.0, 2,
         ),
@@ -203,23 +204,7 @@ pub fn saddle_standard_dims(di_mm: f64, saddle_type: &str) -> SaddleStandardDims
         ),
     ];
     // (dn, h, l1, b1, δ1, δ2, b2, δ3, b4, δ4, l2, l4, d, l, ribs)
-    const TABLE_A: &[(
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        u32,
-    )] = &[
+    const TABLE_A: &[SaddleRow] = &[
         (
             1000.0, 200.0, 760.0, 170.0, 10.0, 6.0, 140.0, 6.0, 320.0, 6.0, 600.0, 0.0, 24.0, 40.0,
             4,
@@ -425,23 +410,7 @@ pub fn saddle_standard_dims(di_mm: f64, saddle_type: &str) -> SaddleStandardDims
             54.0, 100.0, 6,
         ),
     ];
-    const TABLE_B: &[(
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        u32,
-    )] = &[
+    const TABLE_B: &[SaddleRow] = &[
         (
             1000.0, 200.0, 760.0, 170.0, 12.0, 12.0, 140.0, 12.0, 330.0, 8.0, 600.0, 0.0, 27.0,
             40.0, 4,
@@ -648,23 +617,7 @@ pub fn saddle_standard_dims(di_mm: f64, saddle_type: &str) -> SaddleStandardDims
         ),
     ];
     // NB/T 47065.1-2018 表 11~12 BII 型（150°包角重型带垫板，DN1000~4000）
-    const TABLE_BII: &[(
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        f64,
-        u32,
-    )] = &[
+    const TABLE_BII: &[SaddleRow] = &[
         (
             1000.0, 200.0, 940.0, 170.0, 14.0, 12.0, 140.0, 12.0, 330.0, 8.0, 600.0, 0.0, 27.0,
             40.0, 4,

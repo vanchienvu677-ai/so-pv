@@ -1,6 +1,6 @@
 //! 容器设备法兰、垫片、螺柱与整体锻件接管标准（NB/T 47021~47027-2012 / HG/T 20611~20612 / NB/T 47008-2017）。
 
-pub use crate::flange_ext_data::{
+pub use crate::standards::data::flange_ext_data::{
     hgt20611_kammprofile_gasket, hgt20612_rtj_gasket, nbt47024_gasket, nbt47027_stud,
 };
 
@@ -37,7 +37,7 @@ pub struct VesselFlangeDims {
 
 /// NB/T 47023-2012 长颈对焊法兰全表。
 /// 列：PN, DN, D, D1, D2, D3, D4, δ, H, h, a, a1, δ1, δ2, R, d, 螺柱, 数量, δ0
-const FLANGE_47023: &[(
+type Flange47023Row = (
     f64,
     f64,
     f64,
@@ -54,10 +54,11 @@ const FLANGE_47023: &[(
     f64,
     f64,
     f64,
-    &str,
+    &'static str,
     u32,
     f64,
-)] = &[
+);
+const FLANGE_47023: &[Flange47023Row] = &[
     (
         0.6, 1300.0, 1460.0, 1415.0, 1376.0, 1356.0, 1353.0, 60.0, 125.0, 35.0, 21.0, 18.0, 16.0,
         26.0, 12.0, 27.0, "M24", 40, 12.0,

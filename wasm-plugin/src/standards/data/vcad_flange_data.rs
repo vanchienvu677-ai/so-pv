@@ -42,6 +42,7 @@ pub struct VcadFlangeRec {
     pub mass_kg: f32,
 }
 
+#[allow(clippy::too_many_arguments)]
 const fn rec(
     std_code: u8,
     ftype_code: u8,

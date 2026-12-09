@@ -82,7 +82,7 @@ pub(crate) fn patch_tube_bundle(values: &Value, doc: Option<&Document>) -> Map<S
         .filter(|&l| l > 0.0);
 
     let tube_od = num_val(values, "tube_od_mm").unwrap_or(25.0);
-    if let Some(rec) = crate::hx_data::find_gb151_tube_pitch(tube_od) {
+    if let Some(rec) = crate::standards::data::hx_data::find_gb151_tube_pitch(tube_od) {
         out.insert(
             "tube_pitch_mm".into(),
             json!({
@@ -100,7 +100,7 @@ pub(crate) fn patch_tube_bundle(values: &Value, doc: Option<&Document>) -> Map<S
             (Some(n), Some(l)) if n >= 1.0 => l / (n + 1.0),
             _ => (di * 0.5).clamp(200.0, 1200.0),
         };
-        if let Some(bt) = crate::hx_data::gb151_baffle_min_thickness_mm(di, span) {
+        if let Some(bt) = crate::standards::data::hx_data::gb151_baffle_min_thickness_mm(di, span) {
             out.insert(
                 "baffle_thickness_mm".into(),
                 json!({
@@ -111,7 +111,7 @@ pub(crate) fn patch_tube_bundle(values: &Value, doc: Option<&Document>) -> Map<S
                 }),
             );
         }
-        if let Some(tr) = crate::hx_data::find_gb151_tie_rod(tube_od, di) {
+        if let Some(tr) = crate::standards::data::hx_data::find_gb151_tie_rod(tube_od, di) {
             out.insert(
                 "tube_od_mm".into(),
                 json!({
@@ -173,7 +173,7 @@ pub(crate) fn patch_vertical_support(values: &Value, doc: Option<&Document>) -> 
     if let Some(di) = shell_di {
         if stype == "rigid_ring" {
             let series = str_val(values, "ring_series").unwrap_or("A");
-            let dims = crate::parts_ext_data::ring_support_dims(series, di);
+            let dims = crate::standards::data::parts_ext_data::ring_support_dims(series, di);
             out.insert(
                 "ring_series".into(),
                 json!({
@@ -195,7 +195,7 @@ pub(crate) fn patch_vertical_support(values: &Value, doc: Option<&Document>) -> 
                     } else {
                         "M42"
                     };
-                    if let Some(ch) = crate::process_rules_data::find_skirt_chair_dim(bspec) {
+                    if let Some(ch) = crate::standards::data::process_rules_data::find_skirt_chair_dim(bspec) {
                         format!(
                             "NB/T 47041-2014 裙座（DN{di:.0}）：推荐地脚螺栓 {} · 座高 {:.0} · 底环厚 {:.0} · 筋板厚 {:.0} mm",
                             ch.bolt_spec, ch.height_a_mm, ch.base_ring_ref_thk_mm, ch.rib_thickness_mm
@@ -324,7 +324,7 @@ pub(crate) fn patch_accessory(values: &Value, doc: Option<&Document>) -> Map<Str
         "safety_valve" => {
             let dn = num_val(values, "dn").unwrap_or(50.0).round() as u32;
             let pn = values.get("pn_bar").and_then(|v| v.as_u64()).unwrap_or(16) as u32;
-            if let Some(sv) = crate::fittings_safety_data::find_safety_valve(dn, pn) {
+            if let Some(sv) = crate::standards::data::fittings_safety_data::find_safety_valve(dn, pn) {
                 out.insert(
                     "dn".into(),
                     json!({
@@ -380,7 +380,7 @@ pub(crate) fn patch_internal(values: &Value, doc: Option<&Document>) -> Map<Stri
 
     if is_lining {
         let lcode = str_val(values, "lining_material").unwrap_or("PTFE_LINED");
-        if let Some(ls) = crate::materials_data::lookup_lining(lcode) {
+        if let Some(ls) = crate::standards::data::materials_data::lookup_lining(lcode) {
             let vent_note = if ls.vent_hole_allowed {
                 "允许开 Φ6 壳体通气检漏孔"
             } else {

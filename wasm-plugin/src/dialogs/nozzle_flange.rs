@@ -124,7 +124,7 @@ pub(crate) fn patch_nozzle(values: &Value, doc: Option<&Document>) -> Map<String
             .unwrap_or((dn + 14.0).max(21.3));
         let forged_wall = num_val(values, "pipe_thickness_mm").unwrap_or(6.0);
         let forged_h = num_val(values, "projection_mm").unwrap_or(220.0);
-        let fg = crate::vcad_forging_data::lookup_or_derive(dn, forged_od, forged_wall, forged_h);
+        let fg = crate::standards::data::vcad_forging_data::lookup_or_derive(dn, forged_od, forged_wall, forged_h);
         out.insert(
             "forged_neck".into(),
             json!({

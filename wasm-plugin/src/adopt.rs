@@ -566,10 +566,8 @@ pub fn classify(faces_json: &Value, bbox: Option<[f64; 6]>, name: &str) -> Optio
     if faces.is_empty() {
         return None;
     }
-    let groups = group_coaxial(&faces);
-    // 主轴组：圆柱最多的同轴组。
-    let mut groups: Vec<([f64; 3], Vec<&Cyl>)> = groups;
-    groups.sort_by(|a, b| b.1.len().cmp(&a.1.len()));
+    let mut groups = group_coaxial(&faces);
+    groups.sort_by_key(|a| std::cmp::Reverse(a.1.len()));
     let (axis, cyls) = groups.first()?.clone();
     let unit_axis = unit(&axis)?;
 
@@ -1055,9 +1053,8 @@ fn prefix_for(kind: &str) -> &'static str {
 fn nozzle_axis_of(body: &str) -> Result<[f64; 3], crate::craft::plugin::types::PluginError> {
     let faces_reply = store::cmd("model.faces", json!({ "body": body }))?;
     let faces = parse_faces(&faces_reply);
-    let groups = group_coaxial(&faces);
-    let mut groups = groups;
-    groups.sort_by(|a, b| b.1.len().cmp(&a.1.len()));
+    let mut groups = group_coaxial(&faces);
+    groups.sort_by_key(|a| std::cmp::Reverse(a.1.len()));
     let (axis, _) = groups
         .first()
         .ok_or_else(|| failed("model.faces", format!("实体 {body} 没有可判读的圆柱面")))?;

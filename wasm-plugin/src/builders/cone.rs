@@ -63,7 +63,8 @@ fn cubic_arc_pts(
 ) -> Vec<[f64; 2]> {
     let way = if a1 >= a0 { 1.0 } else { -1.0 };
     let handle = (4.0 / 3.0) * r * ((a1 - a0).abs() / 4.0).tan();
-    let (point, tangent): (fn(f64, f64, f64, f64) -> [f64; 2], fn(f64) -> [f64; 2]) = if concave {
+    type CurveFnPair = (fn(f64, f64, f64, f64) -> [f64; 2], fn(f64) -> [f64; 2]);
+    let (point, tangent): CurveFnPair = if concave {
         (
             |cx, cy, r, a| [cx - r * a.sin(), cy - r * a.cos()],
             |a| [-a.cos(), a.sin()],

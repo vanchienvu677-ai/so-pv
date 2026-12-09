@@ -386,7 +386,7 @@ pub fn evaluate(doc: &Document) -> StrengthReport {
                         .find(|c| c.id == pid)
                         .map(|c| crate::mass::main_di_tn(c).0)
                         .unwrap_or(0.0);
-                    crate::vcad_saddle_data::lookup_saddle_load(stype, di)
+                    crate::standards::data::vcad_saddle_data::lookup_saddle_load(stype, di)
                         .map(|r| r.allowable_load_kn)
                 });
             if let Some(allow) = allow_kn.filter(|&v| v > 0.0) {
