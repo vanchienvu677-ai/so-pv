@@ -1455,20 +1455,22 @@ pub fn facing_dims(rating: &str, dn: f64) -> Option<(f64, f64, f64)> {
         (700.0, [775.0, 775.0, 800.0, 795.0, 820.0, 820.0]),
         (800.0, [880.0, 880.0, 905.0, 900.0, 930.0, 930.0]),
     ];
-    let col = if rat_u.contains("63") || rat_u.contains("100") || rat_u.contains("160") {
-        5usize // ≥40（PN40/63/100/160 同列）
-    } else if rat_u.contains("40") {
-        5usize
-    } else if rat_u.contains("25") {
-        4usize
-    } else if rat_u.contains("16") {
-        3usize
-    } else if rat_u.contains("10") {
-        2usize
+    let col = if rat_u.contains("CLASS") || rat_u.contains("CL") {
+        match parse_rating_num(rating) {
+            150 => 3usize, // Class 150 对齐 PN16/20
+            _ => 5usize,   // Class 300+ 对齐 ≥PN40
+        }
     } else if rat_u.contains("2.5") {
         0usize
     } else {
-        1usize // PN6
+        match parse_rating_num(rating) {
+            6 => 1usize,
+            10 => 2usize,
+            16 => 3usize,
+            25 => 4usize,
+            40 | 63 | 100 | 160 => 5usize,
+            _ => 1usize, // 默认 PN6
+        }
     };
     let row = D.iter().find(|(k, _)| (k - dn).abs() < 1e-6)?;
     let d = row.1[col];
@@ -1520,6 +1522,18 @@ mod facing_tests {
         // 原件 DN350: PN10=430 > PN16=428（标准原文如此，非笔误）
         assert_eq!(facing_dims("PN10", 350.0).unwrap().0, 430.0);
         assert_eq!(facing_dims("PN16", 350.0).unwrap().0, 428.0);
+    }
+
+    #[test]
+    fn class_ratings_map_to_matching_columns_without_pn6_fallback() {
+        assert_eq!(
+            facing_dims("Class 150", 100.0).unwrap().0,
+            facing_dims("PN16", 100.0).unwrap().0
+        );
+        assert_eq!(
+            facing_dims("Class 300", 100.0).unwrap().0,
+            facing_dims("PN40", 100.0).unwrap().0
+        );
     }
 }
 

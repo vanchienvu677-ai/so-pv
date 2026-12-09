@@ -64,8 +64,12 @@ pub fn axial_length_mm(kind: &str, params: &Map<String, Value>) -> Option<f64> {
             };
             let ri = num(params, "crown_radius_mm").unwrap_or(di);
             let r_k = num(params, "knuckle_radius_mm").unwrap_or(0.10 * di);
-            let cos_t = ((di / 2.0 - r_k) / (ri - r_k)).clamp(-1.0, 1.0);
-            let hi = ri - (ri - r_k) * cos_t.acos().sin();
+            let hi = if (ri - r_k).abs() > 1e-6 {
+                let cos_t = ((di / 2.0 - r_k) / (ri - r_k)).clamp(-1.0, 1.0);
+                ri - (ri - r_k) * cos_t.acos().sin()
+            } else {
+                ri
+            };
             Some(hi + h2)
         }
         // 半球形封头（EHS）：总深 = 半径 R + 直边 h2。

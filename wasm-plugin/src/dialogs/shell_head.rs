@@ -256,13 +256,7 @@ pub(crate) fn patch_head_common(
     let last_shell = q.last_shell_or_any();
     let has_left_head = q.has_head_direction(true);
     let has_right_head = q.has_head_direction(false);
-    let rec_dir = if !has_left_head {
-        "-X"
-    } else if !has_right_head {
-        "+X"
-    } else {
-        "+X"
-    };
+    let rec_dir = if !has_left_head { "-X" } else { "+X" };
 
     if let Some(sh) = last_shell {
         let basis = sh
