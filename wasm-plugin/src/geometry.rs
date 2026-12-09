@@ -9,7 +9,7 @@ pub use crate::builders::shell_head::{
     sync_layout,
 };
 pub(crate) use crate::core::cad_ops::{
-    create_component, cut_bolt_circle_pattern, main_insertion_point, rotate_vertical_body,
+    create_component, cut_bolt_circle_pattern, main_insertion_point, rotate_vertical_bodies,
     try_with_rollback,
 };
 pub use crate::core::pipeline::{radial_dir, radial_dir_vertical};

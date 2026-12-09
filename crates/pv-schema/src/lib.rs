@@ -328,3 +328,98 @@ pub struct Weld {
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn preserves_unknown_fields_across_round_trip() {
+        let raw = json!({
+            "schema_version": 2,
+            "data_revision": 4,
+            "future_doc_flag": true,
+            "tech_spec": {
+                "vessel_tag": "V-101",
+                "future_spec_note": "kept"
+            },
+            "assemblies": [{
+                "id": "ap_1",
+                "orientation": "vertical",
+                "main_components": [{
+                    "id": "shell_1",
+                    "type": "shell",
+                    "component": "SHELL_1",
+                    "params": { "diameter_mm": 1600.0 },
+                    "future_comp_tag": 42
+                }],
+                "attachments": [{
+                    "id": "nozzle_1",
+                    "kind": "nozzle_manhole",
+                    "parent_id": "shell_1",
+                    "params": { "dn": 100.0 },
+                    "future_att_tag": "x"
+                }]
+            }]
+        });
+
+        let doc: Document = serde_json::from_value(raw).unwrap();
+        assert_eq!(doc.data_revision, 4);
+        assert_eq!(doc.extra.get("future_doc_flag"), Some(&json!(true)));
+        assert_eq!(
+            doc.tech_spec.extra.get("future_spec_note"),
+            Some(&json!("kept"))
+        );
+        let a = doc.assembly().unwrap();
+        assert_eq!(a.orientation, "vertical");
+        assert_eq!(a.main_components[0].kind, "shell");
+        assert_eq!(
+            a.main_components[0].extra.get("future_comp_tag"),
+            Some(&json!(42))
+        );
+        assert_eq!(a.attachments[0].kind, "nozzle_manhole");
+        assert_eq!(
+            a.attachments[0].extra.get("future_att_tag"),
+            Some(&json!("x"))
+        );
+
+        let re_encoded = serde_json::to_value(&doc).unwrap();
+        assert_eq!(re_encoded["future_doc_flag"], json!(true));
+        assert_eq!(re_encoded["tech_spec"]["future_spec_note"], json!("kept"));
+        assert_eq!(re_encoded["assemblies"][0]["main_components"][0]["future_comp_tag"], json!(42));
+    }
+
+    #[test]
+    fn next_id_skips_existing_ids_across_all_collections() {
+        let mut doc = Document::default();
+        let a = doc.assembly_mut();
+        a.main_components.push(MainComponent {
+            id: "shell_1".into(),
+            kind: "shell".into(),
+            component: "S1".into(),
+            params: Map::new(),
+            extra: Map::new(),
+        });
+        a.attachments.push(Attachment {
+            id: "shell_2".into(),
+            kind: "shell".into(),
+            parent_id: None,
+            component: None,
+            params: Map::new(),
+            extra: Map::new(),
+        });
+        a.welds.push(Weld {
+            id: "shell_3".into(),
+            kind: "girth".into(),
+            joint: None,
+            component_id: None,
+            attachment_id: None,
+            angle_deg: None,
+            detection_ratio_pct: None,
+            grade: None,
+            extra: Map::new(),
+        });
+        assert_eq!(doc.next_id("shell"), "shell_4");
+    }
+}

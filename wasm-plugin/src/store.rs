@@ -5,34 +5,17 @@
 //! - 写：`storage.set` 整篇替换，一次 undone 编辑；写入前必须校验 `if_revision`。
 //! - 只读保护：`format` 高于当前实现时拒绝写入，交给宿主提示升级插件。
 
+use crate::core::context::{self, BatchState};
 use crate::craft::plugin::commands;
 use crate::craft::plugin::types::PluginError;
 use crate::error::{failed, invalid};
 use crate::schema::{Document, DATA_FORMAT};
 use serde_json::{json, Value};
-use std::cell::{Cell, RefCell};
-
-thread_local! {
-    /// 一次 `execute` 内的预览标记缓存：`plugin.preview` 是一次宿主往返，建模入口以前会问 2~3 次。
-    static PREVIEW: Cell<Option<bool>> = const { Cell::new(None) };
-    /// 本次 `execute` 已用的宿主调用数，用于调用预算预检（宿主 256 次硬停）。
-    static HOST_CALLS: Cell<u32> = const { Cell::new(0) };
-    /// 批量事务：循环内 `storage.get/set` 全部走内存，结束时一次落盘。
-    static BATCH: RefCell<Option<Batch>> = const { RefCell::new(None) };
-}
 
 /// 宿主单次 `execute` 的 host_calls 上限（与 plugin.json 的 runtime.limits.host_calls 一致）。
 pub const HOST_CALL_LIMIT: u32 = 256;
 /// 预留给入口收尾（面板刷新、批量落盘）的调用数。
 pub const HOST_CALL_RESERVE: u32 = 32;
-
-struct Batch {
-    document: Value,
-    format: Option<u32>,
-    /// 批次开始时的 data_revision：落盘前比对，防止覆盖并发修改。
-    start_revision: u64,
-    dirty: bool,
-}
 
 #[cfg(test)]
 type TestCommand = Box<dyn FnMut(&str, Value) -> Result<Value, PluginError>>;
@@ -88,19 +71,18 @@ pub fn cmd(name: &str, args: Value) -> Result<Value, PluginError> {
 }
 
 fn note_host_call() {
-    HOST_CALLS.with(|c| c.set(c.get() + 1));
+    context::with_mut(|ctx| ctx.host_calls += 1);
 }
 
 /// 本次入口已用的宿主调用数；批量入口据此做预算预检。
 pub fn host_calls_used() -> u32 {
-    HOST_CALLS.with(|c| c.get())
+    context::with(|ctx| ctx.host_calls)
 }
 
 /// 批量事务内的 `storage.*` 走内存；返回 `Some` 表示已拦截，没有发生宿主往返。
 fn batch_reply(name: &str, args: &Value) -> Option<Value> {
-    BATCH.with(|slot| {
-        let mut slot = slot.borrow_mut();
-        let batch = slot.as_mut()?;
+    context::with_mut(|ctx| {
+        let batch = ctx.batch.as_mut()?;
         match name {
             "storage.get" => Some(json!({
                 "document": batch.document,
@@ -120,7 +102,7 @@ fn batch_reply(name: &str, args: &Value) -> Option<Value> {
 
 /// 开启批量事务：预读一次文档，后续 `store::open/save/raw_document` 都作用于内存副本。
 pub fn begin_batch() -> Result<(), PluginError> {
-    if BATCH.with(|slot| slot.borrow().is_some()) {
+    if context::with(|ctx| ctx.batch.is_some()) {
         return Err(failed("batch", "同一次调用内不允许嵌套批量事务"));
     }
     let reply = cmd("storage.get", json!({}))?;
@@ -133,20 +115,20 @@ pub fn begin_batch() -> Result<(), PluginError> {
         .get("data_revision")
         .and_then(|v| v.as_u64())
         .unwrap_or(0);
-    BATCH.with(|slot| {
-        *slot.borrow_mut() = Some(Batch {
+    context::with_mut(|ctx| {
+        ctx.batch = Some(BatchState {
             document,
             format,
             start_revision,
             dirty: false,
-        })
+        });
     });
     Ok(())
 }
 
 /// 提交批量事务：修订号没被并发改动时，整批只写一次盘。
 pub fn commit_batch() -> Result<u64, PluginError> {
-    let batch = BATCH.with(|slot| slot.borrow_mut().take());
+    let batch = context::with_mut(|ctx| ctx.batch.take());
     let batch = match batch {
         Some(batch) => batch,
         None => return Ok(0),
@@ -176,13 +158,6 @@ pub fn commit_batch() -> Result<u64, PluginError> {
         .and_then(|v| v.as_u64())
         .unwrap_or(batch.start_revision);
     Ok(revision)
-}
-
-/// 放弃批量事务（错误路径用；正常的 `begin_run` 也会清空）。
-pub fn abort_batch() {
-    BATCH.with(|slot| {
-        let _ = slot.borrow_mut().take();
-    });
 }
 
 fn head(s: &str) -> String {
@@ -278,27 +253,23 @@ pub fn save(doc: &mut Document) -> Result<u64, PluginError> {
     Ok(doc.data_revision)
 }
 
-/// 每个入口开始时调用：宿主可能复用实例，上一次运行的预览标记不能带到下一次。
+/// 每个入口开始时调用：宿主可能复用实例，统一清空所有单次运行态上下文。
 pub fn begin_run() {
-    PREVIEW.with(|c| c.set(None));
-    HOST_CALLS.with(|c| c.set(0));
-    abort_batch();
+    context::reset();
 }
 
 /// 查询当前是否运行在宿主「实时预览」沙盒中（300ms 防抖试跑，结果将被丢弃）。
 /// 同一次运行内只问宿主一次，结果在 `begin_run` 前保持不变。
 pub fn is_preview() -> bool {
-    PREVIEW.with(|c| match c.get() {
-        Some(flag) => flag,
-        None => {
-            let flag = cmd("plugin.preview", json!({}))
-                .ok()
-                .and_then(|v| v.get("preview").and_then(|b| b.as_bool()))
-                .unwrap_or(false);
-            c.set(Some(flag));
-            flag
-        }
-    })
+    if let Some(flag) = context::with(|ctx| ctx.preview) {
+        return flag;
+    }
+    let flag = cmd("plugin.preview", json!({}))
+        .ok()
+        .and_then(|v| v.get("preview").and_then(|b| b.as_bool()))
+        .unwrap_or(false);
+    context::with_mut(|ctx| ctx.preview = Some(flag));
+    flag
 }
 
 /// 正式运行提交存储；实时预览模式下跳过写盘，直接返回当前修订号。

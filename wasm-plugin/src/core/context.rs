@@ -1,0 +1,56 @@
+//! 单次插件调用（`execute`）统一运行时上下文。
+//!
+//! 将原本分散在 `store.rs`、`core/cad_ops.rs` 与 `reconcile.rs` 的线程局部状态
+//! 收敛到单一 `RunContext`，确保每次 `begin_run()` 都能无遗漏地重置全量运行态。
+//! 注意：所有访问函数均只做短借用，绝不跨用户闭包持有 `RefMut`。
+
+use serde_json::Value;
+use std::cell::RefCell;
+
+/// 批量事务内存状态（对应 `store::begin_batch` / `commit_batch`）。
+pub(crate) struct BatchState {
+    pub document: Value,
+    pub format: Option<u32>,
+    pub start_revision: u64,
+    pub dirty: bool,
+}
+
+/// 级联子操作回滚追踪资源（对应 `core::cad_ops::try_with_rollback`）。
+#[derive(Default)]
+pub(crate) struct RollbackResources {
+    pub components: Vec<u64>,
+    pub parameters: Vec<String>,
+}
+
+/// 原位编辑构建上下文（对应 `reconcile::execute_insert`）。
+#[derive(Default)]
+pub(crate) struct EditBuild {
+    pub main_index: Option<usize>,
+    pub opening: Option<(String, Option<String>, Value)>,
+}
+
+#[derive(Default)]
+pub(crate) struct RunContext {
+    pub preview: Option<bool>,
+    pub host_calls: u32,
+    pub batch: Option<BatchState>,
+    pub rollback: Option<RollbackResources>,
+    pub edit_build: Option<EditBuild>,
+}
+
+thread_local! {
+    static RUN_CTX: RefCell<RunContext> = RefCell::new(RunContext::default());
+}
+
+/// 每次入口开始时统一重置所有运行态，防止宿主复用 Wasm 实例时状态跨调用污染。
+pub(crate) fn reset() {
+    RUN_CTX.with(|ctx| *ctx.borrow_mut() = RunContext::default());
+}
+
+pub(crate) fn with<R>(f: impl FnOnce(&RunContext) -> R) -> R {
+    RUN_CTX.with(|ctx| f(&ctx.borrow()))
+}
+
+pub(crate) fn with_mut<R>(f: impl FnOnce(&mut RunContext) -> R) -> R {
+    RUN_CTX.with(|ctx| f(&mut ctx.borrow_mut()))
+}

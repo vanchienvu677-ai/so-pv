@@ -1,0 +1,271 @@
+//! 面板选中详情与原生表单跳转（`forms@0.1`）。
+
+use super::tree::{attach_status, kind_label, live_component_names, main_status, spec_of};
+use super::{text, PANEL_ID};
+use crate::craft::plugin::types::PluginError;
+use crate::craft::plugin::ui::{self, Datum};
+use crate::schema::Document;
+use crate::store;
+use serde_json::json;
+
+/// 将结构树中选中的行映射为其所属建模/特性表入口与预填参数，供 `forms@0.1` 打开原生表单。
+pub fn form_target_for_row(
+    doc: &Document,
+    row_id: &str,
+) -> Option<(&'static str, serde_json::Value)> {
+    let a = doc.assembly()?;
+    if row_id == a.id {
+        return Some((
+            "pv-tech-spec",
+            json!({
+                "vessel_tag": doc.tech_spec.vessel_tag,
+                "vessel_name": doc.tech_spec.vessel_name,
+                "design_code": doc.tech_spec.design_code,
+            }),
+        ));
+    }
+    if let Some(c) = a.main_components.iter().find(|c| c.id == row_id) {
+        let entry = match c.kind.as_str() {
+            "shell" => "insert-shell",
+            "elliptical_head" => "insert-head",
+            "cone" => "insert-cone",
+            "spherical_head" => "insert-spherical-head",
+            "flat_head" => "insert-flat-head",
+            "dished_head" => "insert-dished-head",
+            _ => return None,
+        };
+        let mut p = c.params.clone();
+        p.insert("edit_id".to_string(), json!(c.id));
+        p.insert("if_revision".to_string(), json!(doc.data_revision));
+        return Some((entry, serde_json::Value::Object(p)));
+    }
+    if let Some(t) = a.attachments.iter().find(|t| t.id == row_id) {
+        let is_manhole = t
+            .params
+            .get("is_manhole")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let entry = match t.kind.as_str() {
+            "nozzle_manhole" if is_manhole => "insert-manhole",
+            "nozzle_manhole" => "insert-nozzle",
+            "repad" => "insert-repad",
+            "stiffener_ring" => "insert-stiffener",
+            "saddle" => "insert-support",
+            "vertical_support" => "insert-vertical-support",
+            "heating_coil" => "insert-coil",
+            "tube_bundle" => "insert-tube-bundle",
+            "vessel_flange" => "insert-vessel-flange",
+            "demister" | "impingement_plate" | "vortex_breaker" | "packing_support"
+            | "insulation_ring" | "tray_support_ring" | "liquid_distributor"
+            | "liquid_collector" => "insert-internal",
+            "lifting_lug" | "nameplate" | "earthing_lug" | "sight_glass" | "level_gauge"
+            | "safety_valve" | "breather_valve" | "flame_arrestor" | "platform" | "ladder" => {
+                "insert-accessory"
+            }
+            _ => return None,
+        };
+        let mut p = t.params.clone();
+        p.insert("edit_id".to_string(), json!(t.id));
+        p.insert("if_revision".to_string(), json!(doc.data_revision));
+        if t.kind == "nozzle_manhole" {
+            let cut = t.params.get("opening").and_then(serde_json::Value::as_str) == Some("cut");
+            p.insert("cut_opening".to_string(), json!(cut));
+        }
+        if let Some(ref pid) = t.parent_id {
+            p.entry("parent_id".to_string())
+                .or_insert_with(|| json!(pid));
+        }
+        return Some((entry, serde_json::Value::Object(p)));
+    }
+    None
+}
+
+/// 结构树选中一行后，把该构件的只读详情写进面板；`open_form=true` 时同步通过 `forms@0.1` 打开预填表单。
+pub fn inspect_with_options(row_id: &str, open_form: bool) -> Result<(bool, bool), PluginError> {
+    let found = inspect(row_id)?;
+    if !found || !open_form {
+        return Ok((found, false));
+    }
+    let snap = store::load()?;
+    if let Some(doc) = snap.document.as_ref() {
+        if let Some((entry, params)) = form_target_for_row(doc, row_id) {
+            let opened = store::open_form(entry, &params)?;
+            return Ok((true, opened));
+        }
+    }
+    Ok((true, false))
+}
+
+/// 结构树选中一行后，把该构件的只读详情写进面板；不改几何、不写存储。
+/// 返回是否找到了对应的装配点/主构件/附属件。
+pub fn inspect(row_id: &str) -> Result<bool, PluginError> {
+    let snap = store::load()?;
+    let live = live_component_names();
+    let mut data: Vec<Datum> = Vec::with_capacity(8);
+    let mut found = false;
+
+    if let Some(a) = snap.document.as_ref().and_then(|d| d.assembly()) {
+        if row_id == a.id {
+            found = true;
+            let name = labelled(&a.id, &a.name);
+            push_detail(
+                &mut data,
+                &name,
+                "装配点",
+                &format!(
+                    "{} 件主构件 · {} 件附属件",
+                    a.main_components.len(),
+                    a.attachments.len()
+                ),
+                "—",
+                "",
+                "装配点",
+            );
+        } else if let Some(c) = a.main_components.iter().find(|c| c.id == row_id) {
+            found = true;
+            let name = labelled(&c.id, &c.component);
+            push_detail(
+                &mut data,
+                &name,
+                kind_label(&c.kind),
+                &spec_of(&c.kind, &c.params),
+                if a.name.is_empty() {
+                    "装配点"
+                } else {
+                    a.name.as_str()
+                },
+                &params_summary(&c.params),
+                main_status(c, live.as_ref()),
+            );
+        } else if let Some(t) = a.attachments.iter().find(|t| t.id == row_id) {
+            found = true;
+            let parent = t.parent_id.as_deref().unwrap_or("整机级（不挂靠主构件）");
+            let name = labelled(&t.id, t.component.as_deref().unwrap_or(""));
+            push_detail(
+                &mut data,
+                &name,
+                kind_label(&t.kind),
+                &spec_of(&t.kind, &t.params),
+                parent,
+                &params_summary(&t.params),
+                attach_status(t, &a.main_components, live.as_ref()),
+            );
+        }
+    }
+
+    // 注意：inspect 仅由 read 入口 pv-inspect 调用，宿主禁止 read 入口写 user-storage，
+    // 因此这里不能记录 last_selected_row 偏好（该偏好的写入只能在 edit 入口进行）。
+    if !found {
+        push_detail(
+            &mut data,
+            "未选中构件",
+            "—",
+            "—",
+            "—",
+            "",
+            "点结构树中的一行查看详情",
+        );
+    }
+    ui::set_data(PANEL_ID, &data)?;
+    Ok(found)
+}
+
+/// 详情里的构件名：`行 ID · 组件名`，填 parent_id 时可以直接照抄前面的 ID。
+pub(super) fn labelled(id: &str, name: &str) -> String {
+    if name.is_empty() || name == id {
+        id.to_string()
+    } else {
+        format!("{id} · {name}")
+    }
+}
+
+fn push_detail(
+    data: &mut Vec<Datum>,
+    name: &str,
+    kind: &str,
+    spec: &str,
+    parent: &str,
+    params: &str,
+    status: &str,
+) {
+    data.push(text("/detail/name".into(), name));
+    data.push(text("/detail/kind".into(), kind));
+    data.push(text("/detail/spec".into(), spec));
+    data.push(text("/detail/parent".into(), parent));
+    data.push(text("/detail/params".into(), params));
+    data.push(text("/detail/status".into(), status));
+}
+
+fn param_key_label(key: &str) -> &str {
+    match key {
+        "diameter_basis" => "直径基准",
+        "diameter_mm" => "直径",
+        "large_diameter_mm" => "大端直径",
+        "small_diameter_mm" => "小端直径",
+        "nominal_thickness_mm" | "thickness_mm" => "壁厚",
+        "min_formed_thickness_mm" => "最小成形厚",
+        "straight_flange_mm" => "直边高",
+        "length_mm" => "长度",
+        "material" => "材质",
+        "direction" => "朝向",
+        "tag" => "位号",
+        "dn" => "DN",
+        "angle_deg" => "方位角",
+        "axial_pos_mm" => "轴向位置",
+        "abs_x_mm" => "X坐标",
+        "projection_mm" => "外伸高",
+        "pressure_rating" => "压力等级",
+        "flange_standard" | "standard" => "标准",
+        "saddle_type" => "鞍座型式",
+        "support_type" => "支座型式",
+        "tube_od_mm" => "换热管径",
+        "tube_wall_mm" => "管壁厚",
+        "actual_tube_count" => "管数",
+        "heat_transfer_area_m2" => "换热面积",
+        "baffle_count" => "折流板数",
+        "total_mass_kg" | "mass_kg" => "质量",
+        "platform_width_mm" => "平台宽度",
+        "platform_arc_deg" => "平台包角",
+        "platform_area_m2" => "平台面积",
+        "ladder_length_mm" => "梯高",
+        "rung_count" => "踏棍数",
+        "with_cage" => "含护笼",
+        "opening" => "开孔",
+        _ => key,
+    }
+}
+
+/// 参数一栏的紧凑摘要：`中文名=值` 用顿号连接，最多 12 项、240 字。
+fn params_summary(params: &serde_json::Map<String, serde_json::Value>) -> String {
+    let mut parts = Vec::new();
+    for (key, value) in params {
+        if value.is_null() || matches!(key.as_str(), "body" | "component_name") {
+            continue;
+        }
+        let rendered = match value {
+            serde_json::Value::String(s) => s.clone(),
+            serde_json::Value::Bool(true) => "是".to_string(),
+            serde_json::Value::Bool(false) => "否".to_string(),
+            serde_json::Value::Number(n) => n
+                .as_f64()
+                .map(|v| {
+                    let s = format!("{v:.3}");
+                    s.trim_end_matches('0').trim_end_matches('.').to_string()
+                })
+                .unwrap_or_else(|| n.to_string()),
+            other => other.to_string(),
+        };
+        parts.push(format!("{}={rendered}", param_key_label(key)));
+        if parts.len() >= 12 {
+            break;
+        }
+    }
+    let joined = parts.join("、");
+    if joined.chars().count() > 240 {
+        let mut cut: String = joined.chars().take(240).collect();
+        cut.push('…');
+        cut
+    } else {
+        joined
+    }
+}
