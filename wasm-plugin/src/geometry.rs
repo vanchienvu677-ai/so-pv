@@ -406,16 +406,19 @@ pub fn sync_layout(raw: &Value) -> Result<Value, PluginError> {
     for (idx, slot) in slots.iter().enumerate() {
         let (body, stored) = {
             let c = &assembly.main_components[idx];
-            let stored_key = if vertical { "start_z_mm" } else { "start_x_mm" };
+            let stored_val = if vertical {
+                c.params
+                    .get("start_z_mm")
+                    .or_else(|| c.params.get("start_x_mm"))
+            } else {
+                c.params.get("start_x_mm")
+            };
             (
                 c.params
                     .get("body")
                     .and_then(|v| v.as_str())
                     .map(str::to_string),
-                c.params
-                    .get(stored_key)
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(slot.start_mm),
+                stored_val.and_then(|v| v.as_f64()).unwrap_or(slot.start_mm),
             )
         };
         let delta = slot.start_mm - stored;
@@ -435,12 +438,17 @@ pub fn sync_layout(raw: &Value) -> Result<Value, PluginError> {
         doc.assembly_mut().main_components[idx]
             .params
             .insert(stored_key.into(), json!(slot.start_mm));
+        if vertical {
+            doc.assembly_mut().main_components[idx]
+                .params
+                .insert("start_x_mm".into(), json!(slot.start_mm));
+        }
         let axis_name = if vertical { "z_mm" } else { "x_mm" };
         moved.push(json!({ "id": slot.id, "d_mm": delta, axis_name: slot.start_mm }));
     }
 
     // 附属件跟随父件：目标位置由拓扑重新推导，位移 = 目标 − 已记（幂等）。
-    // 卧式：axial_ref + axial_pos_mm → abs_x_mm；立式：elevation_datum + elevation_mm → abs_z_mm。
+    // 卧式：axial_ref + axial_pos_mm → abs_x_mm；立式：elevation_datum + elevation_mm（或 axial_ref 兜底）→ abs_z_mm。
     for (idx, att) in assembly.attachments.iter().enumerate() {
         let Some(target) = topology::attachment_target(&assembly.orientation, att, &slots, &origin)
         else {
@@ -452,7 +460,10 @@ pub fn sync_layout(raw: &Value) -> Result<Value, PluginError> {
                     .get("body")
                     .and_then(|v| v.as_str())
                     .map(str::to_string),
-                att.params.get("abs_z_mm").and_then(|v| v.as_f64()),
+                att.params
+                    .get("abs_z_mm")
+                    .or_else(|| att.params.get("abs_x_mm"))
+                    .and_then(|v| v.as_f64()),
             )
         } else {
             (
@@ -482,6 +493,11 @@ pub fn sync_layout(raw: &Value) -> Result<Value, PluginError> {
         doc.assembly_mut().attachments[idx]
             .params
             .insert(stored_key.into(), json!(target));
+        if vertical {
+            doc.assembly_mut().attachments[idx]
+                .params
+                .insert("abs_x_mm".into(), json!(target));
+        }
         let axis_name = if vertical { "z_mm" } else { "x_mm" };
         moved.push(json!({ "id": att.id, "d_mm": delta, axis_name: target }));
     }
@@ -1813,7 +1829,7 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
                     neck_len - 10.0,
                     flg.thickness_mm + 25.0,
                     flg.bolt_count,
-                    false,
+                    true,
                 )?;
             }
             cmd(
@@ -1855,7 +1871,7 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
                     bl_z0 - 10.0,
                     bl_thk + 20.0,
                     flg.bolt_count,
-                    false,
+                    true,
                 )?;
             }
             cmd(

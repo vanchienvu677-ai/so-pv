@@ -388,6 +388,7 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
                 "facing": "RF",
                 "with_flange": true,
                 "with_bolt_holes": plan.with_bolt_holes,
+                "cut_opening": true,
                 "material": plan.material,
             }))?;
             push_body(&n);
@@ -408,6 +409,7 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
                 "projection_mm": 260.0,
                 "with_davit": true,
                 "with_bolt_holes": plan.with_bolt_holes,
+                "cut_opening": true,
                 "material": plan.material,
             }))?;
             push_body(&mh);
@@ -418,6 +420,34 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
     }
 
     rotate_vertical_bodies(&vertical_bodies)?;
+
+    // 立式样板经 -90° Y 轴旋转后原 +X 轴坐标即为 +Z 轴标高：同步写入 start_z_mm / abs_z_mm，
+    // 保证后续 pv-sync 重排、干涉检查与右侧面板标高显示完全一致。
+    if is_vertical {
+        let mut doc = store::open(None)?;
+        for mc in &mut doc.assembly_mut().main_components {
+            if mc.params.get("start_z_mm").is_none() {
+                if let Some(sx) = mc.params.get("start_x_mm").and_then(|v| v.as_f64()) {
+                    mc.params.insert("start_z_mm".into(), json!(sx));
+                }
+            }
+        }
+        for att in &mut doc.assembly_mut().attachments {
+            if att.params.get("abs_z_mm").is_none() {
+                if let Some(ax) = att.params.get("abs_x_mm").and_then(|v| v.as_f64()) {
+                    att.params.insert("abs_z_mm".into(), json!(ax));
+                    if att.params.get("elevation_datum").is_none() {
+                        att.params
+                            .insert("elevation_datum".into(), json!("vessel_base"));
+                    }
+                    if att.params.get("elevation_mm").is_none() {
+                        att.params.insert("elevation_mm".into(), json!(ax));
+                    }
+                }
+            }
+        }
+        store::save(&mut doc)?;
+    }
 
     // 6) 写入技术特性表并自动推导 TSG 21-2016 容器类别
     let ts_reply = tech_spec::update(&json!({

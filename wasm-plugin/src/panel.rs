@@ -485,13 +485,19 @@ fn spec_of(kind: &str, params: &serde_json::Map<String, serde_json::Value>) -> S
             g("nominal_thickness_mm").unwrap_or(0.0),
             g("half_apex_angle_deg").unwrap_or(30.0)
         ),
-        "nozzle_manhole" => format!(
-            "{} DN{:.0} ∠{:.0}° X={:.0}",
-            params.get("tag").and_then(|v| v.as_str()).unwrap_or("N?"),
-            g("dn").unwrap_or(0.0),
-            g("angle_deg").unwrap_or(0.0),
-            g("abs_x_mm").unwrap_or(0.0)
-        ),
+        "nozzle_manhole" => {
+            let (axis_lbl, pos) = if let Some(z) = g("abs_z_mm") {
+                ("Z", z)
+            } else {
+                ("X", g("abs_x_mm").unwrap_or(0.0))
+            };
+            format!(
+                "{} DN{:.0} ∠{:.0}° {axis_lbl}={pos:.0}",
+                params.get("tag").and_then(|v| v.as_str()).unwrap_or("N?"),
+                g("dn").unwrap_or(0.0),
+                g("angle_deg").unwrap_or(0.0),
+            )
+        }
         "repad" => format!(
             "Ø{:.0} × L{:.0} × δ{:.0} ∠{:.0}°",
             g("repad_od_mm").unwrap_or(0.0),
@@ -499,16 +505,22 @@ fn spec_of(kind: &str, params: &serde_json::Map<String, serde_json::Value>) -> S
             g("thickness_mm").unwrap_or(0.0),
             g("angle_deg").unwrap_or(0.0)
         ),
-        "stiffener_ring" => format!(
-            "{} {:.0}×{:.0} X={:.0}",
-            match params.get("profile_type").and_then(|v| v.as_str()) {
-                Some("flat") => "扁钢",
-                _ => "T型钢",
-            },
-            g("web_height_mm").unwrap_or(0.0),
-            g("web_thickness_mm").unwrap_or(0.0),
-            g("abs_x_mm").unwrap_or(0.0)
-        ),
+        "stiffener_ring" => {
+            let (axis_lbl, pos) = if let Some(z) = g("abs_z_mm") {
+                ("Z", z)
+            } else {
+                ("X", g("abs_x_mm").unwrap_or(0.0))
+            };
+            format!(
+                "{} {:.0}×{:.0} {axis_lbl}={pos:.0}",
+                match params.get("profile_type").and_then(|v| v.as_str()) {
+                    Some("flat") => "扁钢",
+                    _ => "T型钢",
+                },
+                g("web_height_mm").unwrap_or(0.0),
+                g("web_thickness_mm").unwrap_or(0.0),
+            )
+        }
         "saddle" => format!(
             "{} {} A={:.0} H={:.0}",
             params
@@ -567,7 +579,7 @@ fn spec_of(kind: &str, params: &serde_json::Map<String, serde_json::Value>) -> S
             g("heat_transfer_area_m2").unwrap_or(0.0)
         ),
         "demister" => format!(
-            "HG/T 21618 Ø{:.0}×{:.0}",
+            "HG/T 21618-1998 Ø{:.0}×{:.0}",
             g("diameter_mm").unwrap_or(0.0),
             g("height_mm").unwrap_or(100.0)
         ),
@@ -592,17 +604,17 @@ fn spec_of(kind: &str, params: &serde_json::Map<String, serde_json::Value>) -> S
             g("thickness_mm").unwrap_or(6.0)
         ),
         "tray_support_ring" => format!(
-            "JB/T 1205 宽{:.0}×δ{:.0}",
+            "JB/T 1205-2001 宽{:.0}×δ{:.0}",
             g("ring_width_mm").unwrap_or(65.0),
             g("thickness_mm").unwrap_or(10.0)
         ),
         "liquid_distributor" => format!(
-            "HG/T 21513 Ø{:.0}×H{:.0}",
+            "HG/T 21513-2014 Ø{:.0}×H{:.0}",
             g("diameter_mm").unwrap_or(0.0),
             g("height_mm").unwrap_or(200.0)
         ),
         "liquid_collector" => format!(
-            "HG/T 21513 Ø{:.0}×H{:.0}",
+            "HG/T 21513-2014 Ø{:.0}×H{:.0}",
             g("diameter_mm").unwrap_or(0.0),
             g("height_mm").unwrap_or(250.0)
         ),
@@ -636,10 +648,10 @@ fn spec_of(kind: &str, params: &serde_json::Map<String, serde_json::Value>) -> S
             params
                 .get("standard")
                 .and_then(|v| v.as_str())
-                .unwrap_or("NB/T 47023"),
+                .unwrap_or("NB/T 47023-2012"),
             g("dn").unwrap_or(0.0)
         ),
-        "sight_glass" => format!("HG/T 21620 DN{:.0}", g("dn").unwrap_or(80.0)),
+        "sight_glass" => format!("HG/T 21620-1986 DN{:.0}", g("dn").unwrap_or(80.0)),
         "level_gauge" => format!(
             "L={:.0} DN{:.0}",
             g("center_distance_mm").unwrap_or(800.0),
@@ -647,20 +659,20 @@ fn spec_of(kind: &str, params: &serde_json::Map<String, serde_json::Value>) -> S
         ),
         "earthing_lug" => format!("50×50×8 ∠{:.0}°", g("angle_deg").unwrap_or(0.0)),
         "safety_valve" => format!(
-            "GB/T 12243 DN{:.0}×{:.0}",
+            "GB/T 12243-2021 DN{:.0}×{:.0}",
             g("dn").unwrap_or(50.0),
             g("outlet_dn_mm").unwrap_or(80.0)
         ),
         "breather_valve" => format!("SY/T 0511.1 DN{:.0}", g("dn").unwrap_or(100.0)),
-        "flame_arrestor" => format!("GB/T 13347 DN{:.0}", g("dn").unwrap_or(100.0)),
+        "flame_arrestor" => format!("GB/T 13347-2010 DN{:.0}", g("dn").unwrap_or(100.0)),
         "platform" => format!(
-            "GB 4053.3 W={:.0} {:.0}° ({:.2}m²)",
+            "GB 4053.3-2009 W={:.0} {:.0}° ({:.2}m²)",
             g("platform_width_mm").unwrap_or(800.0),
             g("platform_arc_deg").unwrap_or(180.0),
             g("platform_area_m2").unwrap_or(0.0)
         ),
         "ladder" => format!(
-            "GB 4053.1 L={:.0}{}",
+            "GB 4053.1-2009 L={:.0}{}",
             g("ladder_length_mm").unwrap_or(3600.0),
             if params.get("with_cage").and_then(|v| v.as_bool()) == Some(true) {
                 " 含护笼"

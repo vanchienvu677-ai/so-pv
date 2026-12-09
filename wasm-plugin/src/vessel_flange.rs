@@ -264,7 +264,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 -12.0,
                 dims.thickness_mm + 24.0,
                 dims.bolt_count,
-                false,
+                true,
             )?;
         }
 

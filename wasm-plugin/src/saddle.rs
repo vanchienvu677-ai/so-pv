@@ -78,10 +78,10 @@ pub fn check_a(a: f64, l: f64, ri: f64) -> Result<(), String> {
     Ok(())
 }
 
-/// 圆弧离散点（弦高 ≤ 约 1 mm），返回 [[y, z], ...]，含首尾。
+/// 圆弧离散点（弦高 ≤ 约 0.1 mm），返回 [[竖直 z, 横向 y], ...]，含首尾。
 fn arc_chain(radius: f64, from_deg: f64, to_deg: f64) -> Vec<[f64; 2]> {
     let span = (to_deg - from_deg).abs();
-    let segments = ((span / 3.0).ceil() as usize).max(12);
+    let segments = ((span / 1.0).ceil() as usize).max(24);
     (0..=segments)
         .map(|i| {
             let t = from_deg + (to_deg - from_deg) * (i as f64) / (segments as f64);
@@ -153,8 +153,51 @@ fn band_profile(r_in: f64, r_out: f64, half_angle_deg: f64) -> Vec<[f64; 2]> {
 }
 
 fn sketch_polygon(name: &str, points: &[[f64; 2]]) -> Result<(), PluginError> {
+    // 截面点按 (竖直 z, 横向 y) 生成；YZ 草图的局部 x 对应世界 +Y、局部 y 对应世界 +Z，
+    // 必须在这里换轴，否则整只鞍座会绕筒体轴旋转 90°（底板立起来、弧板朝侧面）。
+    let pts: Vec<[f64; 2]> = points.iter().map(|p| [p[1], p[0]]).collect();
     cmd("sketch.create", json!({ "plane": "YZ", "name": name }))?;
-    cmd("sketch.line", json!({ "points": points, "closed": true }))?;
+    cmd("sketch.line", json!({ "points": pts, "closed": true }))?;
+    Ok(())
+}
+
+/// 用旋转实体生成鞍座垫板/弧板的环形扇区：内、外圆柱面是解析曲面，
+/// 不会像多段折线拉伸那样出现密集棱面。
+fn revolve_band(
+    body: &str,
+    name: &str,
+    x0: f64,
+    x1: f64,
+    r_in: f64,
+    r_out: f64,
+    half_angle_deg: f64,
+) -> Result<(), PluginError> {
+    cmd("sketch.create", json!({ "plane": "XZ", "name": name }))?;
+    // XZ 草图的局部 y 轴朝世界 -Z，故 z 取负写入。
+    cmd(
+        "sketch.line",
+        json!({
+            "points": [
+                [x0, -r_out],
+                [x1, -r_out],
+                [x1, -r_in],
+                [x0, -r_in],
+            ],
+            "closed": true,
+        }),
+    )?;
+    cmd(
+        "solid.revolve",
+        json!({
+            "sketch": name,
+            "axis": { "type": "world", "axis": "X" },
+            "angle": 2.0 * half_angle_deg,
+            "symmetric": true,
+            "operation": "join",
+            "targets": [body],
+            "join_profile_arcs": true,
+        }),
+    )?;
     Ok(())
 }
 
@@ -398,8 +441,12 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         sketch_polygon(&sk_base, &base_profile(center_h, base_t, base_w))?;
         extrude(&sk_base, width, 0.0, "new", &body)?;
 
-        // 2) 两块腹板：薄板贴支座两端，弧顶略探入弧板 1 mm
-        let web_radius = r_arc_in + 1.0;
+        // 2) 两块腹板：薄板贴支座两端，弧顶按有无垫板分别搭接到垫板内侧/弧板外侧
+        let web_radius = if with_wear {
+            r_arc_in - 1.0
+        } else {
+            r_arc_out + 1.0
+        };
         let web_pts = web_profile(web_radius, half, bottom_half, bottom_y - 2.0);
         let sk_web_l = format!("Sk_SaddleWebL_{comp_id}");
         sketch_polygon(&sk_web_l, &web_pts)?;
@@ -411,11 +458,11 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         // 3) 本体弧板：无垫板时按腹板厚度建；有垫板时由垫板兼作弧板，避免双层叠料。
         if arc_t > 0.5 {
             let sk_arc = format!("Sk_SaddleArc_{comp_id}");
-            sketch_polygon(&sk_arc, &band_profile(r_arc_in, r_arc_out, half))?;
-            extrude(&sk_arc, width, 0.0, "join", &body)?;
+            revolve_band(&body, &sk_arc, 0.0, width, r_arc_in, r_arc_out, half)?;
         }
 
-        // 4) 筋板（NB/T 47065.1-2018：横向梯形板，沿轴向均布于两腹板之间）
+        // 4) 筋板（NB/T 47065.1-2018：纵向梯形板，沿底板宽度方向均布；
+        //    每块筋板在 XZ 平面内，顶部按所在位置的弧板外表面切平，不能做成横向小隔板）
         if !preview && !is_bent {
             let rib_n = std_dims.rib_count.max(2) as usize;
             let rib_t = if use_std {
@@ -423,45 +470,61 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             } else {
                 web_t.max(6.0)
             };
-            let rib_h = if use_std {
-                std_dims.rib_len_mm
-            } else {
-                (center_h - r_od).max(80.0) * 0.9
-            };
             let rib_bot = if use_std {
-                std_dims.rib_bottom_width_mm.max(2.0 * rib_t + 20.0)
+                std_dims.rib_bottom_width_mm.max(width + 2.0 * rib_t)
             } else {
-                (base_w * 0.32).clamp(120.0, width * 0.9)
+                (width + 40.0).max(120.0)
             };
             let rib_top = if use_std {
-                std_dims.rib_width_mm.max(rib_t)
+                std_dims.rib_width_mm.max(rib_t).min(rib_bot - 2.0)
             } else {
-                (rib_bot * 0.7).max(rib_t)
+                (rib_bot * 0.75).max(rib_t)
             };
-            let y_bot = bottom_y - 2.0;
-            let y_top = (bottom_y + rib_h).min(-r_arc_in + 2.0);
-            if y_top > y_bot + 20.0 {
-                let x_lo = web_t + 1.0;
-                let x_hi = width - web_t - 1.0;
-                let span = (x_hi - x_lo - rib_t).max(0.0);
-                for i in 0..rib_n {
-                    let x0 = if rib_n <= 1 {
-                        (x_lo + x_hi - rib_t) / 2.0
-                    } else {
-                        x_lo + span * (i as f64) / ((rib_n - 1) as f64)
-                    };
-                    let sk_rib = format!("Sk_SaddleRib_{comp_id}_{i}");
-                    sketch_polygon(
-                        &sk_rib,
-                        &[
-                            [y_bot, -rib_bot / 2.0],
-                            [y_bot, rib_bot / 2.0],
-                            [y_top, rib_top / 2.0],
-                            [y_top, -rib_top / 2.0],
-                        ],
-                    )?;
-                    extrude(&sk_rib, rib_t, x0, "join", &body)?;
+            let r_contact = if with_wear {
+                r_od + wear_t
+            } else {
+                r_od + arc_t
+            };
+            let z_bot = bottom_y - 1.0;
+            let x_bot0 = (width - rib_bot) / 2.0;
+            let x_bot1 = x_bot0 + rib_bot;
+            let x_top0 = (width - rib_top) / 2.0;
+            let x_top1 = x_top0 + rib_top;
+            // 两端各留一个筋板厚度再加 40 mm，避免筋板悬出底板边缘。
+            let y_edge = (base_w / 2.0 - rib_t - 40.0).max(0.0);
+            for i in 0..rib_n {
+                let y = if rib_n <= 1 {
+                    0.0
+                } else {
+                    -y_edge + 2.0 * y_edge * (i as f64) / ((rib_n - 1) as f64)
+                };
+                let under = r_contact * r_contact - y * y;
+                if under <= 1.0 {
+                    continue;
                 }
+                let z_top = -under.sqrt() + 2.0;
+                if z_top <= z_bot + 20.0 {
+                    continue;
+                }
+                let sk_rib = format!("Sk_SaddleRib_{comp_id}_{i}");
+                cmd(
+                    "sketch.create",
+                    json!({ "plane": "XZ", "name": sk_rib }),
+                )?;
+                // XZ 草图的局部 y 轴朝世界 -Z，故 z 取负写入。
+                cmd(
+                    "sketch.line",
+                    json!({
+                        "points": [
+                            [x_bot0, -z_bot],
+                            [x_bot1, -z_bot],
+                            [x_top1, -z_top],
+                            [x_top0, -z_top],
+                        ],
+                        "closed": true,
+                    }),
+                )?;
+                extrude(&sk_rib, rib_t, y - rib_t / 2.0, "join", &body)?;
             }
             // 5) 底板地脚螺栓孔（2孔或4孔）
             let bolt_r = std_dims.bolt_hole_mm / 2.0;
@@ -484,8 +547,8 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                                 json!({
                                     "radius": bolt_r,
                                     "height": base_t + 20.0,
-                                    "base": [bx + dx, -center_h - 10.0, bz],
-                                    "axis": [0.0, 1.0, 0.0],
+                                    "base": [bx + dx, bz, -center_h - 10.0],
+                                    "axis": [0.0, 0.0, 1.0],
                                     "operation": "cut",
                                     "targets": [body],
                                 }),
@@ -497,7 +560,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                                 "length": 2.0 * half_move,
                                 "width": 2.0 * bolt_r,
                                 "height": base_t + 20.0,
-                                "corner": [bx - half_move, -center_h - 10.0, bz - bolt_r],
+                                "corner": [bx - half_move, bz - bolt_r, -center_h - 10.0],
                                 "operation": "cut",
                                 "targets": [body],
                             }),
@@ -508,8 +571,8 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                             json!({
                                 "radius": bolt_r,
                                 "height": base_t + 20.0,
-                                "base": [bx, -center_h - 10.0, bz],
-                                "axis": [0.0, 1.0, 0.0],
+                                "base": [bx, bz, -center_h - 10.0],
+                                "axis": [0.0, 0.0, 1.0],
                                 "operation": "cut",
                                 "targets": [body],
                             }),
@@ -528,8 +591,15 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             };
             let wear_off = (width - wear_w) / 2.0;
             let sk_wear = format!("Sk_SaddleWear_{comp_id}");
-            sketch_polygon(&sk_wear, &band_profile(r_od, r_od + wear_t, half + 6.0))?;
-            extrude(&sk_wear, wear_w, wear_off, "join", &body)?;
+            revolve_band(
+                &body,
+                &sk_wear,
+                wear_off,
+                wear_off + wear_w,
+                r_od,
+                r_od + wear_t,
+                half + 2.0,
+            )?;
         }
 
         let dx = x_center - width / 2.0;
@@ -543,6 +613,12 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 json!({ "bodies": [body], "material": host_material }),
             )?;
         }
+        // 用宿主实测体积/质量作为 BOM 单重，避免解析公式漏算筋板、垫板与焊缝坡口。
+        let measured = cmd("inspect.measure", json!({ "bodies": [body] }))?;
+        let measured_mass_kg = measured["bodies"][0]["mass_g"]
+            .as_f64()
+            .map(|g| g / 1000.0)
+            .unwrap_or(0.0);
 
         let mut params = Map::new();
         params.insert("saddle_type".into(), json!(saddle_type));
@@ -581,6 +657,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         params.insert("bolt_slot_len_mm".into(), json!(std_dims.bolt_slot_len_mm));
         params.insert("representation".into(), json!(rep));
         params.insert("standard_ref".into(), json!("NB/T 47065.1-2018"));
+        params.insert("geometry_mass_kg".into(), json!(measured_mass_kg));
 
         doc.assembly_mut().attachments.push(Attachment {
             id: id.clone(),

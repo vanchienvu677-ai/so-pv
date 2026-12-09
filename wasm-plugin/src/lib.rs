@@ -46,6 +46,8 @@ mod strength;
 mod tech_spec;
 mod topology;
 mod tube_bundle;
+mod vcad_flange_data;
+mod vcad_platform_data;
 mod vertical_support;
 mod vessel_flange;
 mod wizard;

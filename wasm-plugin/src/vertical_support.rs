@@ -1,6 +1,6 @@
 //! 立式容器支座四件套 —— `insert-vertical-support`：
 //! 1. 耳式支座（`ear_lug`，NB/T 47065.3-2018 A1~A8 / B1~B8 / C1~C8，含贴壁垫板 + 左右双筋板 + 盖板 + 底板 + 地脚螺栓孔）
-//! 2. 裙式支座（`skirt`，NB/T 47065 / HG/T 20582，含基础环板 + 地脚螺栓座盖板/筋板 + 检查孔 SM + 排气孔 SV）
+//! 2. 裙式支座（`skirt`，NB/T 47041-2014，含基础环板 + 地脚螺栓座盖板/筋板 + 检查孔 SM + 排气孔 SV）
 //! 3. 腿式支座（`leg`，NB/T 47065.2-2018 AN/A、BN/B、CN/C，3~6 根支腿 + 方形底板 + 垫板 + 螺栓孔）
 //! 4. 支承式支座（`bracket`，NB/T 47065.4-2018 A1~A6 钢板焊制 / B1~B8 钢管焊制）
 
@@ -671,7 +671,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             }
             params.insert("direction".into(), json!(dir));
             params.insert("with_access_hole".into(), json!(with_hole));
-            params.insert("standard".into(), json!("NB/T 47065 / HG/T 20582"));
+            params.insert("standard".into(), json!("NB/T 47041-2014"));
             (
                 cname,
                 bname,

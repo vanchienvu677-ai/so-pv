@@ -902,40 +902,49 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     sdims.bolt_count.max(4) as usize,
                     24.0,
                 )?;
-                // 压盖螺栓实体（贯穿法兰与压盖）
+                // 压盖螺栓实体（贯穿法兰与压盖）：1 颗种子 + solid.pattern.circular 环形阵列（与跨中心线螺栓孔同相位）
                 let bolt_r = 8.0;
                 let bolt_len = flg_h + 26.0;
-                for bi in 0..sdims.bolt_count.max(4) {
-                    let ba = 360.0 * (bi as f64) / (sdims.bolt_count.max(4) as f64);
-                    let (cy, cz) = (ba.to_radians().cos(), ba.to_radians().sin());
-                    let bc = [
-                        cover_base[0],
-                        cover_base[1]
-                            + u[1] * sdims.bolt_circle_mm * 0.5 * cy
-                            + v[1] * sdims.bolt_circle_mm * 0.5 * cz,
-                        cover_base[2]
-                            + u[2] * sdims.bolt_circle_mm * 0.5 * cy
-                            + v[2] * sdims.bolt_circle_mm * 0.5 * cz,
-                    ];
-                    let bolt = format!("{bname}_sgb{bi}");
+                let n_bolts = sdims.bolt_count.max(4);
+                let r_bc = sdims.bolt_circle_mm * 0.5;
+                let th0 = std::f64::consts::PI / (n_bolts as f64);
+                let (cy, cz) = (th0.cos(), th0.sin());
+                let bc0 = [
+                    cover_base[0] + u[0] * r_bc * cy + v[0] * r_bc * cz,
+                    cover_base[1] + u[1] * r_bc * cy + v[1] * r_bc * cz,
+                    cover_base[2] + u[2] * r_bc * cy + v[2] * r_bc * cz,
+                ];
+                let bolt_seed = format!("{bname}_sgb0");
+                let r_bolt = cmd(
+                    "solid.cylinder",
+                    json!({
+                        "name": bolt_seed,
+                        "radius": bolt_r,
+                        "height": bolt_len,
+                        "base": [
+                            bc0[0] - d[0] * (flg_h + 4.0),
+                            bc0[1] - d[1] * (flg_h + 4.0),
+                            bc0[2] - d[2] * (flg_h + 4.0),
+                        ],
+                        "axis": d,
+                        "operation": "join",
+                        "targets": [cover],
+                    }),
+                )?;
+                if n_bolts > 1 {
+                    let feat_name = r_bolt
+                        .get("feature")
+                        .or_else(|| r_bolt.get("name"))
+                        .and_then(|x| x.as_str())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(&bolt_seed);
                     cmd(
-                        "solid.cylinder",
+                        "solid.pattern.circular",
                         json!({
-                            "radius": bolt_r,
-                            "height": bolt_len,
-                            "base": [bc[0] - d[0] * (flg_h + 4.0), bc[1] - d[1] * (flg_h + 4.0), bc[2] - d[2] * (flg_h + 4.0)],
-                            "axis": d,
-                            "operation": "new",
-                            "body_name": bolt,
-                        }),
-                    )?;
-                    cmd(
-                        "solid.combine",
-                        json!({
-                            "target": cover,
-                            "tools": [bolt],
-                            "operation": "join",
-                            "keep_tools": false,
+                            "features": [feat_name],
+                            "axis": { "origin": cover_base, "dir": d },
+                            "count": n_bolts,
+                            "angle": "360 deg",
                         }),
                     )?;
                 }
@@ -1135,7 +1144,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             }
             params.insert("dn".into(), json!(dn));
             params.insert("center_distance_mm".into(), json!(cdist));
-            params.insert("standard".into(), json!("HG 21588~21590 / HG/T 21584"));
+            params.insert("standard".into(), json!("HG/T 21588-1995 / HG/T 21589-1995 / HG/T 21590-1995 / HG/T 21584-1996"));
             (cname, bname, format!("液位计 L={cdist:.0} DN{dn:.0}"))
         }
         "earthing_lug" => {
@@ -1485,22 +1494,26 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             if is_head {
                 return Err(invalid("parent_id", "操作平台仅支持安装在筒节（shell）上"));
             }
-            let width = input.platform_width_mm.unwrap_or(800.0);
+            let sei_p = crate::vcad_platform_data::SEI_PLATFORM;
+            let width = input.platform_width_mm.unwrap_or(sei_p.tread_depth_mm);
             if !(600.0..=1500.0).contains(&width) {
                 return Err(invalid(
                     "platform_width_mm",
-                    "GB 4053.3 平台宽度需在 600 ~ 1500 mm 之间",
+                    "GB 4053.3 / SEI D-CV510901C 平台宽度需在 600 ~ 1500 mm 之间",
                 ));
             }
             let arc_deg = input.platform_arc_deg.unwrap_or(180.0);
             if !(45.0..=360.0).contains(&arc_deg) {
                 return Err(invalid("platform_arc_deg", "平台包角需在 45° ~ 360° 之间"));
             }
-            let gap = input.standoff_mm.unwrap_or(50.0).clamp(20.0, 200.0);
+            let gap = input
+                .standoff_mm
+                .unwrap_or(sei_p.opening_clearance_mm)
+                .clamp(20.0, 200.0);
             let r_in = r_out + gap;
             let r_ext = r_in + width;
-            let deck_t = 6.0;
-            let rail_h = 1050.0;
+            let deck_t = sei_p.edge_angle_thick_mm;
+            let rail_h = sei_p.rail_height_mm;
             let arc_rad = arc_deg.to_radians();
             let full_ring = arc_deg >= 355.0;
             control::progress(
@@ -1572,7 +1585,9 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             }
 
             let arc_len_out = r_ext * arc_rad;
-            let n_spans = (arc_len_out / 1000.0).ceil().clamp(2.0, 16.0) as usize;
+            let n_spans = (arc_len_out / sei_p.post_spacing_mm)
+                .ceil()
+                .clamp(2.0, 16.0) as usize;
             let n_brackets = (arc_len_out / 1200.0).ceil().clamp(2.0, 8.0) as usize;
 
             if !preview {
@@ -1583,12 +1598,12 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 for i in 0..post_count {
                     post_angles.push(a_start + arc_deg * (i as f64) / (n_spans as f64));
                 }
-                // 立杆：1 根种子 + 环形阵列（绕筒体轴线，正向）
+                // 立杆：1 根种子 + 环形阵列（绕筒体轴线，正向），管径取 SEI D-CV510901C φ38×2.5
                 let p0b = format!("{bname}_p0");
                 cmd(
                     "solid.cylinder",
                     json!({
-                        "radius": 19.0,
+                        "radius": sei_p.rail_tube_diameter_mm * 0.5,
                         "height": rail_h,
                         "base": pt3_at(x_abs + deck_t - 1.0, post_angles[0], post_r),
                         "axis": [1.0, 0.0, 0.0],
@@ -1764,7 +1779,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
 
             let area_m2 = 0.5 * (r_ext * r_ext - r_in * r_in) * arc_rad * 1e-6;
             let mass_kg = area_m2 * 58.0 + (arc_len_out * 1e-3) * 18.0 + (n_brackets as f64) * 12.0;
-            params.insert("standard".into(), json!("GB 4053.3-2009"));
+            params.insert("standard".into(), json!("GB 4053.3-2009 / SEI D-CV510901C-2024"));
             params.insert("platform_width_mm".into(), json!(width));
             params.insert("platform_arc_deg".into(), json!(arc_deg));
             params.insert(
@@ -1777,24 +1792,26 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             (
                 cname,
                 bname,
-                format!("GB 4053.3 W={width:.0} {arc_deg:.0}° ({area_m2:.2}m²)"),
+                format!("GB 4053.3 / {} W={width:.0} {arc_deg:.0}° ({area_m2:.2}m²)", crate::vcad_platform_data::PLATFORM_STD_CODE),
             )
         }
         "ladder" => {
             if is_head {
                 return Err(invalid("parent_id", "钢直梯仅支持安装在筒节（shell）上"));
             }
+            let sei_l = crate::vcad_platform_data::SEI_LADDER;
+            let sei_c = crate::vcad_platform_data::SEI_CAGE;
             let len = input.ladder_length_mm.unwrap_or(3600.0);
             if !(600.0..=15000.0).contains(&len) {
                 return Err(invalid(
                     "ladder_length_mm",
-                    "GB 4053.1 钢直梯高度需在 600 ~ 15000 mm 之间",
+                    "GB 4053.1 / SEI D-CV510901C 钢直梯高度需在 600 ~ 15000 mm 之间",
                 ));
             }
             let standoff = input.standoff_mm.unwrap_or(200.0).clamp(150.0, 400.0);
             let with_cage = input.with_cage.unwrap_or(len > 3000.0);
-            let half_w = 225.0; // GB 4053.1 梯宽 450 mm
-            let rung_pitch = 300.0;
+            let half_w = sei_l.width_mm * 0.5; // SEI D-CV510901C 梯宽 500 mm（250|250）
+            let rung_pitch = sei_l.rung_spacing_mm;
             let rung_count = (len / rung_pitch).floor().max(2.0) as usize;
             let r_lad = r_out + standoff;
             let tang = [0.0, d[2], -d[1]];
@@ -1833,7 +1850,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 )?;
                 tools.push(rrail);
 
-                // 2. Ø20 踏棍（GB 4053.1，300 mm 步距，全数量）
+                // 2. Ø20 踏棍（GB 4053.1 / SEI D-CV510901C，300 mm 步距，全数量）
                 let render_rungs = rung_count;
                 for i in 0..render_rungs {
                     let xr = x_abs + (i as f64 + 0.5) * len / (render_rungs as f64);
@@ -1841,7 +1858,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     cmd(
                         "solid.cylinder",
                         json!({
-                            "radius": 10.0,
+                            "radius": sei_l.rung_diameter_mm * 0.5,
                             "height": half_w * 2.0,
                             "base": pt_rt(xr, r_lad, -half_w),
                             "axis": tang,
@@ -1873,12 +1890,12 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     }
                 }
 
-                // 4. GB 4053.1 Ø700 安全护笼（自 2100 mm 起至梯顶 +1050 mm）
+                // 4. GB 4053.1 / SEI D-CV510901C Ø700 安全护笼（自 2100 mm 起至梯顶 +1050 mm，箍间距 900 mm）
                 if with_cage && len > 2100.0 {
                     let x_c0 = x_abs + 2100.0;
-                    let x_c1 = x_abs + len + 1050.0;
+                    let x_c1 = x_abs + len + sei_l.handrail_height_mm;
                     let cage_h = (x_c1 - x_c0).max(600.0);
-                    let r_cage = 350.0;
+                    let r_cage = sei_c.depth_mm * 0.5;
                     // 护笼中心与梯子中心重合，Ø700 笼体真正包围梯子，而不是挂在梯子前方。
                     let r_center = r_lad;
                     let hoop_angles: [f64; 7] = [-90.0, -60.0, -30.0, 0.0, 30.0, 60.0, 90.0];
@@ -1902,8 +1919,8 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                         )?;
                         tools.push(vb);
                     }
-                    // 水平护笼圈（每 1200 mm 一道，按实际梯高全数量生成，15 m 梯约 14 道）
-                    let n_hoops = ((cage_h / 1200.0).ceil() as usize + 1).clamp(2, 20);
+                    // 水平护笼圈（按 SEI D-CV510901C 箍间距 900 mm 生成）
+                    let n_hoops = ((cage_h / sei_c.hoop_spacing_mm).ceil() as usize + 1).clamp(2, 24);
                     for h in 0..n_hoops {
                         let xh = x_c0 + cage_h * (h as f64) / ((n_hoops - 1) as f64);
                         for s in 0..(hoop_angles.len() - 1) {
@@ -1956,7 +1973,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             params.insert("with_cage".into(), json!(with_cage));
             params.insert("mass_kg".into(), json!((mass_kg * 10.0).round() / 10.0));
             let cage_tag = if with_cage { " (含Ø700护笼)" } else { "" };
-            (cname, bname, format!("GB 4053.1 L={len:.0}mm{cage_tag}"))
+            (cname, bname, format!("GB 4053.1-2009 L={len:.0}mm{cage_tag}"))
         }
         _ => unreachable!(),
     };

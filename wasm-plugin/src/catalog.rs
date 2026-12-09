@@ -174,18 +174,65 @@ pub struct FlangeDims {
     pub hub_height_mm: f64,
 }
 
-/// 根据法兰标准、压力等级与 DN 查标准法兰尺寸（HG/T 20592-2009 / HG/T 20615-2009）。
+/// 将 `vcad_flange_data::VcadFlangeRec` 转为 `FlangeDims`。
+fn vcad_rec_to_flange_dims(
+    r: &crate::vcad_flange_data::VcadFlangeRec,
+    pipe_od_mm: f64,
+) -> FlangeDims {
+    let bc = r.bolt_circle_mm as f64;
+    let bh = r.bolt_hole_mm as f64;
+    let rf_od = if r.rf_od_mm > 0.0 {
+        r.rf_od_mm as f64
+    } else {
+        (bc - bh - 8.0).max(pipe_od_mm + 16.0)
+    };
+    let hub_od = if r.hub_od_mm > 0.0 {
+        r.hub_od_mm as f64
+    } else {
+        pipe_od_mm
+    };
+    FlangeDims {
+        od_mm: r.od_mm as f64,
+        thickness_mm: r.thickness_mm as f64,
+        rf_od_mm: rf_od,
+        rf_height_mm: r.rf_height_mm as f64,
+        bolt_circle_mm: bc,
+        bolt_hole_mm: bh,
+        bolt_count: r.bolt_count as u32,
+        hub_od_mm: hub_od,
+        hub_height_mm: r.hub_height_mm as f64,
+    }
+}
+
+/// 根据法兰标准、压力等级与 DN 查标准法兰尺寸（HG/T 20592/20615/20623A/20623B-2009 / GB/T 9124 / ASME B16.47）。
 pub fn flange_dims(standard: &str, rating: &str, dn: f64, pipe_od_mm: f64) -> FlangeDims {
     let std_u = standard.to_ascii_uppercase();
     let rat_u = rating.to_ascii_uppercase().replace(' ', "");
     let is_class = std_u.contains("20615")
+        || std_u.contains("20623")
         || std_u.contains("9124.2")
         || std_u.contains("B16")
         || std_u.contains("ASME")
         || rat_u.contains("CLASS")
         || rat_u.contains("CL");
 
-    // 优先命中高压扩展表（HG/T 20592 PN100/PN160 与 HG/T 20615 Class 900/2500）
+    // 显式指定 HG/T 20623A / 20623B 大直径管法兰（DN650~1500）时直接查 VcAD 官方表
+    if std_u.contains("20623") {
+        if let Some((rat_x10, _)) = crate::vcad_flange_data::parse_rating_x10(rating) {
+            if let Some(std_code) = crate::vcad_flange_data::parse_std_code(standard, true, dn) {
+                if let Some(r) = crate::vcad_flange_data::lookup(
+                    std_code,
+                    crate::vcad_flange_data::FTYPE_WN,
+                    rat_x10,
+                    dn.round().clamp(1.0, u16::MAX as f64) as u16,
+                ) {
+                    return vcad_rec_to_flange_dims(r, pipe_od_mm);
+                }
+            }
+        }
+    }
+
+    // 优先命中高压扩展表（HG/T 20592 PN100/PN160 与 HG/T 20615 Class 900/2500；GB/T 9124.2 / ASME B16.47 保持英寸换算表）
     let hp_hit = if is_class {
         let cls = parse_rating_num(rating);
         if cls == 900 || cls == 2500 {
@@ -745,6 +792,30 @@ pub fn flange_dims(standard: &str, rating: &str, dn: f64, pipe_od_mm: f64) -> Fl
             hub_height_mm: hub_h,
         }
     } else {
+        // 本地精简表未命中时（如 DN900~DN2000、PN2.5、HG/T 20623A/B 等）查 VcAD 完整国标表
+        if let Some((rat_x10, rat_is_class)) = crate::vcad_flange_data::parse_rating_x10(rating) {
+            if let Some(std_code) =
+                crate::vcad_flange_data::parse_std_code(standard, is_class || rat_is_class, dn)
+            {
+                let dn_u16 = dn.round().clamp(1.0, u16::MAX as f64) as u16;
+                if let Some(r) = crate::vcad_flange_data::lookup(
+                    std_code,
+                    crate::vcad_flange_data::FTYPE_WN,
+                    rat_x10,
+                    dn_u16,
+                )
+                .or_else(|| {
+                    crate::vcad_flange_data::lookup(
+                        std_code,
+                        crate::vcad_flange_data::FTYPE_PL,
+                        rat_x10,
+                        dn_u16,
+                    )
+                }) {
+                    return vcad_rec_to_flange_dims(r, pipe_od_mm);
+                }
+            }
+        }
         let od = (pipe_od_mm + (pipe_od_mm * 0.25).clamp(70.0, 220.0)).round();
         let thk = (16.0 + dn * 0.04).clamp(16.0, 60.0).round();
         let bc = (pipe_od_mm + od) * 0.5;
@@ -823,11 +894,9 @@ pub fn validate_pipe_flange_combo(
     Ok(())
 }
 
-/// 按法兰型式（WN/SO/PL/SW/BL）返回独立厚度与颈高尺寸：
-/// - `PL`（板式平焊）：无锥颈（`hub_height_mm = 0`），DN≥250 按 HG/T 20592 表 8.2.1 略增板厚；
-/// - `SO`（带颈平焊）：短颈（约 WN 颈高 58%，12~52 mm）；
-/// - `SW`（承插焊，≤DN80）：紧凑承插颈（约 65%，14~32 mm）；
-/// - `WN` / `BL`：全高标准对焊颈。
+/// 按法兰型式（WN/SO/PL/SW/IF/Th/LFSE/PJ-SE/BL/LWN）返回精确国标尺寸：
+/// 优先 O(log n) 查 VcAD 官方 1,866 行全量国标表（HG/T 20592 / 20615 / 20623A / 20623B-2009），
+/// 仅在非标准 DN 或未覆盖组合时回退到 `flange_dims` 经验换算。
 pub fn flange_dims_by_type(
     standard: &str,
     flange_type: &str,
@@ -835,12 +904,38 @@ pub fn flange_dims_by_type(
     dn: f64,
     pipe_od_mm: f64,
 ) -> FlangeDims {
+    let std_u = standard.to_ascii_uppercase();
+    let is_b1647_only =
+        (std_u.contains("9124.2") || std_u.contains("B16.47")) && !std_u.contains("20623");
+    if let (Some((rat_x10, rat_is_class)), Some(ftype_code)) = (
+        crate::vcad_flange_data::parse_rating_x10(rating),
+        crate::vcad_flange_data::parse_ftype_code(flange_type),
+    ) {
+        let is_class = rat_is_class
+            || std_u.contains("20615")
+            || std_u.contains("20623")
+            || std_u.contains("9124.2")
+            || std_u.contains("B16")
+            || std_u.contains("ASME");
+        if !(is_b1647_only && dn > 600.5 && ftype_code == crate::vcad_flange_data::FTYPE_WN) {
+            if let Some(std_code) =
+                crate::vcad_flange_data::parse_std_code(standard, is_class, dn)
+            {
+                let dn_u16 = dn.round().clamp(1.0, u16::MAX as f64) as u16;
+                if let Some(rec) =
+                    crate::vcad_flange_data::lookup(std_code, ftype_code, rat_x10, dn_u16)
+                {
+                    return vcad_rec_to_flange_dims(rec, pipe_od_mm);
+                }
+            }
+        }
+    }
     let mut d = flange_dims(standard, rating, dn, pipe_od_mm);
     match flange_type.trim().to_ascii_uppercase().as_str() {
-        "PL" => {
+        "PL" | "BL" => {
             d.hub_height_mm = 0.0;
             d.hub_od_mm = pipe_od_mm;
-            if dn >= 250.0 {
+            if flange_type.trim().eq_ignore_ascii_case("PL") && dn >= 250.0 {
                 d.thickness_mm = (d.thickness_mm + if dn >= 500.0 { 4.0 } else { 2.0 }).round();
             }
         }
@@ -4450,9 +4545,50 @@ pub fn lookup(params: &Value) -> Result<Value, PluginError> {
                 "record": rec,
             }))
         }
+        "flange" => {
+            let std = lookup_text(params, "standard", "HG/T 20592-2009");
+            let ftype = lookup_text(params, "flange_type", "WN");
+            let rating = lookup_text(params, "rating", "PN16");
+            let dn = num("dn", 100.0);
+            let pod = pipe_od(dn, "A").unwrap_or(dn + 14.0);
+            let dims = flange_dims_by_type(std, ftype, rating, dn, pod);
+            let mass_kg = crate::vcad_flange_data::parse_rating_x10(rating)
+                .and_then(|(rat_x10, rat_is_class)| {
+                    let fcode = crate::vcad_flange_data::parse_ftype_code(ftype)?;
+                    let is_cls = rat_is_class
+                        || std.to_ascii_uppercase().contains("20615")
+                        || std.to_ascii_uppercase().contains("20623");
+                    let scode = crate::vcad_flange_data::parse_std_code(std, is_cls, dn)?;
+                    crate::vcad_flange_data::lookup(
+                        scode,
+                        fcode,
+                        rat_x10,
+                        dn.round().clamp(1.0, u16::MAX as f64) as u16,
+                    )
+                })
+                .map(|r| r.mass_kg as f64);
+            Ok(json!({
+                "ok": true,
+                "kind": "flange",
+                "standard": std,
+                "flange_type": ftype,
+                "rating": rating,
+                "dn": dn,
+                "od_mm": dims.od_mm,
+                "thickness_mm": dims.thickness_mm,
+                "rf_od_mm": dims.rf_od_mm,
+                "rf_height_mm": dims.rf_height_mm,
+                "bolt_circle_mm": dims.bolt_circle_mm,
+                "bolt_hole_mm": dims.bolt_hole_mm,
+                "bolt_count": dims.bolt_count,
+                "hub_od_mm": dims.hub_od_mm,
+                "hub_height_mm": dims.hub_height_mm,
+                "mass_kg": mass_kg,
+            }))
+        }
         other => Err(crate::error::invalid(
             "kind",
-            format!("不支持的查询类型 {other}（支持 hx_tube / elbow / safety_valve / rupture_disc / breather_arrestor / material / rigid_ring / handhole / ax_lug / pwht / skirt_chair / groove）"),
+            format!("不支持的查询类型 {other}（支持 flange / hx_tube / elbow / safety_valve / rupture_disc / breather_arrestor / material / rigid_ring / handhole / ax_lug / pwht / skirt_chair / groove）"),
         )),
     }
 }
@@ -4547,5 +4683,31 @@ mod lookup_tests {
         assert!(so.hub_height_mm > 0.0 && so.hub_height_mm < wn.hub_height_mm);
         assert!(validate_pipe_flange_combo("HG/T 20592-2009", "SW", "PN40", 100.0).is_err());
         assert!(validate_pipe_flange_combo("HG/T 20592-2009", "SW", "PN40", 50.0).is_ok());
+    }
+
+    #[test]
+    fn vcad_flange_tables_cover_all_types_and_large_diameters() {
+        let pl300 = flange_dims_by_type("HG/T 20592-2009", "PL", "PN16", 300.0, 323.9);
+        let so300 = flange_dims_by_type("HG/T 20592-2009", "SO", "PN16", 300.0, 323.9);
+        let wn300 = flange_dims_by_type("HG/T 20592-2009", "WN", "PN16", 300.0, 323.9);
+        assert_eq!((pl300.thickness_mm, pl300.hub_height_mm), (32.0, 0.0));
+        assert_eq!((so300.thickness_mm, so300.hub_height_mm, so300.hub_od_mm), (28.0, 18.0, 350.0));
+        assert_eq!((wn300.thickness_mm, wn300.hub_height_mm, wn300.hub_od_mm), (28.0, 50.0, 344.0));
+
+        let pl_pn6 = flange_dims_by_type("HG/T 20592-2009", "PL", "PN6", 100.0, 114.3);
+        let so_pn6 = flange_dims_by_type("HG/T 20592-2009", "SO", "PN6", 100.0, 114.3);
+        assert_eq!((pl_pn6.thickness_mm, pl_pn6.hub_height_mm), (18.0, 0.0));
+        assert_eq!((so_pn6.thickness_mm, so_pn6.hub_height_mm), (16.0, 24.0));
+
+        let lwn = flange_dims_by_type("HG/T 20615-2009", "LWN", "Class 300", 100.0, 114.3);
+        assert_eq!(lwn.od_mm, 255.0);
+        assert!(lwn.hub_height_mm > 150.0);
+        let bl = flange_dims_by_type("HG/T 20615-2009", "BL", "Class 300", 100.0, 114.3);
+        assert_eq!((bl.od_mm, bl.hub_height_mm), (255.0, 0.0));
+
+        let f20623b = flange_dims("HG/T 20623B-2009", "Class 150", 650.0, 660.4);
+        assert_eq!((f20623b.od_mm, f20623b.bolt_count), (785.0, 36));
+        let dn2000 = flange_dims("HG/T 20592-2009", "PN16", 2000.0, 2020.0);
+        assert_eq!((dn2000.od_mm, dn2000.bolt_count), (2345.0, 48));
     }
 }

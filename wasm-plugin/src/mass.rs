@@ -302,6 +302,9 @@ pub fn attachment_mass_kg(att: &Attachment) -> f64 {
             0.75 * PI * (d_pad * 0.5).powi(2) * t_pad * 1e-9 * rho
         }
         "saddle" => {
+            if let Some(w) = att.params.get("geometry_mass_kg").and_then(|v| v.as_f64()) {
+                return w;
+            }
             let width = att
                 .params
                 .get("saddle_width_mm")

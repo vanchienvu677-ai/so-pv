@@ -160,7 +160,7 @@ pub fn attachment_target(
     origin: &[f64; 3],
 ) -> Option<f64> {
     if orientation.eq_ignore_ascii_case("vertical") {
-        attachment_z(a, origin[2])
+        attachment_z(a, origin[2]).or_else(|| attachment_x(a, slots))
     } else {
         attachment_x(a, slots)
     }

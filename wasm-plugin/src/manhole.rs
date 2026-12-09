@@ -49,26 +49,104 @@ struct ManholeInput {
     if_revision: Option<u64>,
 }
 
-/// 生成垂直于 axis 的正交基 (u, v)。
+/// 生成垂直于 axis 的正交基 (u, v)，其中 u 取水平切向。
+/// 这样人孔在卧式容器侧壁时，铰链/把手落在水平方向，销轴不会跑到正下方。
 fn ortho_basis(axis: [f64; 3]) -> ([f64; 3], [f64; 3]) {
-    let ref_v = if axis[0].abs() < 0.9 {
+    let horiz = if axis[0].abs() < 0.9 {
         [1.0, 0.0, 0.0]
     } else {
         [0.0, 1.0, 0.0]
     };
-    let u = [
-        axis[1] * ref_v[2] - axis[2] * ref_v[1],
-        axis[2] * ref_v[0] - axis[0] * ref_v[2],
-        axis[0] * ref_v[1] - axis[1] * ref_v[0],
+    let dot = axis[0] * horiz[0] + axis[1] * horiz[1] + axis[2] * horiz[2];
+    let mut u = [
+        horiz[0] - axis[0] * dot,
+        horiz[1] - axis[1] * dot,
+        horiz[2] - axis[2] * dot,
     ];
     let ul = (u[0] * u[0] + u[1] * u[1] + u[2] * u[2]).sqrt().max(1e-9);
-    let u = [u[0] / ul, u[1] / ul, u[2] / ul];
+    u = [u[0] / ul, u[1] / ul, u[2] / ul];
     let v = [
         axis[1] * u[2] - axis[2] * u[1],
         axis[2] * u[0] - axis[0] * u[2],
         axis[0] * u[1] - axis[1] * u[0],
     ];
     (u, v)
+}
+
+/// 在 (u, axis) 平面内加一块带销孔的耳板，厚度沿 v 方向。
+#[allow(clippy::too_many_arguments)]
+fn add_hinge_lug(
+    body: &str,
+    name: &str,
+    base: [f64; 3],
+    u: [f64; 3],
+    v: [f64; 3],
+    axis: [f64; 3],
+    x0: f64,
+    x1: f64,
+    y0: f64,
+    y1: f64,
+    v_center: f64,
+    thickness: f64,
+    pin_u: f64,
+    pin_y: f64,
+    pin_r: f64,
+) -> Result<(), PluginError> {
+    let origin = [
+        base[0] + v[0] * v_center,
+        base[1] + v[1] * v_center,
+        base[2] + v[2] * v_center,
+    ];
+    cmd(
+        "sketch.create",
+        json!({
+            "plane": {
+                "origin": origin,
+                "x_dir": u,
+                "y_dir": axis,
+            },
+            "name": name,
+        }),
+    )?;
+    cmd(
+        "sketch.line",
+        json!({
+            "points": [[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
+            "closed": true,
+        }),
+    )?;
+    cmd(
+        "solid.extrude",
+        json!({
+            "sketch": name,
+            "distance": thickness,
+            "start_offset": -thickness / 2.0,
+            "direction": "positive",
+            "operation": "join",
+            "targets": [body],
+        }),
+    )?;
+    let hole = [
+        base[0] + u[0] * pin_u + axis[0] * pin_y + v[0] * v_center,
+        base[1] + u[1] * pin_u + axis[1] * pin_y + v[1] * v_center,
+        base[2] + u[2] * pin_u + axis[2] * pin_y + v[2] * v_center,
+    ];
+    cmd(
+        "solid.cylinder",
+        json!({
+            "radius": pin_r,
+            "height": thickness + 20.0,
+            "base": [
+                hole[0] - v[0] * (thickness / 2.0 + 10.0),
+                hole[1] - v[1] * (thickness / 2.0 + 10.0),
+                hole[2] - v[2] * (thickness / 2.0 + 10.0),
+            ],
+            "axis": v,
+            "operation": "cut",
+            "targets": [body],
+        }),
+    )?;
+    Ok(())
 }
 
 pub fn insert(raw: &Value) -> Result<Value, PluginError> {
@@ -493,7 +571,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 neck_h - 10.0,
                 hole_h,
                 mdims.bolt_count,
-                false,
+                true,
             )?;
 
             // 首颗种子紧固件（下螺母 + 上螺母 + 螺柱直接 join 到 body，再一次圆形阵列）
@@ -502,11 +580,18 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             let stud_start = neck_h - (stud_len - stack_h) * 0.5;
             let nut_h = (mdims.bolt_dia_mm * 0.8).clamp(16.0, 36.0);
             let nut_r = mdims.bolt_dia_mm * 0.85;
+            // 首颗种子紧固件与螺栓孔同相位：跨中心线布置时首孔在 π/n。
+            let th0 = std::f64::consts::PI / (mdims.bolt_count as f64);
+            let ru = [
+                th0.cos() * u[0] + th0.sin() * v[0],
+                th0.cos() * u[1] + th0.sin() * v[1],
+                th0.cos() * u[2] + th0.sin() * v[2],
+            ];
             let pt_seed = |dist: f64| {
                 [
-                    base_pt[0] + axis[0] * dist + r_bc * u[0],
-                    base_pt[1] + axis[1] * dist + r_bc * u[1],
-                    base_pt[2] + axis[2] * dist + r_bc * u[2],
+                    base_pt[0] + axis[0] * dist + r_bc * ru[0],
+                    base_pt[1] + axis[1] * dist + r_bc * ru[1],
+                    base_pt[2] + axis[2] * dist + r_bc * ru[2],
                 ]
             };
             let bn_seed = format!("{body}_bnut0");
@@ -573,275 +658,255 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             }
         }
 
-        // 5) 附属件：吊盖人孔（HG/T 21521/21523 吊柱+套筒+悬臂+吊环）或回转盖人孔（HG/T 21516/21518 把手+轴耳+轴销）
-        if with_davit {
-            let cover_top = cover_z + mdims.cover_thk_mm;
-            let mut anc_tools: Vec<String> = Vec::new();
+        // 5) 附属件：回转盖用人孔铰链耳板+销轴+提升臂；吊盖人孔用世界竖直吊柱+悬臂+吊环。
+        {
+            let flange_od = mdims.flange_od_mm;
+            let cover_od = mdims.flange_od_mm;
+            let flange_thk = mdims.flange_thk_mm;
+            let cover_thk = mdims.cover_thk_mm;
+            let is_davit_hang = mdims.is_davit_hang;
+            let pin_r = (mdims.hinge_pin_d_mm * 0.5).max(6.0);
+            let hinge_u = mdims.hinge_a_mm.max(flange_od / 2.0 + 35.0);
+            let cover_mid = cover_z + cover_thk / 2.0;
+            let cover_world_z = base_pt[2] + axis[2] * cover_mid;
+            let lug_t = (flange_thk * 0.45).clamp(10.0, 18.0);
+            let cover_lug_t = (cover_thk * 0.5).clamp(12.0, 22.0);
+            let lug_out = hinge_u + pin_r + 18.0;
+            let v_gap = 1.0;
+            let v_off = cover_lug_t / 2.0 + lug_t / 2.0 + v_gap;
 
-            if mdims.is_davit_hang {
-                // 侧套筒（长度 hinge_span_l_mm = 200/130，位于 +u * hinge_a_mm）
-                let sleeve_h = mdims.hinge_span_l_mm.max(120.0);
-                let sleeve_z0 = (neck_h + mdims.flange_thk_mm - sleeve_h * 0.5).max(0.0);
-                let sleeve_b = [
-                    base_pt[0] + axis[0] * sleeve_z0 + u[0] * mdims.hinge_a_mm,
-                    base_pt[1] + axis[1] * sleeve_z0 + u[1] * mdims.hinge_a_mm,
-                    base_pt[2] + axis[2] * sleeve_z0 + u[2] * mdims.hinge_a_mm,
+            // 法兰侧双耳板 + 盖板单耳板，三块板共用一根沿 v 的销轴。
+            add_hinge_lug(
+                &body,
+                &format!("{body}_hinge_f0"),
+                base_pt, u, v, axis,
+                flange_od / 2.0 - 25.0,
+                lug_out,
+                neck_h + flange_thk / 2.0 - 18.0,
+                cover_mid + 22.0,
+                -v_off,
+                lug_t,
+                hinge_u,
+                cover_mid,
+                pin_r + 0.6,
+            )?;
+            add_hinge_lug(
+                &body,
+                &format!("{body}_hinge_f1"),
+                base_pt, u, v, axis,
+                flange_od / 2.0 - 25.0,
+                lug_out,
+                neck_h + flange_thk / 2.0 - 18.0,
+                cover_mid + 22.0,
+                v_off,
+                lug_t,
+                hinge_u,
+                cover_mid,
+                pin_r + 0.6,
+            )?;
+            add_hinge_lug(
+                &body,
+                &format!("{body}_hinge_c"),
+                base_pt, u, v, axis,
+                cover_od / 2.0 - 18.0,
+                lug_out,
+                cover_mid - 30.0,
+                cover_mid + 30.0,
+                0.0,
+                cover_lug_t,
+                hinge_u,
+                cover_mid,
+                pin_r + 0.6,
+            )?;
+
+            let pin_len = 2.0 * (v_off + lug_t / 2.0) + 3.0;
+            let pin_pt = [
+                base_pt[0] + u[0] * hinge_u + axis[0] * cover_mid,
+                base_pt[1] + u[1] * hinge_u + axis[1] * cover_mid,
+                base_pt[2] + u[2] * hinge_u + axis[2] * cover_mid,
+            ];
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": pin_r,
+                    "height": pin_len + 4.0,
+                    "base": [
+                        pin_pt[0] - v[0] * (pin_len / 2.0 + 2.0),
+                        pin_pt[1] - v[1] * (pin_len / 2.0 + 2.0),
+                        pin_pt[2] - v[2] * (pin_len / 2.0 + 2.0),
+                    ],
+                    "axis": v,
+                    "operation": "join",
+                    "targets": [body],
+                }),
+            )?;
+
+            // 盖板把手：支腿沿盖板法向，横杆沿 v；保留标准 U 形。
+            let handle_b = mdims.handle_b_mm.max(120.0);
+            let handle_r = (cover_od / 2.0 * 0.62).max(0.0);
+            let handle_h = (cover_thk * 0.9).max(45.0);
+            let leg_r = 8.0;
+            let handle_base = [
+                base_pt[0] - u[0] * handle_r + axis[0] * cover_z,
+                base_pt[1] - u[1] * handle_r + axis[1] * cover_z,
+                base_pt[2] - u[2] * handle_r + axis[2] * cover_z,
+            ];
+            let mut handle_tools = Vec::new();
+            for (j, vv) in [-handle_b / 2.0, handle_b / 2.0].iter().enumerate() {
+                let p = [
+                    handle_base[0] + v[0] * vv,
+                    handle_base[1] + v[1] * vv,
+                    handle_base[2] + v[2] * vv,
                 ];
-                let sleeve_name = format!("{body}_sleeve");
+                let nm = format!("{body}_grip{j}");
                 cmd(
                     "solid.cylinder",
                     json!({
-                        "radius": mdims.hinge_pin_d_mm * 0.72,
-                        "height": sleeve_h,
-                        "base": sleeve_b,
+                        "radius": leg_r,
+                        "height": handle_h,
+                        "base": p,
                         "axis": axis,
                         "operation": "new",
-                        "body_name": sleeve_name,
+                        "body_name": nm,
                     }),
                 )?;
-                anc_tools.push(sleeve_name);
-
-                // 吊柱立杆（直径 d0，顶高 cover_top + davit_h3_mm * 0.35）
-                let post_top = cover_top + (mdims.davit_h3_mm * 0.35).clamp(110.0, 260.0);
-                let post_h = (post_top - sleeve_z0).max(160.0);
-                let post_name = format!("{body}_davit_post");
-                cmd(
-                    "solid.cylinder",
-                    json!({
-                        "radius": mdims.hinge_pin_d_mm * 0.5,
-                        "height": post_h,
-                        "base": sleeve_b,
-                        "axis": axis,
-                        "operation": "new",
-                        "body_name": post_name,
-                    }),
-                )?;
-                anc_tools.push(post_name);
-
-                // 悬臂横杆（沿 -u 从吊柱顶伸至盖板中心）
-                let arm_b = [
-                    base_pt[0] + axis[0] * post_top + u[0] * mdims.hinge_a_mm,
-                    base_pt[1] + axis[1] * post_top + u[1] * mdims.hinge_a_mm,
-                    base_pt[2] + axis[2] * post_top + u[2] * mdims.hinge_a_mm,
-                ];
-                let arm_name = format!("{body}_davit_arm");
-                cmd(
-                    "solid.cylinder",
-                    json!({
-                        "radius": mdims.hinge_pin_d_mm * 0.45,
-                        "height": mdims.hinge_a_mm,
-                        "base": arm_b,
-                        "axis": [-u[0], -u[1], -u[2]],
-                        "operation": "new",
-                        "body_name": arm_name,
-                    }),
-                )?;
-                anc_tools.push(arm_name);
-
-                // 盖板中心吊环拉杆（连接盖板中心与悬臂端）
-                let eye_h = (post_top - cover_top + 10.0).max(60.0);
-                let eye_b = [
-                    base_pt[0] + axis[0] * (cover_top - 2.0),
-                    base_pt[1] + axis[1] * (cover_top - 2.0),
-                    base_pt[2] + axis[2] * (cover_top - 2.0),
-                ];
-                let eye_name = format!("{body}_lift_eye");
-                cmd(
-                    "solid.cylinder",
-                    json!({
-                        "radius": 16.0,
-                        "height": eye_h,
-                        "base": eye_b,
-                        "axis": axis,
-                        "operation": "new",
-                        "body_name": eye_name,
-                    }),
-                )?;
-                anc_tools.push(eye_name);
-
-                // HG/T 21521 垂直吊盖双操作把手（handle_b_mm = 300/400）
-                if mdims.handle_b_mm > 1.0 {
-                    let half_b = mdims.handle_b_mm * 0.5;
-                    for (h_idx, sgn_v) in [-half_b, half_b].iter().enumerate() {
-                        for (l_idx, off_u) in [-75.0_f64, 75.0_f64].iter().enumerate() {
-                            let leg_b = [
-                                base_pt[0]
-                                    + axis[0] * (cover_top - 1.0)
-                                    + u[0] * *off_u
-                                    + v[0] * *sgn_v,
-                                base_pt[1]
-                                    + axis[1] * (cover_top - 1.0)
-                                    + u[1] * *off_u
-                                    + v[1] * *sgn_v,
-                                base_pt[2]
-                                    + axis[2] * (cover_top - 1.0)
-                                    + u[2] * *off_u
-                                    + v[2] * *sgn_v,
-                            ];
-                            let lname = format!("{body}_vhl_{h_idx}_{l_idx}");
-                            cmd(
-                                "solid.cylinder",
-                                json!({
-                                    "radius": 9.0,
-                                    "height": 56.0,
-                                    "base": leg_b,
-                                    "axis": axis,
-                                    "operation": "new",
-                                    "body_name": lname,
-                                }),
-                            )?;
-                            anc_tools.push(lname);
-                        }
-                        let bar_b = [
-                            base_pt[0] + axis[0] * (cover_top + 55.0) - u[0] * 75.0 + v[0] * *sgn_v,
-                            base_pt[1] + axis[1] * (cover_top + 55.0) - u[1] * 75.0 + v[1] * *sgn_v,
-                            base_pt[2] + axis[2] * (cover_top + 55.0) - u[2] * 75.0 + v[2] * *sgn_v,
-                        ];
-                        let bname = format!("{body}_vhb_{h_idx}");
-                        cmd(
-                            "solid.cylinder",
-                            json!({
-                                "radius": 9.0,
-                                "height": 150.0,
-                                "base": bar_b,
-                                "axis": u,
-                                "operation": "new",
-                                "body_name": bname,
-                            }),
-                        )?;
-                        anc_tools.push(bname);
-                    }
-                }
-            } else {
-                let handle_h = 55.0;
-                let handle_r = 9.0;
-
-                // 把手（两根竖杆 + 横杆，位于 -u * handle_b_mm）
-                for (idx, sgn_v) in [-75.0_f64, 75.0_f64].iter().enumerate() {
-                    let leg_b = [
-                        base_pt[0] + axis[0] * (cover_top - 1.0) - u[0] * mdims.handle_b_mm
-                            + v[0] * *sgn_v,
-                        base_pt[1] + axis[1] * (cover_top - 1.0) - u[1] * mdims.handle_b_mm
-                            + v[1] * *sgn_v,
-                        base_pt[2] + axis[2] * (cover_top - 1.0) - u[2] * mdims.handle_b_mm
-                            + v[2] * *sgn_v,
-                    ];
-                    let leg_name = format!("{body}_hleg_{idx}");
-                    cmd(
-                        "solid.cylinder",
-                        json!({
-                            "radius": handle_r,
-                            "height": handle_h + 1.0,
-                            "base": leg_b,
-                            "axis": axis,
-                            "operation": "new",
-                            "body_name": leg_name,
-                        }),
-                    )?;
-                    anc_tools.push(leg_name);
-                }
-                let bar_b = [
-                    base_pt[0] + axis[0] * (cover_top + handle_h)
-                        - u[0] * mdims.handle_b_mm
-                        - v[0] * 75.0,
-                    base_pt[1] + axis[1] * (cover_top + handle_h)
-                        - u[1] * mdims.handle_b_mm
-                        - v[1] * 75.0,
-                    base_pt[2] + axis[2] * (cover_top + handle_h)
-                        - u[2] * mdims.handle_b_mm
-                        - v[2] * 75.0,
-                ];
-                let bar_name = format!("{body}_hbar");
-                cmd(
-                    "solid.cylinder",
-                    json!({
-                        "radius": handle_r,
-                        "height": 150.0,
-                        "base": bar_b,
-                        "axis": v,
-                        "operation": "new",
-                        "body_name": bar_name,
-                    }),
-                )?;
-                anc_tools.push(bar_name);
-
-                // 轴销（位于 +u * hinge_a_mm，中心高与垫片平齐，沿 v 向贯穿 L）
-                let pin_z = neck_h + mdims.flange_thk_mm + gasket_h * 0.5;
-                let pin_len = mdims.hinge_span_l_mm + 90.0;
-                let pin_b = [
-                    base_pt[0] + axis[0] * pin_z + u[0] * mdims.hinge_a_mm - v[0] * (pin_len * 0.5),
-                    base_pt[1] + axis[1] * pin_z + u[1] * mdims.hinge_a_mm - v[1] * (pin_len * 0.5),
-                    base_pt[2] + axis[2] * pin_z + u[2] * mdims.hinge_a_mm - v[2] * (pin_len * 0.5),
-                ];
-                let pin_name = format!("{body}_pin");
-                cmd(
-                    "solid.cylinder",
-                    json!({
-                        "radius": mdims.hinge_pin_d_mm * 0.5,
-                        "height": pin_len,
-                        "base": pin_b,
-                        "axis": v,
-                        "operation": "new",
-                        "body_name": pin_name,
-                    }),
-                )?;
-                anc_tools.push(pin_name);
-
-                // 法兰轴耳 ×2（±v * L/2）与盖轴耳 ×2（±v * (L/2 + 24)）
-                let lug_r_start = (mdims.flange_od_mm * 0.5 - 25.0).max(0.0);
-                let lug_len = (mdims.hinge_a_mm - lug_r_start + 12.0).max(40.0);
-                for (idx, (v_off, z_off)) in [
-                    (
-                        -mdims.hinge_span_l_mm * 0.5,
-                        neck_h + mdims.flange_thk_mm * 0.5,
-                    ),
-                    (
-                        mdims.hinge_span_l_mm * 0.5,
-                        neck_h + mdims.flange_thk_mm * 0.5,
-                    ),
-                    (
-                        -(mdims.hinge_span_l_mm * 0.5 + 24.0),
-                        cover_z + mdims.cover_thk_mm * 0.5,
-                    ),
-                    (
-                        mdims.hinge_span_l_mm * 0.5 + 24.0,
-                        cover_z + mdims.cover_thk_mm * 0.5,
-                    ),
-                ]
-                .iter()
-                .enumerate()
-                {
-                    let ear_b = [
-                        base_pt[0] + axis[0] * *z_off + u[0] * lug_r_start + v[0] * *v_off,
-                        base_pt[1] + axis[1] * *z_off + u[1] * lug_r_start + v[1] * *v_off,
-                        base_pt[2] + axis[2] * *z_off + u[2] * lug_r_start + v[2] * *v_off,
-                    ];
-                    let ear_name = format!("{body}_ear_{idx}");
-                    cmd(
-                        "solid.cylinder",
-                        json!({
-                            "radius": mdims.hinge_pin_d_mm * 0.85,
-                            "height": lug_len,
-                            "base": ear_b,
-                            "axis": u,
-                            "operation": "new",
-                            "body_name": ear_name,
-                        }),
-                    )?;
-                    anc_tools.push(ear_name);
-                }
+                handle_tools.push(nm);
             }
-
+            let cross_p = [
+                handle_base[0] + axis[0] * handle_h,
+                handle_base[1] + axis[1] * handle_h,
+                handle_base[2] + axis[2] * handle_h,
+            ];
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": leg_r,
+                    "height": handle_b,
+                    "base": [
+                        cross_p[0] - v[0] * handle_b / 2.0,
+                        cross_p[1] - v[1] * handle_b / 2.0,
+                        cross_p[2] - v[2] * handle_b / 2.0,
+                    ],
+                    "axis": v,
+                    "operation": "new",
+                    "body_name": format!("{body}_gripbar"),
+                }),
+            )?;
+            handle_tools.push(format!("{body}_gripbar"));
             cmd(
                 "solid.combine",
                 json!({
                     "target": body,
-                    "tools": anc_tools,
+                    "tools": handle_tools,
                     "operation": "join",
                     "touching": "one_body",
                     "keep_tools": false,
                 }),
             )?;
+
+            if is_davit_hang {
+                // 吊盖：吊柱在世界 Z 方向竖直，不能沿人孔轴线横躺。
+                let davit_h = if mdims.davit_h3_mm > 10.0 {
+                    mdims.davit_h3_mm
+                } else {
+                    (cover_od * 0.9).max(350.0)
+                };
+                let post_r = (mdims.hinge_pin_d_mm * 0.75).max(10.0);
+                let post_pt = [
+                    base_pt[0] + u[0] * hinge_u,
+                    base_pt[1] + u[1] * hinge_u,
+                    base_pt[2] + u[2] * hinge_u,
+                ];
+                let post_top_z = cover_world_z + davit_h;
+                let post_h = (post_top_z - post_pt[2]).max(120.0);
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": post_r,
+                        "height": post_h,
+                        "base": post_pt,
+                        "axis": [0.0, 0.0, 1.0],
+                        "operation": "join",
+                        "targets": [body],
+                    }),
+                )?;
+                let arm_z = post_pt[2] + post_h;
+                let arm_base = [
+                    base_pt[0] + u[0] * hinge_u,
+                    base_pt[1] + u[1] * hinge_u,
+                    arm_z,
+                ];
+                let arm_r = (post_r * 0.8).max(8.0);
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": arm_r,
+                        "height": hinge_u,
+                        "base": arm_base,
+                        "axis": [-u[0], -u[1], -u[2]],
+                        "operation": "join",
+                        "targets": [body],
+                    }),
+                )?;
+                let eye_base = [
+                    base_pt[0] + axis[0] * (cover_z + cover_thk),
+                    base_pt[1] + axis[1] * (cover_z + cover_thk),
+                    base_pt[2] + axis[2] * (cover_z + cover_thk),
+                ];
+                let eye_h = (arm_z - eye_base[2]).max(40.0);
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": (arm_r * 0.65).max(6.0),
+                        "height": eye_h,
+                        "base": eye_base,
+                        "axis": [0.0, 0.0, 1.0],
+                        "operation": "join",
+                        "targets": [body],
+                    }),
+                )?;
+            } else {
+                // 回转盖：提升臂位于盖板外侧平面内，从铰链销跨到盖板中心，端部带提升眼。
+                // 不能直接用世界 Z 作“高度”：侧向人孔轴为 Y 时会把臂埋进颈口。
+                let arm_plane = [
+                    base_pt[0] + axis[0] * (cover_z + cover_thk + 28.0),
+                    base_pt[1] + axis[1] * (cover_z + cover_thk + 28.0),
+                    base_pt[2] + axis[2] * (cover_z + cover_thk + 28.0),
+                ];
+                let arm_base = [
+                    arm_plane[0] + u[0] * hinge_u,
+                    arm_plane[1] + u[1] * hinge_u,
+                    arm_plane[2] + u[2] * hinge_u,
+                ];
+                let arm_r = (pin_r * 0.75).max(8.0);
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": arm_r,
+                        "height": hinge_u,
+                        "base": arm_base,
+                        "axis": [-u[0], -u[1], -u[2]],
+                        "operation": "join",
+                        "targets": [body],
+                    }),
+                )?;
+                let eye_base = [
+                    base_pt[0] + axis[0] * (cover_z + cover_thk),
+                    base_pt[1] + axis[1] * (cover_z + cover_thk),
+                    base_pt[2] + axis[2] * (cover_z + cover_thk),
+                ];
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": (arm_r * 0.65).max(6.0),
+                        "height": 28.0,
+                        "base": eye_base,
+                        "axis": axis,
+                        "operation": "join",
+                        "targets": [body],
+                    }),
+                )?;
+            }
         }
 
         cmd(
