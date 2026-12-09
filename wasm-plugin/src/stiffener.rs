@@ -47,10 +47,10 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         .as_deref()
         .unwrap_or("tee")
         .to_ascii_lowercase();
-    if profile != "flat" && profile != "tee" {
+    if !matches!(profile.as_str(), "flat" | "tee" | "angle" | "i_beam") {
         return Err(invalid(
             "profile_type",
-            "截面型式只能是 flat（扁钢）或 tee（T 型钢）",
+            "截面型式只能是 flat（扁钢）、angle（角钢）、tee（T 型钢）或 i_beam（工字钢）",
         ));
     }
     let side = input
@@ -79,8 +79,9 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     if !(4.0..=60.0).contains(&web_t) {
         return Err(invalid("web_thickness_mm", "腹板厚度需在 4 ~ 60 mm 之间"));
     }
-    if profile == "tee" && (!(20.0..=400.0).contains(&flg_w) || !(4.0..=60.0).contains(&flg_t)) {
-        return Err(invalid("flange_width_mm", "T 型钢翼缘宽/厚超出合理范围"));
+    let has_flange = profile != "flat";
+    if has_flange && (!(20.0..=400.0).contains(&flg_w) || !(4.0..=60.0).contains(&flg_t)) {
+        return Err(invalid("flange_width_mm", "型钢翼缘宽/厚超出合理范围"));
     }
 
     let mut doc = store::open(input.if_revision)?;
@@ -103,100 +104,95 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         .unwrap_or(parent_grade);
     let host_material = catalog::host_material(&grade)?;
 
-    let (r_web_in, r_web_out, r_flg_in, r_flg_out) = if side == "external" {
-        let r_base = di / 2.0 + t_shell;
-        (
-            r_base,
-            r_base + web_h,
-            r_base + web_h - 1.0,
-            r_base + web_h + flg_t,
-        )
+    let r_base = if side == "external" {
+        di / 2.0 + t_shell
     } else {
-        let r_base = di / 2.0;
-        if r_base <= web_h + flg_t + 20.0 {
+        let rb = di / 2.0;
+        let total_h = web_h + if has_flange { flg_t } else { 0.0 };
+        if rb <= total_h + 20.0 {
             return Err(invalid(
                 "web_height_mm",
                 "内置加强圈高度过大，超出筒体内半径",
             ));
         }
-        (
-            r_base - web_h,
-            r_base,
-            r_base - web_h - flg_t,
-            r_base - web_h + 1.0,
-        )
+        rb
     };
+    let sgn = if side == "external" { 1.0 } else { -1.0 };
 
     let id = doc.next_id("stiffener");
-    let tag = if profile == "tee" {
-        format!("T{web_h:.0}x{web_t:.0}")
-    } else {
-        format!("FLAT_{web_h:.0}x{web_t:.0}")
+    let tag = match profile.as_str() {
+        "tee" => format!("T{web_h:.0}x{web_t:.0}"),
+        "angle" => format!("L{web_h:.0}x{flg_w:.0}x{web_t:.0}"),
+        "i_beam" => format!("I{web_h:.0}x{flg_w:.0}x{web_t:.0}"),
+        _ => format!("FLAT_{web_h:.0}x{web_t:.0}"),
     };
     control::progress(0.2, &format!("创建加强圈 {id}：{tag} @ X={x_abs:.0}"));
 
-    let (_comp_id, comp_name, body) = create_component(&format!("STIFF_{tag}"))?;
+    let (comp_id, comp_name, body) = create_component(&format!("STIFF_{tag}"))?;
     let preview = store::is_preview();
 
-    // 1) 腹板环
+    // 按 GB/T 150.3-2024 用单张 XY 截面草图一次绕 X 轴回转成形（仅 3 次宿主调用，支持扁钢/角钢/T型钢/工字钢）
+    let r0 = r_base;
+    let r1 = r_base + sgn * web_h;
+    let r2 = r_base + sgn * (web_h + flg_t);
+    let r_in_flg = r_base + sgn * flg_t;
+    let hw = web_t * 0.5;
+    let hf = flg_w.max(web_t + 4.0) * 0.5;
+
+    let pts: Vec<[f64; 2]> = match profile.as_str() {
+        "tee" => vec![
+            [x_abs - hw, r0],
+            [x_abs + hw, r0],
+            [x_abs + hw, r1],
+            [x_abs + hf, r1],
+            [x_abs + hf, r2],
+            [x_abs - hf, r2],
+            [x_abs - hf, r1],
+            [x_abs - hw, r1],
+        ],
+        "angle" => vec![
+            [x_abs - hw, r0],
+            [x_abs + hw, r0],
+            [x_abs + hw, r1],
+            [x_abs - hw + flg_w.max(web_t + 4.0), r1],
+            [x_abs - hw + flg_w.max(web_t + 4.0), r2],
+            [x_abs - hw, r2],
+        ],
+        "i_beam" => vec![
+            [x_abs - hf, r0],
+            [x_abs + hf, r0],
+            [x_abs + hf, r_in_flg],
+            [x_abs + hw, r_in_flg],
+            [x_abs + hw, r1],
+            [x_abs + hf, r1],
+            [x_abs + hf, r2],
+            [x_abs - hf, r2],
+            [x_abs - hf, r1],
+            [x_abs - hw, r1],
+            [x_abs - hw, r_in_flg],
+            [x_abs - hf, r_in_flg],
+        ],
+        _ => vec![
+            [x_abs - hw, r0],
+            [x_abs + hw, r0],
+            [x_abs + hw, r1],
+            [x_abs - hw, r1],
+        ],
+    };
+
+    let sk_name = format!("Sk_Stiff_{comp_id}");
+    cmd("sketch.create", json!({ "plane": "XY", "name": sk_name }))?;
+    cmd("sketch.line", json!({ "points": pts, "closed": true }))?;
     cmd(
-        "solid.cylinder",
+        "solid.revolve",
         json!({
-            "radius": r_web_out,
-            "height": web_t,
-            "base": [x_abs - web_t / 2.0, 0.0, 0.0],
-            "axis": [1.0, 0.0, 0.0],
-            "operation": "new",
+            "sketch": sk_name,
+            "axis": "X",
+            "angle": "360 deg",
+            "profiles": "all",
             "body_name": body,
         }),
     )?;
-    cmd(
-        "solid.cylinder",
-        json!({
-            "radius": r_web_in,
-            "height": web_t + 20.0,
-            "base": [x_abs - web_t / 2.0 - 10.0, 0.0, 0.0],
-            "axis": [1.0, 0.0, 0.0],
-            "operation": "cut",
-            "targets": [body],
-        }),
-    )?;
-
-    // 2) T 型钢翼缘环（可选）
-    if profile == "tee" && !preview {
-        let flg_body = format!("{body}_flg");
-        cmd(
-            "solid.cylinder",
-            json!({
-                "radius": r_flg_out,
-                "height": flg_w,
-                "base": [x_abs - flg_w / 2.0, 0.0, 0.0],
-                "axis": [1.0, 0.0, 0.0],
-                "operation": "new",
-                "body_name": flg_body,
-            }),
-        )?;
-        cmd(
-            "solid.cylinder",
-            json!({
-                "radius": r_flg_in,
-                "height": flg_w + 20.0,
-                "base": [x_abs - flg_w / 2.0 - 10.0, 0.0, 0.0],
-                "axis": [1.0, 0.0, 0.0],
-                "operation": "cut",
-                "targets": [flg_body],
-            }),
-        )?;
-        cmd(
-            "solid.combine",
-            json!({
-                "target": body,
-                "tools": [flg_body],
-                "operation": "join",
-                "keep_tools": false,
-            }),
-        )?;
-    }
 
     if !preview {
         cmd(
@@ -206,17 +202,18 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     }
 
     let mut params = Map::new();
+    params.insert("standard".into(), json!("GB/T 150.3-2024"));
     params.insert("profile_type".into(), json!(profile));
     params.insert("side".into(), json!(side));
     params.insert("web_height_mm".into(), json!(web_h));
     params.insert("web_thickness_mm".into(), json!(web_t));
     params.insert(
         "flange_width_mm".into(),
-        json!(if profile == "tee" { flg_w } else { 0.0 }),
+        json!(if has_flange { flg_w } else { 0.0 }),
     );
     params.insert(
         "flange_thickness_mm".into(),
-        json!(if profile == "tee" { flg_t } else { 0.0 }),
+        json!(if has_flange { flg_t } else { 0.0 }),
     );
     params.insert("axial_pos_mm".into(), json!(input.axial_pos_mm));
     params.insert("axial_ref".into(), json!(axial_ref));

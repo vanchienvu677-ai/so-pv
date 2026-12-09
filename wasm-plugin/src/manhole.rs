@@ -868,10 +868,14 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             } else {
                 // 回转盖：提升臂位于盖板外侧平面内，从铰链销跨到盖板中心，端部带提升眼。
                 // 不能直接用世界 Z 作“高度”：侧向人孔轴为 Y 时会把臂埋进颈口。
+                // 提升臂必须越过紧固件（M30 螺母高约 26 mm），中心抬到盖面以上 55 mm，
+                // 臂半径 18 mm 时底面仍有约 11 mm 净空；铰链端另加立柱与销轴连接。
+                let arm_off = 55.0;
+                let cover_face = cover_z + cover_thk;
                 let arm_plane = [
-                    base_pt[0] + axis[0] * (cover_z + cover_thk + 28.0),
-                    base_pt[1] + axis[1] * (cover_z + cover_thk + 28.0),
-                    base_pt[2] + axis[2] * (cover_z + cover_thk + 28.0),
+                    base_pt[0] + axis[0] * (cover_face + arm_off),
+                    base_pt[1] + axis[1] * (cover_face + arm_off),
+                    base_pt[2] + axis[2] * (cover_face + arm_off),
                 ];
                 let arm_base = [
                     arm_plane[0] + u[0] * hinge_u,
@@ -890,16 +894,32 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                         "targets": [body],
                     }),
                 )?;
+                // 铰链端立柱：从销轴中面伸到提升臂平面，保证臂与铰链销连接。
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": (arm_r * 0.8).max(7.0),
+                        "height": cover_thk / 2.0 + arm_off,
+                        "base": [
+                            base_pt[0] + u[0] * hinge_u + axis[0] * cover_mid,
+                            base_pt[1] + u[1] * hinge_u + axis[1] * cover_mid,
+                            base_pt[2] + u[2] * hinge_u + axis[2] * cover_mid,
+                        ],
+                        "axis": axis,
+                        "operation": "join",
+                        "targets": [body],
+                    }),
+                )?;
                 let eye_base = [
-                    base_pt[0] + axis[0] * (cover_z + cover_thk),
-                    base_pt[1] + axis[1] * (cover_z + cover_thk),
-                    base_pt[2] + axis[2] * (cover_z + cover_thk),
+                    base_pt[0] + axis[0] * cover_face,
+                    base_pt[1] + axis[1] * cover_face,
+                    base_pt[2] + axis[2] * cover_face,
                 ];
                 cmd(
                     "solid.cylinder",
                     json!({
                         "radius": (arm_r * 0.65).max(6.0),
-                        "height": 28.0,
+                        "height": arm_off,
                         "base": eye_base,
                         "axis": axis,
                         "operation": "join",

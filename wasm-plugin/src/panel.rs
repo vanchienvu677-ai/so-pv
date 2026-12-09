@@ -604,7 +604,7 @@ fn spec_of(kind: &str, params: &serde_json::Map<String, serde_json::Value>) -> S
             g("thickness_mm").unwrap_or(6.0)
         ),
         "tray_support_ring" => format!(
-            "JB/T 1205-2001 宽{:.0}×δ{:.0}",
+            "JB/T 1205-2023 宽{:.0}×δ{:.0}",
             g("ring_width_mm").unwrap_or(65.0),
             g("thickness_mm").unwrap_or(10.0)
         ),
@@ -663,7 +663,7 @@ fn spec_of(kind: &str, params: &serde_json::Map<String, serde_json::Value>) -> S
             g("dn").unwrap_or(50.0),
             g("outlet_dn_mm").unwrap_or(80.0)
         ),
-        "breather_valve" => format!("SY/T 0511.1 DN{:.0}", g("dn").unwrap_or(100.0)),
+        "breather_valve" => format!("SY/T 0511.1-2010 DN{:.0}", g("dn").unwrap_or(100.0)),
         "flame_arrestor" => format!("GB/T 13347-2010 DN{:.0}", g("dn").unwrap_or(100.0)),
         "platform" => format!(
             "GB 4053.3-2009 W={:.0} {:.0}° ({:.2}m²)",
@@ -1501,7 +1501,7 @@ fn push_receipts(
     if saved_cat.is_empty() || max_p.is_none() {
         rows.push((
             "r_tsg21",
-            "TSG 21 划类",
+            "TSG 21-2016 划类",
             "⚠️ 待核定".into(),
             "尚未填写设计压力或生成容器类别".into(),
         ));
@@ -1510,7 +1510,7 @@ fn push_receipts(
         if doc.tech_spec.vessel_category_source != "override" && live_res.category != saved_cat {
             rows.push((
                 "r_tsg21",
-                "TSG 21 划类",
+                "TSG 21-2016 划类",
                 "⚠️ 已过期".into(),
                 format!(
                     "容积已变为 {:.2}m³，当前应为{}（请重核特性表）",
@@ -1520,7 +1520,7 @@ fn push_receipts(
         } else {
             rows.push((
                 "r_tsg21",
-                "TSG 21 划类",
+                "TSG 21-2016 划类",
                 "✅ 通过".into(),
                 format!(
                     "{} · p={p:.2} MPa · V={:.2} m³",
@@ -1569,12 +1569,12 @@ fn push_receipts(
         }
     }
 
-    // 5) GB/T 150.3 内压壁厚与法兰超压红线校核
+    // 5) GB/T 150.3-2024 内压壁厚与法兰超压红线校核
     let str_rep = crate::strength::evaluate(doc);
     if !str_rep.has_design_pressure {
         rows.push((
             "r_strength",
-            "GB/T 150.3 强度",
+            "GB/T 150.3-2024 强度",
             "⚠️ 待核定".into(),
             "尚未填写设计压力（请完善技术特性表）".into(),
         ));
@@ -1598,14 +1598,14 @@ fn push_receipts(
                 .unwrap_or("壁厚或法兰等级不足");
             rows.push((
                 "r_strength",
-                "GB/T 150.3 强度",
+                "GB/T 150.3-2024 强度",
                 "❌ 违背".into(),
                 format!("{hard_errs} 项红线违背：{first_msg}"),
             ));
         } else if repad_warns > 0 {
             rows.push((
                 "r_strength",
-                "GB/T 150.3 强度",
+                "GB/T 150.3-2024 强度",
                 "⚠️ 需补强".into(),
                 format!(
                     "壁厚/法兰通过（核 {} 主件 {} 法兰）· {} 个大管口待核等面积补强",
@@ -1619,7 +1619,7 @@ fn push_receipts(
                 .unwrap_or_default();
             rows.push((
                 "r_strength",
-                "GB/T 150.3 强度",
+                "GB/T 150.3-2024 强度",
                 "✅ 通过".into(),
                 format!(
                     "已核 {} 主件 / {} 法兰（p={:.2} MPa）{pt_str}",

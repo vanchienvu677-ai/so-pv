@@ -501,6 +501,27 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 }),
             )?;
         }
+        // NB/T 11025-2022 补强圈 M10-7H 检漏信号孔（径向贯穿补强板环带中径处）
+        if input.with_signal_hole {
+            let r_inner_est = pipe_od.unwrap_or(repad_od_mm * 0.45) * 0.5;
+            let r_sig_off = (r_inner_est + repad_od_mm * 0.5) * 0.5;
+            let sig_x = x_abs + r_sig_off.min(pad_width_mm * 0.45);
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": 5.0,
+                    "height": thickness_mm + 40.0,
+                    "base": [
+                        sig_x,
+                        d[1] * (r_shell - 15.0),
+                        d[2] * (r_shell - 15.0),
+                    ],
+                    "axis": d,
+                    "operation": "cut",
+                    "targets": [body],
+                }),
+            )?;
+        }
         cmd(
             "material.assign",
             json!({ "bodies": [body], "material": host_material }),
@@ -518,7 +539,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             None => s.push_str("；未关联管口，未切管孔"),
         }
         if input.with_signal_hole {
-            s.push_str("；信号孔（M10-7H）未建几何");
+            s.push_str("；− M10-7H 检漏信号孔");
         }
         s
     };
@@ -535,6 +556,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     params.insert("pad_width_mm".into(), json!(pad_width_mm));
     params.insert("thickness_mm".into(), json!(thickness_mm));
     params.insert("material".into(), json!(grade));
+    params.insert("standard".into(), json!("NB/T 11025-2022"));
     params.insert("with_signal_hole".into(), json!(input.with_signal_hole));
     params.insert("fatigue_design".into(), json!(input.fatigue_design));
     params.insert("body".into(), json!(body));
@@ -565,7 +587,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         notes.push("未关联管口：未切管孔".to_string());
     }
     if input.with_signal_hole {
-        notes.push("信号孔（M10-7H）仅记入参数，未建几何".to_string());
+        notes.push("已按 NB/T 11025-2022 开制 Ø10（M10-7H）检漏信号孔".to_string());
     }
     let note = notes.join("；");
 

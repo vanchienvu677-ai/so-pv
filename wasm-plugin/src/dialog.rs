@@ -306,12 +306,35 @@ fn patch_nozzle(values: &Value, doc: Option<&Document>) -> Map<String, Value> {
         out.insert(key.into(), json!({ "visible": with_flange }));
     }
 
+    let ftype_cur = str_val(values, "flange_type").unwrap_or("WN");
+    let is_forged = bool_val(values, "forged_neck").unwrap_or(false)
+        || matches!(
+            ftype_cur.to_ascii_uppercase().as_str(),
+            "FORGED_NECK" | "04-1484" | "LWN"
+        );
+    if is_forged {
+        let forged_od = num_val(values, "pipe_od_mm")
+            .or(std_od)
+            .unwrap_or((dn + 14.0).max(21.3));
+        let forged_wall = num_val(values, "pipe_thickness_mm").unwrap_or(6.0);
+        let forged_h = num_val(values, "projection_mm").unwrap_or(220.0);
+        let fg = crate::vcad_forging_data::lookup_or_derive(dn, forged_od, forged_wall, forged_h);
+        out.insert(
+            "forged_neck".into(),
+            json!({
+                "hint": format!(
+                    "NB/T 47008-2017 (04-1484) 整体补强锻件接管：大端 Ø{:.0} → 小端 Ø{:.0} · 总高 {:.0} mm（免补强圈）",
+                    fg.large_end_od_mm, fg.small_end_od_mm, fg.total_height_mm
+                )
+            }),
+        );
+    }
+
     if with_flange {
         let od = num_val(values, "pipe_od_mm")
             .or(std_od)
             .unwrap_or((dn + 14.0).max(21.3));
-        let ftype = str_val(values, "flange_type").unwrap_or("WN");
-        let fdims = catalog::flange_dims_by_type(flange_std, ftype, effective_rating, dn, od);
+        let fdims = catalog::flange_dims_by_type(flange_std, ftype_cur, effective_rating, dn, od);
         out.insert(
             "with_flange".into(),
             json!({
@@ -524,7 +547,7 @@ fn patch_support(values: &Value, doc: Option<&Document>) -> Map<String, Value> {
                 "a_mm".into(),
                 json!({
                     "hint": format!(
-                        "NB/T 47065.1 推荐 A ≤ {:.0} mm；{stype} 型查表 H={:.0} · 宽 {:.0} · 底板 {:.0}×{:.0}",
+                        "NB/T 47065.1-2018 推荐 A ≤ {:.0} mm；{stype} 型查表 H={:.0} · 宽 {:.0} · 底板 {:.0}×{:.0}",
                         a_max,
                         sdims.center_height_mm,
                         sdims.saddle_width_mm,
@@ -852,7 +875,7 @@ fn patch_tube_bundle(values: &Value, doc: Option<&Document>) -> Map<String, Valu
                 "tube_od_mm".into(),
                 json!({
                     "hint": format!(
-                        "GB/T 151 推荐拉杆 Ø{:.0} × 不少于 {} 根（壳径 DN{di:.0}）",
+                        "GB/T 151-2014 推荐拉杆 Ø{:.0} × 不少于 {} 根（壳径 DN{di:.0}）",
                         tr.tie_rod_dia_mm, tr.min_count
                     )
                 }),
@@ -882,7 +905,7 @@ fn patch_vertical_support(values: &Value, doc: Option<&Document>) -> Map<String,
                 "ring_series".into(),
                 json!({
                     "hint": format!(
-                        "NB/T 47065.5 {series}型 DN{di:.0}：环宽 {:.0} · 高 {:.0} · 厚 {:.0} · {} 耳 / M{} · 约 {:.0} kg",
+                        "NB/T 47065.5-2018 {series}型 DN{di:.0}：环宽 {:.0} · 高 {:.0} · 厚 {:.0} · {} 耳 / M{} · 约 {:.0} kg",
                         dims.ring_width_mm, dims.height_h_mm, dims.ring_thk_mm, dims.ear_count, dims.bolt_dia_mm, dims.mass_kg
                     )
                 }),
@@ -900,14 +923,14 @@ fn patch_vertical_support(values: &Value, doc: Option<&Document>) -> Map<String,
                         "M42"
                     };
                     if let Some(ch) = crate::process_rules_data::find_skirt_chair_dim(bspec) {
-                        format!("NB/T 47041 裙座（DN{di:.0}）：推荐地脚螺栓 {} · 座高 {:.0} · 底环厚 {:.0} · 筋板厚 {:.0} mm", ch.bolt_spec, ch.height_a_mm, ch.base_ring_ref_thk_mm, ch.rib_thickness_mm)
+                        format!("NB/T 47041-2014 裙座（DN{di:.0}）：推荐地脚螺栓 {} · 座高 {:.0} · 底环厚 {:.0} · 筋板厚 {:.0} mm", ch.bolt_spec, ch.height_a_mm, ch.base_ring_ref_thk_mm, ch.rib_thickness_mm)
                     } else {
-                        format!("HG/T 20582 / NB/T 47041 裙座（DN{di:.0}），推荐与筒体外径齐平并配检查孔/排气孔")
+                        format!("HG/T 20582-2020 / NB/T 47041-2014 裙座（DN{di:.0}），推荐与筒体外径齐平并配检查孔/排气孔")
                     }
                 }
-                "leg" => format!("NB/T 47065.2 腿式支座（DN{di:.0}），常用 3~4 腿配垫板"),
-                "bracket" => format!("NB/T 47065.4 支承式支座（DN{di:.0}），适用于立式小型设备"),
-                _ => format!("NB/T 47065.3 耳式支座（DN{di:.0}），A/B 型双筋板带螺栓孔"),
+                "leg" => format!("NB/T 47065.2-2018 腿式支座（DN{di:.0}），常用 3~4 腿配垫板"),
+                "bracket" => format!("NB/T 47065.4-2018 支承式支座（DN{di:.0}），适用于立式小型设备"),
+                _ => format!("NB/T 47065.3-2018 耳式支座（DN{di:.0}），A/B 型双筋板带螺栓孔"),
             };
             out.insert("support_type".into(), json!({ "hint": hint }));
         }
@@ -940,13 +963,20 @@ fn patch_accessory(values: &Value, doc: Option<&Document>) -> Map<String, Value>
     let uses_standoff = matches!(atype, "nameplate" | "platform" | "ladder");
     out.insert("dn".into(), json!({ "visible": uses_dn }));
     out.insert(
+        "is_tailing".into(),
+        json!({
+            "visible": atype == "lifting_lug",
+            "hint": "HG/T 21574-2018：勾选为溜尾吊耳，不勾选为主吊耳"
+        }),
+    );
+    out.insert(
         "standoff_mm".into(),
         json!({
             "visible": uses_standoff,
             "default": match atype { "platform" => 50.0, "ladder" => 200.0, _ => 100.0 },
             "hint": match atype {
                 "platform" => "平台内缘距筒壁保温间隙，推荐 50 mm",
-                "ladder" => "GB 4053.1 梯子踏棍中心距筒壁 ≥ 150 mm，推荐 200 mm",
+                "ladder" => "GB 4053.1-2009 梯子踏棍中心距筒壁 ≥ 150 mm，推荐 200 mm",
                 _ => "铭牌支架伸出高度（含保温层），推荐 100 mm",
             }
         }),
@@ -963,7 +993,7 @@ fn patch_accessory(values: &Value, doc: Option<&Document>) -> Map<String, Value>
             out.insert(
                 "platform_width_mm".into(),
                 json!({
-                    "hint": format!("GB 4053.3 估算平台面积 ≈ {area:.2} m² · 配 H=1050 护栏、踢脚板与下部牛腿")
+                    "hint": format!("GB 4053.3-2009 估算平台面积 ≈ {area:.2} m² · 配 H=1050 护栏、踢脚板与下部牛腿")
                 }),
             );
         }
@@ -971,7 +1001,7 @@ fn patch_accessory(values: &Value, doc: Option<&Document>) -> Map<String, Value>
             let len = num_val(values, "ladder_length_mm").unwrap_or(3600.0);
             let rungs = (len / 300.0).floor().max(2.0) as usize;
             let cage_note = if len > 3000.0 {
-                "梯高 > 3 m，GB 4053.1 强制要求配 Ø700 安全护笼"
+                "梯高 > 3 m，GB 4053.1-2009 强制要求配 Ø700 安全护笼"
             } else {
                 "梯高 ≤ 3 m，可不设护笼"
             };
@@ -1014,6 +1044,7 @@ fn patch_internal(values: &Value, doc: Option<&Document>) -> Map<String, Value> 
 
     let itype = str_val(values, "internal_type").unwrap_or("demister");
     let is_ins = itype == "insulation_ring";
+    let is_lining = itype == "lining";
     let is_ring = matches!(itype, "insulation_ring" | "tray_support_ring");
     let needs_angle = matches!(itype, "impingement_plate" | "vortex_breaker");
 
@@ -1021,20 +1052,44 @@ fn patch_internal(values: &Value, doc: Option<&Document>) -> Map<String, Value> 
         "insulation_thickness_mm".into(),
         json!({ "visible": is_ins }),
     );
+    out.insert("lining_material".into(), json!({ "visible": is_lining }));
+    out.insert("lining_length_mm".into(), json!({ "visible": is_lining }));
+    out.insert("with_vent_hole".into(), json!({ "visible": is_lining }));
     out.insert("angle_deg".into(), json!({ "visible": needs_angle }));
-    out.insert("diameter_mm".into(), json!({ "visible": !is_ring }));
-    out.insert("height_mm".into(), json!({ "visible": !is_ring }));
+    out.insert("diameter_mm".into(), json!({ "visible": !is_ring && !is_lining }));
+    out.insert("height_mm".into(), json!({ "visible": !is_ring && !is_lining }));
     out.insert("thickness_mm".into(), json!({ "visible": true }));
+
+    if is_lining {
+        let lcode = str_val(values, "lining_material").unwrap_or("PTFE_LINED");
+        if let Some(ls) = crate::materials_data::lookup_lining(lcode) {
+            let vent_note = if ls.vent_hole_allowed {
+                "允许开 Φ6 壳体通气检漏孔"
+            } else {
+                "红线：严禁开设 Φ6 壳体通气孔"
+            };
+            out.insert(
+                "lining_material".into(),
+                json!({
+                    "hint": format!(
+                        "{}（{}）：默认 δ={:.1} mm · 最高 {:.0}℃ · {}",
+                        ls.name_cn, ls.standard, ls.default_thickness_mm, ls.max_temp_c, vent_note
+                    )
+                }),
+            );
+        }
+    }
 
     if let Some(di) = parent_di {
         let hint = match itype {
             "demister" => {
-                format!("HG/T 21618 丝网除沫器：默认外径取筒体内径 DN{di:.0}，厚 100~150 mm")
+                format!("HG/T 21618-1998 丝网除沫器：默认外径取筒体内径 DN{di:.0}，厚 100~150 mm")
             }
             "insulation_ring" => format!("筒体外壁保温支撑圈（DN{di:.0}），填保温层厚度自动定圈宽"),
-            "tray_support_ring" => format!("JB/T 1205 塔板支承圈（DN{di:.0}），自动贴合筒体内壁"),
+            "tray_support_ring" => format!("JB/T 1205-2023 塔板支承圈（DN{di:.0}），自动贴合筒体内壁"),
             "impingement_plate" => "防冲板：常设在气液入口正对面，外径约接管外径 1.2~1.5 倍".into(),
             "vortex_breaker" => "防涡板：十字挡板，常设于底部排液口上方".into(),
+            "lining" => format!("防腐内衬层（DN{di:.0}，HG/T 20538-2016 / HG/T 20677-2013 / GB/T 25025-2018）"),
             _ => format!("自动匹配父筒节内径 DN{di:.0}，留空按标准取值"),
         };
         out.insert("internal_type".into(), json!({ "hint": hint }));
@@ -1063,7 +1118,7 @@ fn patch_stiffener(values: &Value, doc: Option<&Document>) -> Map<String, Value>
             "profile_type".into(),
             json!({
                 "hint": format!(
-                    "GB/T 150.3 外压加强圈（DN{di:.0}）：{}",
+                    "GB/T 150.3-2024 外压加强圈（DN{di:.0}）：{}",
                     if is_tee { "T 型组合截面惯性矩高，适合大直径外压筒体" } else { "扁钢圈结构紧凑，适合中小直径" }
                 )
             }),
@@ -1197,6 +1252,30 @@ fn patch_head_common(values: &Value, doc: Option<&Document>, is_flat: bool) -> M
         );
         out.insert("direction".into(), Value::Object(dp));
     }
+    if is_flat {
+        let fh_type = str_val(values, "flat_head_type").unwrap_or("welded");
+        let is_bolted = fh_type.eq_ignore_ascii_case("bolted_blind");
+        let is_flanged = fh_type.eq_ignore_ascii_case("flanged");
+        out.insert(
+            "flat_head_type".into(),
+            json!({
+                "hint": "GB/T 150.3-2024 特征系数：welded 焊接(K=0.40) / flanged 翻边(K=0.33) / bolted_blind 螺栓盲板(K=0.30)"
+            }),
+        );
+        out.insert(
+            "shell_thickness_mm".into(),
+            json!({ "visible": is_flanged }),
+        );
+        for key in [
+            "facing",
+            "flange_od_mm",
+            "bolt_circle_mm",
+            "bolt_hole_mm",
+            "bolt_count",
+        ] {
+            out.insert(key.into(), json!({ "visible": is_bolted }));
+        }
+    }
     out
 }
 
@@ -1230,6 +1309,14 @@ fn patch_cone(values: &Value, doc: Option<&Document>) -> Map<String, Value> {
     if let Some(d) = dia {
         out.insert("large_diameter_mm".into(), json!({ "default": d, "value": d, "hint": format!("自动继承 {} 大端直径 DN{d:.0}", sh.id) }));
     }
+    out.insert(
+        "knuckle_radius_large_mm".into(),
+        json!({ "hint": "GB/T 25198-2023 折边锥壳大端过渡圆弧半径（半顶角 > 30° 推荐设置，0 为无折边）" }),
+    );
+    out.insert(
+        "knuckle_radius_small_mm".into(),
+        json!({ "hint": "GB/T 25198-2023 折边锥壳小端过渡圆弧半径（0 为无折边）" }),
+    );
     out
 }
 

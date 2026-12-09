@@ -34,6 +34,12 @@ struct InternalInput {
     #[serde(default)]
     insulation_thickness_mm: Option<f64>,
     #[serde(default)]
+    lining_material: Option<String>,
+    #[serde(default)]
+    lining_length_mm: Option<f64>,
+    #[serde(default)]
+    with_vent_hole: Option<bool>,
+    #[serde(default)]
     material: Option<String>,
     #[serde(default)]
     if_revision: Option<u64>,
@@ -54,10 +60,11 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             | "tray_support_ring"
             | "liquid_distributor"
             | "liquid_collector"
+            | "lining"
     ) {
         return Err(invalid(
             "internal_type",
-            "内件类型只能是 demister / impingement_plate / vortex_breaker / packing_support / insulation_ring / tray_support_ring（塔板支承圈）/ liquid_distributor（液体分布器）/ liquid_collector（受液盘）",
+            "内件类型只能是 demister / impingement_plate / vortex_breaker / packing_support / insulation_ring / tray_support_ring（塔板支承圈）/ liquid_distributor（液体分布器）/ liquid_collector（受液盘）/ lining（防腐内衬层）",
         ));
     }
 
@@ -93,11 +100,11 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
 
     let (comp_name, body, spec_str) = match itype.as_str() {
         "demister" => {
-            // HG/T 21618-1998 丝网除沫器：默认厚 100/150 mm + 支撑圈
+            // HG/T 21618-1998 丝网除沫器：丝网垫 + 底部支承圈 + 上下压紧格栅条（单张 YZ DXF 一次挤出）
             let h = input.height_mm.unwrap_or(100.0);
             let d_pad = input.diameter_mm.unwrap_or((di - 10.0).max(200.0));
             control::progress(0.25, &format!("创建丝网除沫器 {id}：Ø{d_pad:.0}×H{h:.0}"));
-            let (_cid, cname, bname) = create_component(&format!("DEMISTER_DN{d_pad:.0}"))?;
+            let (cid, cname, bname) = create_component(&format!("DEMISTER_DN{d_pad:.0}"))?;
             cmd(
                 "solid.cylinder",
                 json!({
@@ -110,6 +117,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 }),
             )?;
             if !preview {
+                let mut tools: Vec<String> = Vec::new();
                 // 底部支撑环
                 let ring = format!("{bname}_ring");
                 cmd(
@@ -134,12 +142,61 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                         "targets": [ring],
                     }),
                 )?;
+                tools.push(ring);
+
+                // 顶部压紧格栅条（25×4 扁钢，单张 YZ DXF 一次挤出，3 次调用）
+                let r_bar = (d_pad * 0.5 - 15.0).max(40.0);
+                let pitch = (d_pad / 7.0).clamp(60.0, 150.0);
+                let mut grid_dxf = String::new();
+                let mut y = -r_bar + pitch * 0.5;
+                while y < r_bar - pitch * 0.25 {
+                    let y0 = y - 2.5;
+                    let y1 = y + 2.5;
+                    let ym = y0.abs().max(y1.abs());
+                    if ym < r_bar - 10.0 {
+                        let zl = (r_bar * r_bar - ym * ym).sqrt();
+                        if zl > 20.0 {
+                            grid_dxf.push_str(&format!(
+                                "0\nLINE\n8\n0\n10\n{y0:.4}\n20\n{:.4}\n11\n{y1:.4}\n21\n{:.4}\n\
+                                 0\nLINE\n8\n0\n10\n{y1:.4}\n20\n{:.4}\n11\n{y1:.4}\n21\n{zl:.4}\n\
+                                 0\nLINE\n8\n0\n10\n{y1:.4}\n20\n{zl:.4}\n11\n{y0:.4}\n21\n{zl:.4}\n\
+                                 0\nLINE\n8\n0\n10\n{y0:.4}\n20\n{zl:.4}\n11\n{y0:.4}\n21\n{:.4}\n",
+                                -zl, -zl, -zl, -zl
+                            ));
+                        }
+                    }
+                    y += pitch;
+                }
+                if !grid_dxf.is_empty() {
+                    let sk_dm = format!("Sk_DemGrid_{cid}");
+                    let dm_b = format!("{bname}_grid");
+                    let dxf = format!("0\nSECTION\n2\nENTITIES\n{grid_dxf}0\nENDSEC\n0\nEOF\n");
+                    cmd("sketch.create", json!({ "plane": "YZ", "name": sk_dm }))?;
+                    cmd(
+                        "sketch.insert_dxf",
+                        json!({ "sketch": sk_dm, "text": dxf, "units": "mm" }),
+                    )?;
+                    cmd(
+                        "solid.extrude",
+                        json!({
+                            "sketch": sk_dm,
+                            "distance": 25.0,
+                            "start_offset": x_abs + h / 2.0 - 1.0,
+                            "direction": "positive",
+                            "operation": "new",
+                            "body_name": dm_b,
+                        }),
+                    )?;
+                    tools.push(dm_b);
+                }
+
                 cmd(
                     "solid.combine",
                     json!({
                         "target": bname,
-                        "tools": [ring],
+                        "tools": tools,
                         "operation": "join",
+                        "touching": "one_body",
                         "keep_tools": false,
                     }),
                 )?;
@@ -147,7 +204,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             params.insert("standard".into(), json!("HG/T 21618-1998"));
             params.insert("diameter_mm".into(), json!(d_pad));
             params.insert("height_mm".into(), json!(h));
-            (cname, bname, format!("丝网除沫器 Ø{d_pad:.0}×{h:.0}"))
+            (cname, bname, format!("HG/T 21618-1998 丝网除沫器 Ø{d_pad:.0}×{h:.0}"))
         }
         "impingement_plate" => {
             let plate_d = input.diameter_mm.unwrap_or(250.0);
@@ -156,7 +213,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             let d = radial_dir(input.angle_deg);
             let r_pos = (di / 2.0 - stand).max(50.0);
             control::progress(0.25, &format!("创建防冲板 {id}：Ø{plate_d:.0}×δ{thk:.0}"));
-            let (_cid, cname, bname) = create_component("IMPINGEMENT_PLATE")?;
+            let (cid, cname, bname) = create_component("IMPINGEMENT_PLATE")?;
             cmd(
                 "solid.cylinder",
                 json!({
@@ -168,9 +225,53 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     "body_name": bname,
                 }),
             )?;
+            if !preview {
+                // 4 根焊至筒体内壁的圆钢支撑腿（单张 DXF 一次挤出，3 次调用）
+                let tang = [0.0, d[2], -d[1]];
+                let leg_off = (plate_d * 0.36).max(30.0);
+                let mut leg_dxf = String::new();
+                for &(lx, ly) in &[
+                    (-leg_off, -leg_off),
+                    (leg_off, -leg_off),
+                    (leg_off, leg_off),
+                    (-leg_off, leg_off),
+                ] {
+                    leg_dxf.push_str(&format!(
+                        "0\nCIRCLE\n8\n0\n10\n{lx:.4}\n20\n{ly:.4}\n40\n8.0000\n"
+                    ));
+                }
+                let sk_leg = format!("Sk_ImpLegs_{cid}");
+                let dxf = format!("0\nSECTION\n2\nENTITIES\n{leg_dxf}0\nENDSEC\n0\nEOF\n");
+                cmd(
+                    "sketch.create",
+                    json!({
+                        "plane": {
+                            "origin": [x_abs, d[1] * (r_pos + thk - 1.0), d[2] * (r_pos + thk - 1.0)],
+                            "x_dir": [1.0, 0.0, 0.0],
+                            "y_dir": tang,
+                        },
+                        "name": sk_leg,
+                    }),
+                )?;
+                cmd(
+                    "sketch.insert_dxf",
+                    json!({ "sketch": sk_leg, "text": dxf, "units": "mm" }),
+                )?;
+                cmd(
+                    "solid.extrude",
+                    json!({
+                        "sketch": sk_leg,
+                        "distance": (stand - thk + 4.0).max(20.0),
+                        "direction": "positive",
+                        "operation": "join",
+                        "targets": [bname],
+                    }),
+                )?;
+            }
+            params.insert("standard".into(), json!("GB/T 151-2014"));
             params.insert("diameter_mm".into(), json!(plate_d));
             params.insert("thickness_mm".into(), json!(thk));
-            (cname, bname, format!("防冲板 Ø{plate_d:.0}×δ{thk:.0}"))
+            (cname, bname, format!("GB/T 151-2014 防冲板 Ø{plate_d:.0}×δ{thk:.0}"))
         }
         "vortex_breaker" => {
             // 出料口内侧十字防涡板：两块正交立板 + 中心导流柱。
@@ -249,6 +350,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     }),
                 )?;
             }
+            params.insert("standard".into(), json!("HG/T 20585-2020"));
             params.insert("diameter_mm".into(), json!(span));
             params.insert("height_mm".into(), json!(h));
             params.insert("blade_count".into(), json!(4));
@@ -256,18 +358,20 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             (
                 cname,
                 bname,
-                format!("防涡板 十字四象限 Ø{span:.0}×H{h:.0}"),
+                format!("HG/T 20585-2020 防涡板 十字四象限 Ø{span:.0}×H{h:.0}"),
             )
         }
         "packing_support" => {
+            // HG/T 21513-2014 填料支撑格栅：外圈 + 单张 YZ DXF 一次切除平行栅格通道（精细化开孔格栅，仅 4 次调用）
             let h = input.height_mm.unwrap_or(50.0);
             let d_grid = input.diameter_mm.unwrap_or((di - 12.0).max(200.0));
+            let r_grid = d_grid * 0.5;
             control::progress(0.25, &format!("创建填料支撑格栅 {id}：Ø{d_grid:.0}"));
-            let (_cid, cname, bname) = create_component(&format!("PACKING_GRID_DN{d_grid:.0}"))?;
+            let (cid, cname, bname) = create_component(&format!("PACKING_GRID_DN{d_grid:.0}"))?;
             cmd(
                 "solid.cylinder",
                 json!({
-                    "radius": d_grid / 2.0,
+                    "radius": r_grid,
                     "height": h,
                     "base": [x_abs - h / 2.0, 0.0, 0.0],
                     "axis": [1.0, 0.0, 0.0],
@@ -275,9 +379,57 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     "body_name": bname,
                 }),
             )?;
+            if !preview {
+                let r_inner = (r_grid - 35.0).max(40.0);
+                let pitch = (d_grid / 10.0).clamp(45.0, 90.0);
+                let bar_t = 8.0;
+                let slot_w = (pitch - bar_t).max(20.0);
+                let mut slots_dxf = String::new();
+                let mut y = -r_inner + slot_w * 0.5;
+                while y < r_inner - slot_w * 0.5 {
+                    let y0 = y - slot_w * 0.45;
+                    let y1 = y + slot_w * 0.45;
+                    let y_max = y0.abs().max(y1.abs());
+                    if y_max < r_inner - 10.0 {
+                        let z_lim = (r_inner * r_inner - y_max * y_max).sqrt() - 12.0;
+                        if z_lim > 20.0 {
+                            let z0 = -z_lim;
+                            let z1 = z_lim;
+                            slots_dxf.push_str(&format!(
+                                "0\nLINE\n8\n0\n10\n{y0:.4}\n20\n{z0:.4}\n11\n{y1:.4}\n21\n{z0:.4}\n\
+                                 0\nLINE\n8\n0\n10\n{y1:.4}\n20\n{z0:.4}\n11\n{y1:.4}\n21\n{z1:.4}\n\
+                                 0\nLINE\n8\n0\n10\n{y1:.4}\n20\n{z1:.4}\n11\n{y0:.4}\n21\n{z1:.4}\n\
+                                 0\nLINE\n8\n0\n10\n{y0:.4}\n20\n{z1:.4}\n11\n{y0:.4}\n21\n{z0:.4}\n"
+                            ));
+                        }
+                    }
+                    y += pitch;
+                }
+                if !slots_dxf.is_empty() {
+                    let sk_g = format!("Sk_PackGrid_{cid}");
+                    let dxf = format!("0\nSECTION\n2\nENTITIES\n{slots_dxf}0\nENDSEC\n0\nEOF\n");
+                    cmd("sketch.create", json!({ "plane": "YZ", "name": sk_g }))?;
+                    cmd(
+                        "sketch.insert_dxf",
+                        json!({ "sketch": sk_g, "text": dxf, "units": "mm" }),
+                    )?;
+                    cmd(
+                        "solid.extrude",
+                        json!({
+                            "sketch": sk_g,
+                            "distance": h + 20.0,
+                            "start_offset": x_abs - h / 2.0 - 10.0,
+                            "direction": "positive",
+                            "operation": "cut",
+                            "targets": [bname],
+                        }),
+                    )?;
+                }
+            }
+            params.insert("standard".into(), json!("HG/T 21513-2014"));
             params.insert("diameter_mm".into(), json!(d_grid));
             params.insert("height_mm".into(), json!(h));
-            (cname, bname, format!("填料格栅 Ø{d_grid:.0}×{h:.0}"))
+            (cname, bname, format!("HG/T 21513-2014 填料格栅 Ø{d_grid:.0}×{h:.0}"))
         }
         "insulation_ring" => {
             let ins_t = input.insulation_thickness_mm.unwrap_or(80.0);
@@ -313,11 +465,12 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     "targets": [bname],
                 }),
             )?;
+            params.insert("standard".into(), json!("HG/T 20585-2020"));
             params.insert("insulation_thickness_mm".into(), json!(ins_t));
             params.insert("ring_width_mm".into(), json!(ring_w));
             params.insert("thickness_mm".into(), json!(ring_t));
             params.insert("shell_od_mm".into(), json!(di + 2.0 * t_shell));
-            (cname, bname, format!("保温圈 {ring_w:.0}×δ{ring_t:.0}"))
+            (cname, bname, format!("HG/T 20585-2020 保温圈 {ring_w:.0}×δ{ring_t:.0}"))
         }
         "tray_support_ring" => {
             // JB/T 1205 / HG/T 20585 塔板支承圈：环宽按塔径 50~75 mm，厚度 10~12 mm
@@ -373,12 +526,12 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             )
         }
         "liquid_distributor" => {
-            // 槽盘式液体分布器：环形外筒 + 底板
+            // HG/T 21513-2014 槽盘式液体分布器：环形外筒 + 底板 + 平行升气烟囱阵列（单张 YZ DXF 一次挤出）
             let d_dist = input.diameter_mm.unwrap_or((di - 20.0).max(200.0));
             let h = input.height_mm.unwrap_or(200.0);
             let thk = input.thickness_mm.unwrap_or(4.0);
             control::progress(0.25, &format!("创建液体分布器 {id}：Ø{d_dist:.0}×H{h:.0}"));
-            let (_cid, cname, bname) = create_component(&format!("LIQ_DIST_DN{d_dist:.0}"))?;
+            let (cid, cname, bname) = create_component(&format!("LIQ_DIST_DN{d_dist:.0}"))?;
             cmd(
                 "solid.cylinder",
                 json!({
@@ -402,15 +555,59 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                         "targets": [bname],
                     }),
                 )?;
+                // 槽盘底部平行布液槽/升气烟囱通道（单张 YZ DXF 切除底板开孔 + 升气围堰）
+                let r_in = (d_dist * 0.5 - thk - 30.0).max(30.0);
+                let pitch = (d_dist / 6.0).clamp(90.0, 220.0);
+                let ch_w = (pitch * 0.36).clamp(30.0, 80.0);
+                let mut ch_dxf = String::new();
+                let mut y = -r_in + pitch * 0.5;
+                while y < r_in - pitch * 0.25 {
+                    let y0 = y - ch_w * 0.5;
+                    let y1 = y + ch_w * 0.5;
+                    let ym = y0.abs().max(y1.abs());
+                    if ym < r_in - 15.0 {
+                        let zl = (r_in * r_in - ym * ym).sqrt() - 15.0;
+                        if zl > 25.0 {
+                            ch_dxf.push_str(&format!(
+                                "0\nLINE\n8\n0\n10\n{y0:.4}\n20\n{:.4}\n11\n{y1:.4}\n21\n{:.4}\n\
+                                 0\nLINE\n8\n0\n10\n{y1:.4}\n20\n{:.4}\n11\n{y1:.4}\n21\n{zl:.4}\n\
+                                 0\nLINE\n8\n0\n10\n{y1:.4}\n20\n{zl:.4}\n11\n{y0:.4}\n21\n{zl:.4}\n\
+                                 0\nLINE\n8\n0\n10\n{y0:.4}\n20\n{zl:.4}\n11\n{y0:.4}\n21\n{:.4}\n",
+                                -zl, -zl, -zl, -zl
+                            ));
+                        }
+                    }
+                    y += pitch;
+                }
+                if !ch_dxf.is_empty() {
+                    let sk_d = format!("Sk_DistCh_{cid}");
+                    let dxf = format!("0\nSECTION\n2\nENTITIES\n{ch_dxf}0\nENDSEC\n0\nEOF\n");
+                    cmd("sketch.create", json!({ "plane": "YZ", "name": sk_d }))?;
+                    cmd(
+                        "sketch.insert_dxf",
+                        json!({ "sketch": sk_d, "text": dxf, "units": "mm" }),
+                    )?;
+                    cmd(
+                        "solid.extrude",
+                        json!({
+                            "sketch": sk_d,
+                            "distance": thk + 20.0,
+                            "start_offset": x_abs - h / 2.0 - 10.0,
+                            "direction": "positive",
+                            "operation": "cut",
+                            "targets": [bname],
+                        }),
+                    )?;
+                }
             }
             params.insert("standard".into(), json!("HG/T 21513-2014"));
             params.insert("diameter_mm".into(), json!(d_dist));
             params.insert("height_mm".into(), json!(h));
             params.insert("thickness_mm".into(), json!(thk));
-            (cname, bname, format!("液体分布器 Ø{d_dist:.0}×H{h:.0}"))
+            (cname, bname, format!("HG/T 21513-2014 槽盘分布器 Ø{d_dist:.0}×H{h:.0}"))
         }
         "liquid_collector" => {
-            // 升气管受液盘/液体收集器：底盘 + 居中升气烟囱
+            // HG/T 21513-2014 升气管液体收集器：集液底盘 + 外圈围堰 + 多根升气管阵列 + 顶部遮液帽
             let d_col = input.diameter_mm.unwrap_or((di - 16.0).max(200.0));
             let h = input.height_mm.unwrap_or(250.0);
             let thk = input.thickness_mm.unwrap_or(6.0);
@@ -423,7 +620,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 "solid.cylinder",
                 json!({
                     "radius": d_col / 2.0,
-                    "height": thk,
+                    "height": h * 0.45,
                     "base": [x_abs - h / 2.0, 0.0, 0.0],
                     "axis": [1.0, 0.0, 0.0],
                     "operation": "new",
@@ -431,45 +628,220 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 }),
             )?;
             if !preview {
-                let riser = format!("{bname}_riser");
-                let r_riser = (d_col * 0.22).clamp(40.0, 260.0);
+                // 集液盘内腔（留外圈集液围堰）
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": (d_col / 2.0 - thk).max(40.0),
+                        "height": (h * 0.45 - thk).max(10.0),
+                        "base": [x_abs - h / 2.0 + thk, 0.0, 0.0],
+                        "axis": [1.0, 0.0, 0.0],
+                        "operation": "cut",
+                        "targets": [bname],
+                    }),
+                )?;
+                // 6 根周向升气管 + 顶部遮液帽（1 根种子 + solid.pattern.circular 环形阵列，仅 5 次调用）
+                let r_riser = (d_col * 0.085).clamp(28.0, 110.0);
+                let r_ring = (d_col * 0.27).clamp(r_riser + 25.0, d_col * 0.36);
+                let riser0 = format!("{bname}_r0");
                 cmd(
                     "solid.cylinder",
                     json!({
                         "radius": r_riser,
-                        "height": h,
-                        "base": [x_abs - h / 2.0, 0.0, 0.0],
+                        "height": h * 0.85,
+                        "base": [x_abs - h / 2.0, r_ring, 0.0],
                         "axis": [1.0, 0.0, 0.0],
                         "operation": "new",
-                        "body_name": riser,
+                        "body_name": riser0,
                     }),
                 )?;
                 cmd(
                     "solid.cylinder",
                     json!({
-                        "radius": (r_riser - thk).max(20.0),
-                        "height": h + 20.0,
-                        "base": [x_abs - h / 2.0 - 10.0, 0.0, 0.0],
+                        "radius": (r_riser - thk).max(15.0),
+                        "height": h,
+                        "base": [x_abs - h / 2.0 - 10.0, r_ring, 0.0],
                         "axis": [1.0, 0.0, 0.0],
                         "operation": "cut",
-                        "targets": [riser],
+                        "targets": [riser0],
                     }),
                 )?;
+                // 顶部防雨/遮液帽
+                let cap0 = format!("{bname}_cap0");
                 cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": r_riser * 1.28,
+                        "height": thk,
+                        "base": [x_abs + h * 0.42, r_ring, 0.0],
+                        "axis": [1.0, 0.0, 0.0],
+                        "operation": "new",
+                        "body_name": cap0,
+                    }),
+                )?;
+                let mut tools = vec![riser0.clone(), cap0.clone()];
+                if let Ok(rep) = cmd(
+                    "solid.pattern.circular",
+                    json!({
+                        "bodies": [riser0, cap0],
+                        "axis": { "origin": [0.0, 0.0, 0.0], "dir": [1.0, 0.0, 0.0] },
+                        "count": 6,
+                        "angle": "360 deg",
+                        "body_name_template": format!("{bname}_rc{{i}}"),
+                        "body_name_start": 1,
+                    }),
+                ) {
+                    if let Some(arr) = rep.get("created_bodies").and_then(|v| v.as_array()) {
+                        for v in arr {
+                            if let Some(s) = v.as_str() {
+                                tools.push(s.to_string());
+                            }
+                        }
+                    }
+                }
+                let _ = cmd(
                     "solid.combine",
                     json!({
                         "target": bname,
-                        "tools": [riser],
+                        "tools": tools,
                         "operation": "join",
                         "keep_tools": false,
                     }),
-                )?;
+                );
             }
             params.insert("standard".into(), json!("HG/T 21513-2014"));
             params.insert("diameter_mm".into(), json!(d_col));
             params.insert("height_mm".into(), json!(h));
             params.insert("thickness_mm".into(), json!(thk));
             (cname, bname, format!("受液盘 Ø{d_col:.0}×H{h:.0}"))
+        }
+        "lining" => {
+            // HG/T 20538-2016 / HG/T 20677-2013 钢衬防腐内衬层 + 可选壳体 Φ6 检漏/排气孔及检漏短管
+            let raw_lin = input
+                .lining_material
+                .as_deref()
+                .or(input.material.as_deref())
+                .unwrap_or("PTFE");
+            let lspec = crate::materials_data::lookup_lining(raw_lin)
+                .or_else(|| crate::materials_data::lining_spec(raw_lin))
+                .ok_or_else(|| {
+                    invalid(
+                        "lining_material",
+                        format!("未识别的衬里材料 {raw_lin}；支持 PTFE/PFA/FEP/PO/UHMWPE/PP/NR/IIR/EPDM/GLASS_FLAKE/GLASS/BRICK/GRAPHITE/AL2O3"),
+                    )
+                })?;
+            let lin_thk = input
+                .thickness_mm
+                .unwrap_or(lspec.default_thickness_mm)
+                .clamp(1.0, 100.0);
+            let lin_len = input
+                .lining_length_mm
+                .or(input.height_mm)
+                .unwrap_or(parent.slot.length_mm)
+                .clamp(50.0, parent.slot.length_mm);
+            let x_start = (x_abs - lin_len * 0.5).max(parent.slot.start_mm);
+            let with_vent = input.with_vent_hole.unwrap_or(lspec.vent_hole_allowed);
+            let boss_spec = crate::materials_data::find_vent_hole_boss(lspec.code);
+            if with_vent && !lspec.vent_hole_allowed {
+                return Err(invalid(
+                    "with_vent_hole",
+                    format!("{}（{}）严禁在壳体开设通气检漏孔（工艺红线）", lspec.name_cn, lspec.code),
+                ));
+            }
+            control::progress(
+                0.25,
+                &format!("创建防腐内衬 {id}：{} δ{lin_thk:.1}×L{lin_len:.0}", lspec.code),
+            );
+            let (_cid, cname, bname) = create_component(&format!("LINING_{}_DN{di:.0}", lspec.code))?;
+            let r_out_lin = di * 0.5;
+            let r_in_lin = (r_out_lin - lin_thk).max(20.0);
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": r_out_lin,
+                    "height": lin_len,
+                    "base": [x_start, 0.0, 0.0],
+                    "axis": [1.0, 0.0, 0.0],
+                    "operation": "new",
+                    "body_name": bname,
+                }),
+            )?;
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": r_in_lin,
+                    "height": lin_len + 20.0,
+                    "base": [x_start - 10.0, 0.0, 0.0],
+                    "axis": [1.0, 0.0, 0.0],
+                    "operation": "cut",
+                    "targets": [bname],
+                }),
+            )?;
+            // 可选壳体 Φ6 通气检漏孔短管（HG/T 20538-2016，布置在筒体外壁）
+            if !preview && with_vent {
+                let vd = radial_dir(input.angle_deg);
+                let r_shell_out = di * 0.5 + t_shell;
+                let boss_b = format!("{bname}_vent");
+                let boss_r = 9.0;
+                let boss_h = 30.0;
+                let vent_x = x_start + lin_len * 0.5;
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": boss_r,
+                        "height": boss_h,
+                        "base": [vent_x, vd[1] * (r_shell_out - 2.0), vd[2] * (r_shell_out - 2.0)],
+                        "axis": vd,
+                        "operation": "new",
+                        "body_name": boss_b,
+                    }),
+                )?;
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": 3.0,
+                        "height": boss_h + 16.0,
+                        "base": [vent_x, vd[1] * (r_shell_out - 8.0), vd[2] * (r_shell_out - 8.0)],
+                        "axis": vd,
+                        "operation": "cut",
+                        "targets": [boss_b],
+                    }),
+                )?;
+                cmd(
+                    "solid.combine",
+                    json!({
+                        "target": bname,
+                        "tools": [boss_b],
+                        "operation": "join",
+                        "keep_tools": false,
+                    }),
+                )?;
+            }
+            let area_m2 = std::f64::consts::PI * di * lin_len * 1e-6;
+            let mass_kg = area_m2 * (lin_thk * 1e-3) * lspec.density_kg_m3;
+            params.insert("standard".into(), json!(lspec.standard));
+            params.insert("lining_code".into(), json!(lspec.code));
+            params.insert("lining_name".into(), json!(lspec.name_cn));
+            params.insert("thickness_mm".into(), json!(lin_thk));
+            params.insert("lining_length_mm".into(), json!(lin_len));
+            params.insert("lining_area_m2".into(), json!((area_m2 * 100.0).round() / 100.0));
+            params.insert("mass_kg".into(), json!((mass_kg * 10.0).round() / 10.0));
+            params.insert("with_vent_hole".into(), json!(with_vent));
+            params.insert("vacuum_safe".into(), json!(lspec.vacuum_safe));
+            params.insert("max_temp_c".into(), json!(lspec.max_temp_c));
+            if let Some(bs) = boss_spec {
+                params.insert("vent_hole_boss".into(), json!(bs.boss_spec));
+            }
+            (
+                cname,
+                bname,
+                format!(
+                    "{} {} δ{lin_thk:.1}×L{lin_len:.0}{}",
+                    lspec.standard,
+                    lspec.code,
+                    if with_vent { " (含Φ6检漏孔)" } else { "" }
+                ),
+            )
         }
         _ => unreachable!(),
     };

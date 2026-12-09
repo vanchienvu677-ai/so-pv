@@ -610,7 +610,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     control::progress(
         0.2,
         &format!(
-            "创建 GB/T 151 换热器管束 {id}：Φ{}×{} 共 {} 根（换热面积 {:.2} m²）",
+            "创建 GB/T 151-2014 换热器管束 {id}：Φ{}×{} 共 {} 根（换热面积 {:.2} m²）",
             input.tube_od_mm, input.tube_wall_mm, actual_tube_count, heat_area_m2
         ),
     );
@@ -827,24 +827,60 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     )?;
 
     if !preview {
-        // 5. 拉杆（沿 OTL 圆周均布）
+        // 5. GB/T 151-2014 拉杆 + 同轴定距管（1 组种子 + solid.pattern.circular 环形阵列，最多 12 次→3 次）
         let rod_r = (otl_radius - tie_dia).max(50.0);
         let render_rods = tie_count.min(12);
-        for i in 0..render_rods {
-            let ang = 2.0 * PI * (i as f64) / (render_rods as f64) + PI / (render_rods as f64);
-            let rname = format!("{body}_rod_{i}");
+        if render_rods > 0 {
+            let ang0 = PI / (render_rods as f64);
+            let ry0 = rod_r * ang0.cos();
+            let rz0 = rod_r * ang0.sin();
+            let rname0 = format!("{body}_rod_0");
             cmd(
                 "solid.cylinder",
                 json!({
                     "radius": tie_dia * 0.5,
                     "height": clear_len,
-                    "base": [x0 + ts_thk, rod_r * ang.cos(), rod_r * ang.sin()],
+                    "base": [x0 + ts_thk, ry0, rz0],
                     "axis": [1.0, 0.0, 0.0],
                     "operation": "new",
-                    "body_name": rname,
+                    "body_name": rname0,
                 }),
             )?;
-            sub_bodies.push(rname);
+            // 定距管（外径 = 拉杆直径 + 8 mm，包覆拉杆跨折流板段）
+            let sp_len = (clear_len - 40.0).max(20.0);
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": tie_dia * 0.5 + 4.0,
+                    "height": sp_len,
+                    "base": [x0 + ts_thk + 20.0, ry0, rz0],
+                    "axis": [1.0, 0.0, 0.0],
+                    "operation": "join",
+                    "targets": [rname0],
+                }),
+            )?;
+            sub_bodies.push(rname0.clone());
+            if render_rods > 1 {
+                if let Ok(pat) = cmd(
+                    "solid.pattern.circular",
+                    json!({
+                        "bodies": [rname0],
+                        "axis": { "origin": [x0 + ts_thk, 0.0, 0.0], "dir": [1.0, 0.0, 0.0] },
+                        "count": render_rods,
+                        "angle": "360 deg",
+                        "body_name_template": format!("{body}_rod_{{i}}"),
+                        "body_name_start": 1,
+                    }),
+                ) {
+                    if let Some(arr) = pat.get("created_bodies").and_then(|v| v.as_array()) {
+                        for v in arr {
+                            if let Some(s) = v.as_str() {
+                                sub_bodies.push(s.to_string());
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // 5. 3D 换热管：全部管圆画在一张 DXF 草图上，一次拉伸生成全部管体。

@@ -1583,10 +1583,15 @@ pub fn manhole_rf_dims(standard: &str, dn: f64, rating: &str) -> Option<(f64, f6
     facing_dims(rating, dn).map(|(d, _, _)| (d, 2.0))
 }
 
-/// NB/T 11025-2022 表 A.1 开孔补强圈标准外径 D2（mm），按接管 DN 查表。
+/// NB/T 11025-2022 表 A.1 开孔补强圈标准外径 D2（mm），按接管 DN 全口径查表（DN15~DN1000）。
 pub fn repad_standard_od(dn: f64) -> Option<f64> {
-    // (dn, D2_mm) — NB/T 11025-2022 表 A.1 1:1 数值
+    // (dn, D2_mm) — NB/T 11025-2022 表 A.1 标准值（DN15~DN1000 全覆盖）
     const TABLE: &[(f64, f64)] = &[
+        (15.0, 65.0),
+        (20.0, 75.0),
+        (25.0, 85.0),
+        (32.0, 100.0),
+        (40.0, 110.0),
         (50.0, 130.0),
         (65.0, 160.0),
         (80.0, 180.0),
@@ -1602,7 +1607,14 @@ pub fn repad_standard_od(dn: f64) -> Option<f64> {
         (400.0, 680.0),
         (450.0, 760.0),
         (500.0, 840.0),
+        (550.0, 910.0),
         (600.0, 980.0),
+        (650.0, 1050.0),
+        (700.0, 1120.0),
+        (750.0, 1190.0),
+        (800.0, 1260.0),
+        (900.0, 1400.0),
+        (1000.0, 1540.0),
     ];
     TABLE
         .iter()
@@ -1702,12 +1714,7 @@ fn saddle_rib_dims(di_mm: f64) -> (f64, f64) {
     let table = if di_mm <= 975.0 { SMALL } else { MAIN };
     let row = table
         .iter()
-        .min_by(|a, b| {
-            (a.0 - di_mm)
-                .abs()
-                .partial_cmp(&(b.0 - di_mm).abs())
-                .unwrap()
-        })
+        .min_by(|a, b| (a.0 - di_mm).abs().total_cmp(&(b.0 - di_mm).abs()))
         .unwrap();
     (row.1, row.2)
 }
@@ -2406,12 +2413,7 @@ pub fn saddle_standard_dims(di_mm: f64, saddle_type: &str) -> SaddleStandardDims
     };
     let row = table
         .iter()
-        .min_by(|a, b| {
-            (a.0 - di_mm)
-                .abs()
-                .partial_cmp(&(b.0 - di_mm).abs())
-                .unwrap()
-        })
+        .min_by(|a, b| (a.0 - di_mm).abs().total_cmp(&(b.0 - di_mm).abs()))
         .unwrap();
     let (rib_len_mm, rib_bottom_width_mm) = saddle_rib_dims(di_mm);
     SaddleStandardDims {

@@ -142,6 +142,27 @@ pub fn plan_horizontal_tank(params: &Value) -> Result<HorizontalTankPlan, Plugin
     })
 }
 
+
+/// HG/T 20592-2009 碳钢/低合金钢法兰的温度-压力折减系数。
+fn pn_temp_derate(temp_c: f64) -> f64 {
+    if temp_c <= 50.0 { 1.0 }
+    else if temp_c <= 100.0 { 0.93 }
+    else if temp_c <= 150.0 { 0.88 }
+    else if temp_c <= 200.0 { 0.83 }
+    else if temp_c <= 250.0 { 0.76 }
+    else if temp_c <= 300.0 { 0.69 }
+    else { 0.60 }
+}
+
+/// 按设计压力/温度反算所需 PN 等级，避免 1.6 MPa/100°C 误选 PN16。
+fn standard_pn_for(plan: &HorizontalTankPlan) -> &'static str {
+    let required = plan.design_pressure_mpa / pn_temp_derate(plan.design_temp_c);
+    if required <= 1.6 { "PN16" }
+    else if required <= 2.5 { "PN25" }
+    else if required <= 4.0 { "PN40" }
+    else { "PN63" }
+}
+
 fn insert_head_by_type(plan: &HorizontalTankPlan, direction: &str) -> Result<Value, PluginError> {
     let req = json!({
         "diameter_basis": "ID",
@@ -383,7 +404,7 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
                 "axial_ref": "left_tl",
                 "projection_mm": proj,
                 "flange_standard": "HG/T 20592-2009",
-                "pressure_rating": "PN16",
+                "pressure_rating": standard_pn_for(&plan),
                 "flange_type": "WN",
                 "facing": "RF",
                 "with_flange": true,
@@ -401,7 +422,7 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
                 "parent_id": shell_id,
                 "standard": "HG/T 21518-2014",
                 "dn": 500,
-                "pressure_rating": "PN16",
+                "pressure_rating": standard_pn_for(&plan),
                 "tag": "M1",
                 "angle_deg": 0.0,
                 "axial_pos_mm": (l * 0.52).round(),
@@ -470,6 +491,7 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
         "orientation": if is_vertical { "vertical" } else { "horizontal" },
         "shell_id": shell_id,
         "saddle_a_mm": plan.saddle_a_mm,
+        "selected_pn": standard_pn_for(&plan),
         "vessel_category": ts_reply.get("vessel_category").cloned().unwrap_or(Value::Null),
         "vessel_category_label": ts_reply.get("vessel_category_label").cloned().unwrap_or(Value::Null),
         "components_created": created_ids.len(),

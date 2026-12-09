@@ -127,6 +127,92 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     )?;
 
     if !preview {
+        // 精细化：进出口引出直管段 + 4 排轴向支撑支架（1 排种子 + 圆形阵列，共仅增 6 次调用）
+        let r_coil = coil_dia * 0.5;
+        let coil_len = turns * pitch;
+        let stub_len = (tube_od * 4.5).clamp(150.0, 350.0);
+        let mut tools: Vec<String> = Vec::new();
+
+        // 入口引出管（起点 x_abs 处沿 +Y 切向/径向伸出）
+        let inlet_b = format!("{body}_in");
+        cmd(
+            "solid.cylinder",
+            json!({
+                "radius": tube_od * 0.5,
+                "height": stub_len,
+                "base": [x_abs, r_coil - tube_od * 0.3, 0.0],
+                "axis": [0.0, 1.0, 0.0],
+                "operation": "new",
+                "body_name": inlet_b,
+            }),
+        )?;
+        tools.push(inlet_b);
+
+        // 出口引出管（终点 x_abs + coil_len 处沿 -Y 伸出）
+        let outlet_b = format!("{body}_out");
+        cmd(
+            "solid.cylinder",
+            json!({
+                "radius": tube_od * 0.5,
+                "height": stub_len,
+                "base": [x_abs + coil_len, r_coil - tube_od * 0.3, 0.0],
+                "axis": [0.0, 1.0, 0.0],
+                "operation": "new",
+                "body_name": outlet_b,
+            }),
+        )?;
+        tools.push(outlet_b);
+
+        // 4 排轴向支撑扁钢（沿筒体轴向贯穿盘管高度，用 1 块种子 + solid.pattern.circular 均布 4 排）
+        let bar_h = coil_len + pitch * 0.6;
+        let bar_r = if placement == "external" {
+            r_coil - tube_od * 0.5 - 6.0
+        } else {
+            r_coil + tube_od * 0.5 + 6.0
+        };
+        let bar_seed = format!("{body}_sup0");
+        cmd(
+            "solid.box",
+            json!({
+                "length": bar_h,
+                "width": 12.0,
+                "height": 40.0,
+                "corner": [x_abs - pitch * 0.3, bar_r - 6.0, -20.0],
+                "operation": "new",
+                "body_name": bar_seed,
+            }),
+        )?;
+        tools.push(bar_seed.clone());
+        if let Ok(pat) = cmd(
+            "solid.pattern.circular",
+            json!({
+                "bodies": [bar_seed],
+                "axis": { "origin": [x_abs, 0.0, 0.0], "dir": [1.0, 0.0, 0.0] },
+                "count": 4,
+                "angle": "360 deg",
+                "body_name_template": format!("{body}_sup{{i}}"),
+                "body_name_start": 1,
+            }),
+        ) {
+            if let Some(arr) = pat.get("created_bodies").and_then(|v| v.as_array()) {
+                for v in arr {
+                    if let Some(s) = v.as_str() {
+                        tools.push(s.to_string());
+                    }
+                }
+            }
+        }
+
+        let _ = cmd(
+            "solid.combine",
+            json!({
+                "target": body,
+                "tools": tools,
+                "operation": "join",
+                "touching": "one_body",
+                "keep_tools": false,
+            }),
+        );
         cmd(
             "material.assign",
             json!({ "bodies": [body], "material": host_material }),
@@ -134,6 +220,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     }
 
     let mut params = Map::new();
+    params.insert("standard".into(), json!("HG/T 20582-2020"));
     params.insert("placement".into(), json!(placement));
     params.insert("coil_diameter_mm".into(), json!(coil_dia));
     params.insert("tube_od_mm".into(), json!(tube_od));

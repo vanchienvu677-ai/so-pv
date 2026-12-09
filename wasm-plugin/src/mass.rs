@@ -114,11 +114,39 @@ pub fn main_component_metrics(c: &MainComponent) -> MainGeoMetrics {
                 metal_kg: (v_out - v_in).max(0.0) * 1e-9 * rho,
             }
         }
-        "flat_head" => MainGeoMetrics {
-            volume_m3: 0.0,
-            inner_area_m2: PI * ri * ri * 1e-6,
-            metal_kg: PI * ro * ro * t * 1e-9 * rho,
-        },
+        "flat_head" => {
+            let fh_type = c
+                .params
+                .get("flat_head_type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("welded");
+            let total_d = c
+                .params
+                .get("total_depth_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(t);
+            let r_plate = if fh_type == "bolted_blind" {
+                c.params
+                    .get("flange_od_mm")
+                    .and_then(|v| v.as_f64())
+                    .map(|d| d * 0.5)
+                    .unwrap_or(ro)
+            } else {
+                ro
+            };
+            let plate_vol = PI * r_plate * r_plate * t;
+            let sf_len = if fh_type == "flanged" {
+                (total_d - t).max(0.0)
+            } else {
+                0.0
+            };
+            let sf_vol = PI * (ro * ro - ri * ri).max(0.0) * sf_len;
+            MainGeoMetrics {
+                volume_m3: PI * ri * ri * sf_len * 1e-9,
+                inner_area_m2: (PI * ri * ri + 2.0 * PI * ri * sf_len) * 1e-6,
+                metal_kg: (plate_vol + sf_vol) * 1e-9 * rho,
+            }
+        }
         "cone" => {
             let basis = c
                 .params
@@ -606,11 +634,12 @@ pub fn attachment_mass_kg(att: &Attachment) -> f64 {
                 .unwrap_or(5.0);
             (PI * (d * 0.5).powi(2) + PI * d * h) * t_p * 1e-9 * rho
         }
-        "safety_valve" | "breather_valve" | "flame_arrestor" | "platform" | "ladder" => att
-            .params
-            .get("mass_kg")
-            .and_then(|v| v.as_f64())
-            .unwrap_or(0.0),
+        "safety_valve" | "breather_valve" | "flame_arrestor" | "platform" | "ladder" | "lining" => {
+            att.params
+                .get("mass_kg")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0)
+        }
         _ => 0.0,
     }
 }

@@ -118,7 +118,7 @@ pub fn classify_tsg21(medium_group: &str, design_pressure_mpa: f64, volume_m3: f
             label: "非监检容器",
             regulated: false,
             note: format!(
-                "{group_cn} · p={design_pressure_mpa:.2} MPa · V={volume_m3:.3} m³（低于 TSG 21 §1.3 门槛 p≥0.1 MPa 且 V≥0.03 m³）"
+                "{group_cn} · p={design_pressure_mpa:.2} MPa · V={volume_m3:.3} m³（低于 TSG 21-2016 §1.3 门槛 p≥0.1 MPa 且 V≥0.03 m³）"
             ),
         };
     }
@@ -420,7 +420,7 @@ pub fn update(params: &Value) -> Result<Value, PluginError> {
         let reason = opt_str(params, "vessel_category_override_reason").ok_or_else(|| {
             invalid(
                 "vessel_category_override_reason",
-                "人工覆写容器类别必须填写非空覆盖理由（TSG 21 溯源要求）",
+                "人工覆写容器类别必须填写非空覆盖理由（TSG 21-2016 溯源要求）",
             )
         })?;
         doc.tech_spec.vessel_category = ov_cat.to_string();

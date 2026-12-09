@@ -88,7 +88,7 @@ pub fn rating_to_mpa(rating: &str) -> Option<f64> {
     None
 }
 
-/// 纯函数执行 GB/T 150.3 内压壁厚、法兰超压、开孔补强与水压试验压力校核。
+/// 纯函数执行 GB/T 150.3-2024 内压壁厚、法兰超压、开孔补强与水压试验压力校核。
 pub fn evaluate(doc: &Document) -> StrengthReport {
     let mut rep = StrengthReport::default();
     let Some(a) = doc.assembly() else {
@@ -171,6 +171,51 @@ pub fn evaluate(doc: &Document) -> StrengthReport {
             "elliptical_head" => Some(p * di / (2.0 * st * phi - 0.5 * p).max(1.0)),
             "spherical_head" => Some(p * di / (4.0 * st * phi - p).max(1.0)),
             "dished_head" => Some(1.54 * p * di / (2.0 * st * phi - p).max(1.0)),
+            "cone" => {
+                let alpha_deg = c
+                    .params
+                    .get("half_apex_angle_deg")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(30.0)
+                    .clamp(5.0, 60.0);
+                let is_knuckled = c
+                    .params
+                    .get("is_knuckled")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                if alpha_deg > 30.0 && !is_knuckled {
+                    rep.findings.push(StrengthFinding {
+                        severity: "warning",
+                        kind: "cone_knuckle_recommended",
+                        item: c.id.clone(),
+                        message: format!(
+                            "锥壳 {} 半顶角 {:.1}° > 30° 且未设置折边过渡圆弧，按 GB/T 150.3-2024 / GB/T 25198-2023 建议采用折边锥壳（设置 knuckle_radius_large_mm / knuckle_radius_small_mm）",
+                            c.id, alpha_deg
+                        ),
+                    });
+                }
+                let cos_a = alpha_deg.to_radians().cos().max(0.25);
+                Some(p * di / ((2.0 * st * phi - p).max(1.0) * cos_a))
+            }
+            "flat_head" => {
+                let denom = (st * phi).max(1.0);
+                let fh_type = c
+                    .params
+                    .get("flat_head_type")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("welded");
+                let k_factor = c
+                    .params
+                    .get("k_factor")
+                    .and_then(|v| v.as_f64())
+                    .filter(|&k| k > 0.0)
+                    .unwrap_or(match fh_type {
+                        "flanged" => 0.33,
+                        "bolted_blind" => 0.30,
+                        _ => 0.40,
+                    });
+                Some(di * (k_factor * p / denom).sqrt())
+            }
             _ => None,
         };
         if let Some(dc) = delta_calc {
@@ -181,7 +226,7 @@ pub fn evaluate(doc: &Document) -> StrengthReport {
                     kind: "thickness_insufficient",
                     item: c.id.clone(),
                     message: format!(
-                        "{}（{}，Di={di:.0}）有效厚度 {:.1} mm 小于 GB/T 150.3 内压计算厚度 {:.1} mm（p={p:.2} MPa，[σ]^t={st:.0}，φ={phi:.2}）",
+                        "{}（{}，Di={di:.0}）有效厚度 {:.1} mm 小于 GB/T 150.3-2024 内压计算厚度 {:.1} mm（p={p:.2} MPa，[σ]^t={st:.0}，φ={phi:.2}）",
                         c.id, mat, delta_eff, dc
                     ),
                 });
@@ -205,15 +250,32 @@ pub fn evaluate(doc: &Document) -> StrengthReport {
                 .and_then(|v| v.as_str())
                 .unwrap_or(&att.id);
             if let Some(rating) = att.params.get("pressure_rating").and_then(|v| v.as_str()) {
-                if let Some(rmpa) = rating_to_mpa(rating) {
+                if let Some(rmpa_20) = rating_to_mpa(rating) {
+                    // HG/T 20592-2009 表 4.0.4 温度-压力额定值折减（碳钢/低合金钢近似系数）
+                    let derate = if temp_c <= 50.0 {
+                        1.0
+                    } else if temp_c <= 100.0 {
+                        0.93
+                    } else if temp_c <= 150.0 {
+                        0.88
+                    } else if temp_c <= 200.0 {
+                        0.83
+                    } else if temp_c <= 250.0 {
+                        0.76
+                    } else if temp_c <= 300.0 {
+                        0.69
+                    } else {
+                        0.60
+                    };
+                    let rmpa_t = rmpa_20 * derate;
                     rep.checked_flanges += 1;
-                    if rmpa + 1e-6 < p {
+                    if rmpa_t + 1e-6 < p {
                         rep.findings.push(StrengthFinding {
                             severity: "error",
                             kind: "flange_under_rated",
                             item: tag.to_string(),
                             message: format!(
-                                "管口/人孔 {} 法兰压力等级 {}（≈{rmpa:.1} MPa）低于设备设计压力 {p:.2} MPa",
+                                "管口/人孔 {} 法兰压力等级 {} 在 {temp_c:.0}°C 下允许压力≈{rmpa_t:.2} MPa（HG/T 20592-2009 温压折减），低于设备设计压力 {p:.2} MPa",
                                 tag, rating
                             ),
                         });
@@ -221,13 +283,18 @@ pub fn evaluate(doc: &Document) -> StrengthReport {
                 }
             }
             let dn = att.params.get("dn").and_then(|v| v.as_f64()).unwrap_or(0.0);
-            if dn > 89.0 && !repad_tags.contains(tag) {
+            let is_forged_neck = att
+                .params
+                .get("forged_neck")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if dn > 89.0 && !repad_tags.contains(tag) && !is_forged_neck {
                 rep.findings.push(StrengthFinding {
                     severity: "warning",
                     kind: "nozzle_needs_repad",
                     item: tag.to_string(),
                     message: format!(
-                        "管口/人孔 {}（DN{dn:.0} > 89 mm）超出 GB/T 150.3 常规免补强口径，尚未配置补强圈（请核核等面积补强）",
+                        "管口/人孔 {}（DN{dn:.0} > 89 mm）超出 GB/T 150.3-2024 常规免补强口径，尚未配置补强圈（请复核等面积补强）",
                         tag
                     ),
                 });
@@ -250,7 +317,67 @@ pub fn evaluate(doc: &Document) -> StrengthReport {
         }
     }
 
-    // 3) TSG 21 耐压试验压力校核
+    // 2b) 鞍式支座允许载荷校核（NB/T 47065.1-2018）
+    let saddles: Vec<&crate::schema::Attachment> = a
+        .attachments
+        .iter()
+        .filter(|t| t.kind == "saddle")
+        .collect();
+    if !saddles.is_empty() {
+        let metal_kg: f64 = a
+            .main_components
+            .iter()
+            .map(crate::mass::main_mass_kg)
+            .sum::<f64>()
+            + a.attachments
+                .iter()
+                .map(crate::mass::attachment_mass_kg)
+                .sum::<f64>();
+        let water_kg = crate::panel::vessel_volume_m3(doc) * 1000.0;
+        let hydro_kg = metal_kg + water_kg;
+        let per_saddle_kn = hydro_kg * 9.81 / 1000.0 / (saddles.len() as f64);
+        for s in &saddles {
+            let allow_kn = s
+                .params
+                .get("allowable_load_kn")
+                .and_then(|v| v.as_f64())
+                .or_else(|| {
+                    let stype = s
+                        .params
+                        .get("saddle_type")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("BI");
+                    let pid = s.parent_id.as_deref().unwrap_or("");
+                    let di = a
+                        .main_components
+                        .iter()
+                        .find(|c| c.id == pid)
+                        .map(|c| crate::mass::main_di_tn(c).0)
+                        .unwrap_or(0.0);
+                    crate::vcad_saddle_data::lookup_saddle_load(stype, di)
+                        .map(|r| r.allowable_load_kn)
+                });
+            if let Some(allow) = allow_kn.filter(|&v| v > 0.0) {
+                if per_saddle_kn > allow {
+                    rep.findings.push(StrengthFinding {
+                        severity: "error",
+                        kind: "saddle_overloaded",
+                        item: s.id.clone(),
+                        message: format!(
+                            "鞍式支座 {} 单座充水载荷 {:.1} kN 超过 NB/T 47065.1-2018 允许载荷 {:.1} kN（充水总重 {:.0} kg，共 {} 座）",
+                            s.id,
+                            per_saddle_kn,
+                            allow,
+                            hydro_kg,
+                            saddles.len()
+                        ),
+                    });
+                }
+            }
+        }
+    }
+
+    // 3) TSG 21-2016 耐压试验压力校核
     let test_med = ch.and_then(|c| c.test_medium.as_deref()).unwrap_or("water");
     let coeff = if test_med.eq_ignore_ascii_case("air") || test_med.eq_ignore_ascii_case("nitrogen")
     {
@@ -267,7 +394,7 @@ pub fn evaluate(doc: &Document) -> StrengthReport {
                 kind: "test_pressure_low",
                 item: "tech_spec".into(),
                 message: format!(
-                    "设定试验压力 {pt_set:.2} MPa 低于 TSG 21 最小要求 {pt_min:.2} MPa（{coeff:.2}×{p:.2}×[σ]/[σ]^t）"
+                    "设定试验压力 {pt_set:.2} MPa 低于 TSG 21-2016 最小要求 {pt_min:.2} MPa（{coeff:.2}×{p:.2}×[σ]/[σ]^t）"
                 ),
             });
         }

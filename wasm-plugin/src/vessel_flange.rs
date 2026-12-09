@@ -250,7 +250,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             )?;
         }
 
-        // 标准均布螺栓孔（圆形阵列：固定 2 次宿主调用）
+        // 标准均布螺栓孔（圆形阵列：固定 2 次宿主调用）+ NB/T 47027-2012 双头螺柱与螺母（1 颗种子 + 圆形阵列，4 次调用）
         if with_bolt_holes && dims.bolt_count > 0 {
             cut_bolt_circle_pattern(
                 &body,
@@ -266,6 +266,78 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 dims.bolt_count,
                 true,
             )?;
+            let r_bc = dims.bolt_circle_mm * 0.5;
+            let bolt_r = ((dims.bolt_hole_mm - 2.0).max(10.0)) * 0.5;
+            let nut_r = bolt_r * 1.65;
+            let nut_h = (bolt_r * 1.6).clamp(12.0, 36.0);
+            let th0 = std::f64::consts::PI / (dims.bolt_count as f64);
+            let (by, bz) = (r_bc * th0.cos(), r_bc * th0.sin());
+            let st_seed = format!("{body}_vfst0");
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": bolt_r,
+                    "height": dims.thickness_mm + 2.0 * nut_h + 14.0,
+                    "base": [x_ring - nut_h - 7.0, by, bz],
+                    "axis": [1.0, 0.0, 0.0],
+                    "operation": "new",
+                    "body_name": st_seed,
+                }),
+            )?;
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": nut_r,
+                    "height": nut_h,
+                    "base": [x_ring - nut_h, by, bz],
+                    "axis": [1.0, 0.0, 0.0],
+                    "operation": "join",
+                    "targets": [st_seed],
+                }),
+            )?;
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": nut_r,
+                    "height": nut_h,
+                    "base": [x_ring + dims.thickness_mm, by, bz],
+                    "axis": [1.0, 0.0, 0.0],
+                    "operation": "join",
+                    "targets": [st_seed],
+                }),
+            )?;
+            let mut st_tools = vec![st_seed.clone()];
+            if dims.bolt_count > 1 {
+                if let Ok(pat) = cmd(
+                    "solid.pattern.circular",
+                    json!({
+                        "bodies": [st_seed],
+                        "axis": { "origin": [x_ring, 0.0, 0.0], "dir": [1.0, 0.0, 0.0] },
+                        "count": dims.bolt_count,
+                        "angle": "360 deg",
+                        "body_name_template": format!("{body}_vfst{{i}}"),
+                        "body_name_start": 1,
+                    }),
+                ) {
+                    if let Some(arr) = pat.get("created_bodies").and_then(|v| v.as_array()) {
+                        for v in arr {
+                            if let Some(s) = v.as_str() {
+                                st_tools.push(s.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+            let _ = cmd(
+                "solid.combine",
+                json!({
+                    "target": body,
+                    "tools": st_tools,
+                    "operation": "join",
+                    "touching": "one_body",
+                    "keep_tools": false,
+                }),
+            );
         }
 
         // 密封面：RF 突面 D2、MFM 榫面 D4、TG 槽面 D2/D3，FF 全平面。

@@ -173,15 +173,15 @@ fn revolve_band(
     half_angle_deg: f64,
 ) -> Result<(), PluginError> {
     cmd("sketch.create", json!({ "plane": "XZ", "name": name }))?;
-    // XZ 草图的局部 y 轴朝世界 -Z，故 z 取负写入。
+    // XZ 草图的局部 y 轴朝世界 -Z，z 取正写入才会落在筒体下方。
     cmd(
         "sketch.line",
         json!({
             "points": [
-                [x0, -r_out],
-                [x1, -r_out],
-                [x1, -r_in],
-                [x0, -r_in],
+                [x0, r_out],
+                [x1, r_out],
+                [x1, r_in],
+                [x0, r_in],
             ],
             "closed": true,
         }),
@@ -526,7 +526,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 )?;
                 extrude(&sk_rib, rib_t, y - rib_t / 2.0, "join", &body)?;
             }
-            // 5) 底板地脚螺栓孔（2孔或4孔）
+            // 5) 底板地脚螺栓孔（2孔或4孔，滑动端长圆孔）：单张 XY DXF 一次拉伸切除（12次→3次宿主调用）
             let bolt_r = std_dims.bolt_hole_mm / 2.0;
             let z_off = (std_dims.bolt_pitch_mm / 2.0).min(base_w / 2.0 - 25.0);
             let x_offsets: Vec<f64> = if std_dims.bolt_x_pitch_mm > 1.0 {
@@ -535,51 +535,39 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             } else {
                 vec![width / 2.0]
             };
+            let slot_len = std_dims.bolt_slot_len_mm.max(2.0 * bolt_r);
+            let is_slot = *cur_end == "sliding" && slot_len > 2.0 * bolt_r + 0.5;
+            let sk_bolt = format!("Sk_SaddleBolt_{comp_id}");
+            cmd("sketch.create", json!({ "plane": "XY", "name": sk_bolt }))?;
             for &bx in &x_offsets {
-                for &bz in &[-z_off, z_off] {
-                    let slot_len = std_dims.bolt_slot_len_mm.max(2.0 * bolt_r);
-                    if *cur_end == "sliding" && slot_len > 2.0 * bolt_r + 0.5 {
-                        // 滑动端地脚螺栓孔为长圆孔：两端圆柱 + 中间矩形，沿筒体轴向（X）开长。
-                        let half_move = (slot_len - 2.0 * bolt_r) / 2.0;
-                        for dx in [-half_move, half_move] {
-                            cmd(
-                                "solid.cylinder",
-                                json!({
-                                    "radius": bolt_r,
-                                    "height": base_t + 20.0,
-                                    "base": [bx + dx, bz, -center_h - 10.0],
-                                    "axis": [0.0, 0.0, 1.0],
-                                    "operation": "cut",
-                                    "targets": [body],
-                                }),
-                            )?;
+                for &by in &[-z_off, z_off] {
+                    if is_slot {
+                        // 长圆孔：两段半圆 + 直边，24 段折线闭合，避免依赖 file 权限的 DXF 导入。
+                        let hm = (slot_len - 2.0 * bolt_r) / 2.0;
+                        let segs = 12usize;
+                        let mut pts: Vec<[f64; 2]> = Vec::with_capacity(segs * 2 + 2);
+                        for k in 0..=segs {
+                            let a = -std::f64::consts::FRAC_PI_2
+                                + std::f64::consts::PI * (k as f64) / (segs as f64);
+                            pts.push([bx + hm + bolt_r * a.cos(), by + bolt_r * a.sin()]);
                         }
-                        cmd(
-                            "solid.box",
-                            json!({
-                                "length": 2.0 * half_move,
-                                "width": 2.0 * bolt_r,
-                                "height": base_t + 20.0,
-                                "corner": [bx - half_move, bz - bolt_r, -center_h - 10.0],
-                                "operation": "cut",
-                                "targets": [body],
-                            }),
-                        )?;
+                        for k in 0..=segs {
+                            let a = std::f64::consts::FRAC_PI_2
+                                + std::f64::consts::PI * (k as f64) / (segs as f64);
+                            pts.push([bx - hm + bolt_r * a.cos(), by + bolt_r * a.sin()]);
+                        }
+                        cmd("sketch.line", json!({ "points": pts, "closed": true }))?;
                     } else {
-                        cmd(
-                            "solid.cylinder",
-                            json!({
-                                "radius": bolt_r,
-                                "height": base_t + 20.0,
-                                "base": [bx, bz, -center_h - 10.0],
-                                "axis": [0.0, 0.0, 1.0],
-                                "operation": "cut",
-                                "targets": [body],
-                            }),
-                        )?;
+                        let mut pts: Vec<[f64; 2]> = Vec::with_capacity(24);
+                        for k in 0..24 {
+                            let a = std::f64::consts::TAU * (k as f64) / 24.0;
+                            pts.push([bx + bolt_r * a.cos(), by + bolt_r * a.sin()]);
+                        }
+                        cmd("sketch.line", json!({ "points": pts, "closed": true }))?;
                     }
                 }
             }
+            extrude(&sk_bolt, base_t + 20.0, -center_h - 10.0, "cut", &body)?;
         }
 
         // 6) 耐磨板：同轴带，内径 = 筒体外径，宽 b4、包角 +12°
@@ -656,8 +644,15 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         params.insert("bolt_hole_mm".into(), json!(std_dims.bolt_hole_mm));
         params.insert("bolt_slot_len_mm".into(), json!(std_dims.bolt_slot_len_mm));
         params.insert("representation".into(), json!(rep));
+        params.insert("standard".into(), json!("NB/T 47065.1-2018"));
         params.insert("standard_ref".into(), json!("NB/T 47065.1-2018"));
         params.insert("geometry_mass_kg".into(), json!(measured_mass_kg));
+        if let Some(vl) = crate::vcad_saddle_data::lookup_saddle_load(&saddle_type, di) {
+            params.insert("model_key".into(), json!(vl.model_key));
+            params.insert("bolt_spec".into(), json!(vl.bolt_spec));
+            params.insert("allowable_load_kn".into(), json!(vl.allowable_load_kn));
+            params.insert("handbook_weight_kg".into(), json!(vl.handbook_weight_kg));
+        }
 
         doc.assembly_mut().attachments.push(Attachment {
             id: id.clone(),

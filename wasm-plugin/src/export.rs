@@ -152,18 +152,56 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                     "GB/T 25198-2023",
                     String::new(),
                 ),
-                "flat_head" => (
-                    "平盖封头",
-                    format!("FHA DN{di:.0}×{tn:.0}"),
-                    "GB/T 150.3-2024",
-                    String::new(),
-                ),
-                "cone" => (
-                    "锥段/锥封头",
-                    format!("DN{di:.0}×{tn:.0}"),
-                    "GB/T 25198-2023",
-                    String::new(),
-                ),
+                "flat_head" => {
+                    let fh_type = c
+                        .params
+                        .get("flat_head_type")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("welded");
+                    let k = c
+                        .params
+                        .get("k_factor")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(match fh_type {
+                            "flanged" => 0.33,
+                            "bolted_blind" => 0.30,
+                            _ => 0.40,
+                        });
+                    let type_cn = match fh_type {
+                        "flanged" => "翻边平盖",
+                        "bolted_blind" => "螺栓盲板平盖",
+                        _ => "焊接平盖",
+                    };
+                    (
+                        "平盖封头",
+                        format!("FHA {type_cn} DN{di:.0}×{tn:.0} (K={k:.2})"),
+                        "GB/T 150.3-2024",
+                        String::new(),
+                    )
+                }
+                "cone" => {
+                    let is_knuckled = c
+                        .params
+                        .get("is_knuckled")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    let spec = if is_knuckled {
+                        let rl = c
+                            .params
+                            .get("knuckle_radius_large_mm")
+                            .and_then(|v| v.as_f64())
+                            .unwrap_or(0.0);
+                        let rs = c
+                            .params
+                            .get("knuckle_radius_small_mm")
+                            .and_then(|v| v.as_f64())
+                            .unwrap_or(0.0);
+                        format!("CHB 折边锥段 DN{di:.0}×{tn:.0} rL={rl:.0}/rS={rs:.0}")
+                    } else {
+                        format!("CHA 无折边锥段 DN{di:.0}×{tn:.0}")
+                    };
+                    ("锥段/锥封头", spec, "GB/T 25198-2023", String::new())
+                }
                 _ => ("主构件", c.kind.clone(), "—", String::new()),
             };
             let lining_opt = catalog::lining_spec(&mat);
@@ -266,7 +304,7 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                     if att.params.get("is_manhole").and_then(|v| v.as_bool()) == Some(true) =>
                 {
                     // 标准人孔按 HG/T 21518 等成套件出 BOM：筒节、法兰、盖、垫片、紧固件分列，
-                    // 不能按普通接管套 GB/T 9948 与 HG/T 20592 法兰。
+                    // 不能按普通接管套 GB/T 9948 与 HG/T 20592-2009 法兰。
                     let tag = att
                         .params
                         .get("tag")
@@ -499,18 +537,36 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                     let r_o = od * 0.5;
                     let r_i = (r_o - wall).max(0.0);
                     let pipe_kg = round2(PI * (r_o * r_o - r_i * r_i) * len * 1e-9 * rho);
+                    let is_forged = att
+                        .params
+                        .get("forged_neck")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    let (noz_name, noz_std, noz_note) = if is_forged {
+                        (
+                            format!("整体补强锻件接管 {tag}"),
+                            "NB/T 47008-2017 (04-1484)".to_string(),
+                            "自增强锻件接管，免补强圈".to_string(),
+                        )
+                    } else {
+                        (
+                            format!("接管 {tag}"),
+                            "GB/T 9948-2025 / GB/T 13296-2023".to_string(),
+                            String::new(),
+                        )
+                    };
                     rows.push(BomRow {
                         item_no: next_no,
                         id: att.id.clone(),
                         category: "接管".into(),
-                        name: format!("接管 {tag}"),
+                        name: noz_name,
                         spec: format!("Ø{od:.1}×{wall:.1} L={len:.0}"),
-                        standard: "GB/T 9948-2013 / GB/T 14976-2012".into(),
+                        standard: noz_std,
                         material: mat.clone(),
                         qty: 1,
                         unit_mass_kg: pipe_kg,
                         total_mass_kg: pipe_kg,
-                        blank_note: String::new(),
+                        blank_note: noz_note,
                     });
                     next_no += 1;
 
@@ -733,19 +789,45 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                         .get("saddle_width_mm")
                         .and_then(|v| v.as_f64())
                         .unwrap_or(0.0);
+                    let model_key = att
+                        .params
+                        .get("model_key")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    let bolt_spec = att
+                        .params
+                        .get("bolt_spec")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    let allow_kn = att
+                        .params
+                        .get("allowable_load_kn")
+                        .and_then(|v| v.as_f64());
                     let kg = round2(mass::attachment_mass_kg(att));
+                    let spec_str = if !model_key.is_empty() {
+                        format!("{model_key} H={h:.0} 宽={w:.0}")
+                    } else {
+                        format!("H={h:.0} 宽={w:.0}")
+                    };
+                    let mut notes: Vec<String> = Vec::new();
+                    if !bolt_spec.is_empty() {
+                        notes.push(format!("地脚螺栓 {bolt_spec}"));
+                    }
+                    if let Some(q) = allow_kn {
+                        notes.push(format!("允许载荷 {q:.0} kN"));
+                    }
                     rows.push(BomRow {
                         item_no: next_no,
                         id: att.id.clone(),
                         category: "支座".into(),
                         name: format!("鞍式支座 {stype}"),
-                        spec: format!("H={h:.0} 宽={w:.0}"),
+                        spec: spec_str,
                         standard: "NB/T 47065.1-2018".into(),
                         material: mat,
                         qty: 1,
                         unit_mass_kg: kg,
                         total_mass_kg: kg,
-                        blank_note: String::new(),
+                        blank_note: notes.join(" · "),
                     });
                     next_no += 1;
                 }
@@ -972,7 +1054,7 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                         id: format!("{}_tierods", att.id),
                         category: "换热器管束".into(),
                         name: "拉杆及定距管".into(),
-                        spec: format!("Φ{rod_d:.0} (GB/T 151)"),
+                        spec: format!("Φ{rod_d:.0} (GB/T 151-2014)"),
                         standard: "GB/T 151-2014".into(),
                         material: mat,
                         qty: rod_cnt,
@@ -1193,7 +1275,7 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                         category: "传热件".into(),
                         name: "加热盘管".into(),
                         spec: format!("Ø{od:.0}×3.5 盘径Ø{d_c:.0}×{turns:.0}圈"),
-                        standard: "GB/T 14976-2012 / GB/T 9948-2013".into(),
+                        standard: "HG/T 20582-2020 / GB/T 13296-2023 / GB/T 9948-2025".into(),
                         material: mat,
                         qty: 1,
                         unit_mass_kg: kg,
@@ -1240,13 +1322,29 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                         .get("load_ton")
                         .and_then(|v| v.as_f64())
                         .unwrap_or(5.0);
+                    let role = att
+                        .params
+                        .get("lug_role")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_else(|| {
+                            if att
+                                .params
+                                .get("is_tailing")
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(false)
+                            {
+                                "溜尾吊耳"
+                            } else {
+                                "主吊耳"
+                            }
+                        });
                     let d = catalog::lifting_lug_dims_for(style, load_t);
                     let kg = round2(mass::attachment_mass_kg(att));
                     rows.push(BomRow {
                         item_no: next_no,
                         id: att.id.clone(),
                         category: "附件".into(),
-                        name: format!("吊耳 {style}-{load_t:.1}t"),
+                        name: format!("{role} {style}-{load_t:.1}t"),
                         spec: format!("δ{:.0} 孔Ø{:.0}", d.thickness_mm, d.hole_dia_mm),
                         standard: "HG/T 21574-2018".into(),
                         material: mat,
@@ -1257,18 +1355,170 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                     });
                     next_no += 1;
                 }
+                "lining" => {
+                    let code = att
+                        .params
+                        .get("lining_code")
+                        .or_else(|| att.params.get("lining_material"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(&mat);
+                    let mat_cn = att
+                        .params
+                        .get("lining_name")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(&mat)
+                        .to_string();
+                    let thk = att
+                        .params
+                        .get("thickness_mm")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(4.0);
+                    let len = att
+                        .params
+                        .get("lining_length_mm")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.0);
+                    let area = att
+                        .params
+                        .get("lining_area_m2")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.0);
+                    let std_str = att
+                        .params
+                        .get("standard")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("HG/T 20538-2016");
+                    let kg = round2(
+                        att.params
+                            .get("mass_kg")
+                            .and_then(|v| v.as_f64())
+                            .unwrap_or_else(|| mass::attachment_mass_kg(att)),
+                    );
+                    let mut note_parts: Vec<String> = Vec::new();
+                    if att
+                        .params
+                        .get("with_vent_hole")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false)
+                    {
+                        let boss = att
+                            .params
+                            .get("vent_hole_boss")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("Φ6 通气检漏孔");
+                        note_parts.push(format!("配 {boss}"));
+                    } else if let Some(ls) = catalog::lining_spec(code) {
+                        if !ls.vent_hole_allowed {
+                            note_parts.push("禁开Φ6通气孔".into());
+                        }
+                    }
+                    rows.push(BomRow {
+                        item_no: next_no,
+                        id: att.id.clone(),
+                        category: "防腐衬里".into(),
+                        name: format!("防腐内衬层 {code}"),
+                        spec: format!("δ{thk:.1}×L{len:.0} ({area:.2}m²)"),
+                        standard: std_str.into(),
+                        material: mat_cn,
+                        qty: 1,
+                        unit_mass_kg: kg,
+                        total_mass_kg: kg,
+                        blank_note: note_parts.join(" · "),
+                    });
+                    next_no += 1;
+                }
                 other => {
+                    let std_str = att
+                        .params
+                        .get("standard")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or("GB/T 150-2024");
+                    let kg = round2(
+                        att.params
+                            .get("mass_kg")
+                            .and_then(|v| v.as_f64())
+                            .unwrap_or_else(|| mass::attachment_mass_kg(att)),
+                    );
+                    let (cn_name, spec_str) = match other {
+                        "nameplate" => (
+                            "铭牌及支架".to_string(),
+                            format!(
+                                "140×100 H={:.0}",
+                                att.params.get("standoff_mm").and_then(|v| v.as_f64()).unwrap_or(100.0)
+                            ),
+                        ),
+                        "earthing_lug" => ("接地耳".to_string(), "50×50×8 (Ø12孔)".to_string()),
+                        "sight_glass" => (
+                            "带颈视镜".to_string(),
+                            format!(
+                                "DN{:.0}",
+                                att.params.get("dn").and_then(|v| v.as_f64()).unwrap_or(80.0)
+                            ),
+                        ),
+                        "level_gauge" => (
+                            "液位计".to_string(),
+                            format!(
+                                "L={:.0} DN{:.0}",
+                                att.params.get("center_distance_mm").and_then(|v| v.as_f64()).unwrap_or(800.0),
+                                att.params.get("dn").and_then(|v| v.as_f64()).unwrap_or(20.0)
+                            ),
+                        ),
+                        "safety_valve" => (
+                            "弹簧安全阀".to_string(),
+                            format!(
+                                "DN{:.0} PN{}",
+                                att.params.get("dn").and_then(|v| v.as_f64()).unwrap_or(50.0),
+                                att.params.get("pn_bar").and_then(|v| v.as_i64()).unwrap_or(16)
+                            ),
+                        ),
+                        "breather_valve" => (
+                            "呼吸阀".to_string(),
+                            format!(
+                                "DN{:.0}",
+                                att.params.get("dn").and_then(|v| v.as_f64()).unwrap_or(100.0)
+                            ),
+                        ),
+                        "flame_arrestor" => (
+                            "阻火器".to_string(),
+                            format!(
+                                "DN{:.0}",
+                                att.params.get("dn").and_then(|v| v.as_f64()).unwrap_or(100.0)
+                            ),
+                        ),
+                        "platform" => (
+                            "操作平台".to_string(),
+                            format!(
+                                "W={:.0} {:.0}°",
+                                att.params.get("platform_width_mm").and_then(|v| v.as_f64()).unwrap_or(800.0),
+                                att.params.get("platform_arc_deg").and_then(|v| v.as_f64()).unwrap_or(180.0)
+                            ),
+                        ),
+                        "ladder" => (
+                            "钢直梯".to_string(),
+                            format!(
+                                "L={:.0}{}",
+                                att.params.get("ladder_length_mm").and_then(|v| v.as_f64()).unwrap_or(3600.0),
+                                if att.params.get("with_cage").and_then(|v| v.as_bool()).unwrap_or(false) {
+                                    " 含护笼"
+                                } else {
+                                    ""
+                                }
+                            ),
+                        ),
+                        _ => (other.to_string(), "—".to_string()),
+                    };
                     rows.push(BomRow {
                         item_no: next_no,
                         id: att.id.clone(),
                         category: "附件".into(),
-                        name: other.to_string(),
-                        spec: "—".into(),
-                        standard: "—".into(),
+                        name: cn_name,
+                        spec: spec_str,
+                        standard: std_str.into(),
                         material: mat,
                         qty: 1,
-                        unit_mass_kg: 0.0,
-                        total_mass_kg: 0.0,
+                        unit_mass_kg: kg,
+                        total_mass_kg: kg,
                         blank_note: String::new(),
                     });
                     next_no += 1;
@@ -1535,7 +1785,7 @@ pub fn run_nozzle_table(_params: &Value) -> Result<Value, PluginError> {
     Ok(build_nozzle_table(&doc))
 }
 
-/// 生成 2D 工程图三表合一数据包（技术特性表 + 管口表 + 设备明细表 BOM + GB/T 150.3 强度筛查摘要）。
+/// 生成 2D 工程图三表合一数据包（技术特性表 + 管口表 + 设备明细表 BOM + GB/T 150.3-2024 强度筛查摘要）。
 pub fn run_drawing_sheet(params: &Value) -> Result<Value, PluginError> {
     let include_fasteners = params
         .get("include_fasteners")

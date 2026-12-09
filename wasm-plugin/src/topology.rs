@@ -44,7 +44,9 @@ pub fn axial_length_mm(kind: &str, params: &Map<String, Value>) -> Option<f64> {
             };
             Some(di / 4.0 + h2)
         }
-        "flat_head" => num(params, "thickness_mm").or(Some(0.0)),
+        "flat_head" => num(params, "total_depth_mm")
+            .or_else(|| num(params, "thickness_mm"))
+            .or(Some(0.0)),
         "dished_head" => {
             if let Some(td) = num(params, "total_depth_mm") {
                 return Some(td);

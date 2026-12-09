@@ -296,6 +296,7 @@ pub fn insert_shell(raw: &Value) -> Result<Value, PluginError> {
     }
 
     let mut params = Map::new();
+    params.insert("standard".into(), json!("GB/T 150.3-2024"));
     params.insert("diameter_basis".into(), json!(basis));
     params.insert("diameter_mm".into(), json!(d));
     params.insert("nominal_thickness_mm".into(), json!(t));
@@ -542,7 +543,7 @@ fn sgn(v: f64, sign: f64) -> f64 {
     sign * v
 }
 
-/// 新增一个 EHA 2:1 椭圆封头主构件（GB/T 25198）。
+/// 新增一个 EHA 2:1 椭圆封头主构件（GB/T 25198-2023）。
 ///
 /// 截面画在 XY 平面：X = 轴向，Y = 半径；绕 X 轴回转 360°。
 /// `direction: "-X"` 表示封头朝左（左封头），只能作为第一个主构件插入，
@@ -763,7 +764,7 @@ struct SphereHeadInput {
     if_revision: Option<u64>,
 }
 
-/// 新增一个半球形封头主构件（GB/T 25198 EHS）。
+/// 新增一个半球形封头主构件（GB/T 25198-2023 EHS）。
 /// 总深度 = Di/2（半球）+ 直边 h2；截面画在 XY 平面绕 X 轴回转。
 pub fn insert_spherical_head(raw: &Value) -> Result<Value, PluginError> {
     let input: SphereHeadInput = serde_json::from_value(raw.clone())
@@ -955,6 +956,18 @@ struct FlatHeadInput {
     #[serde(default)]
     shell_thickness_mm: Option<f64>,
     #[serde(default)]
+    flat_head_type: Option<String>,
+    #[serde(default)]
+    facing: Option<String>,
+    #[serde(default)]
+    flange_od_mm: Option<f64>,
+    #[serde(default)]
+    bolt_circle_mm: Option<f64>,
+    #[serde(default)]
+    bolt_hole_mm: Option<f64>,
+    #[serde(default)]
+    bolt_count: Option<u32>,
+    #[serde(default)]
     direction: Option<String>,
     #[serde(default)]
     material: Option<String>,
@@ -962,7 +975,7 @@ struct FlatHeadInput {
     if_revision: Option<u64>,
 }
 
-/// 新增一个平盖封头主构件（GB/T 150.3 平盖，几何为圆盘；厚度由设计计算给定）。
+/// 新增一个平盖封头主构件（GB/T 150.3-2024 第 7 章：welded 焊接平盖 K=0.40 / flanged 翻边对接平盖 K=0.33 / bolted_blind 螺栓紧固法兰平盖 K=0.30）。
 pub fn insert_flat_head(raw: &Value) -> Result<Value, PluginError> {
     let input: FlatHeadInput = serde_json::from_value(raw.clone())
         .map_err(|e| invalid("input", format!("参数解析失败：{e}")))?;
@@ -978,6 +991,23 @@ pub fn insert_flat_head(raw: &Value) -> Result<Value, PluginError> {
     if !(4.0..=300.0).contains(&thk) {
         return Err(invalid("thickness_mm", "平盖厚度需在 4 ~ 300 mm 之间"));
     }
+    let fh_type = input
+        .flat_head_type
+        .as_deref()
+        .unwrap_or("welded")
+        .trim()
+        .to_ascii_lowercase();
+    let k_factor: f64 = match fh_type.as_str() {
+        "welded" => 0.40,
+        "flanged" => 0.33,
+        "bolted_blind" => 0.30,
+        _ => {
+            return Err(invalid(
+                "flat_head_type",
+                "平盖型式只能是 welded（焊接平盖 K=0.40）/ flanged（翻边对接平盖 K=0.33）/ bolted_blind（螺栓紧固平盖 K=0.30）",
+            ));
+        }
+    };
     let dir = input
         .direction
         .as_deref()
@@ -1002,43 +1032,160 @@ pub fn insert_flat_head(raw: &Value) -> Result<Value, PluginError> {
             "朝左(-X)的封头只能作为第一个主构件插入；请在空装配点上先插左封头，再插筒节",
         ));
     }
-    // 平盖外径应与相邻筒节外径齐平（ID 基准时 = Di + 2·δ_shell，OD 基准时直接取输入 OD），
-    // 绝不能把平盖自身厚度 thk 加到半径上。
     let shell_t = input
         .shell_thickness_mm
         .unwrap_or(inherited_shell_t)
         .max(0.0);
-    let (di, outer_r) = if basis == "OD" {
+    let (di, shell_outer_r) = if basis == "OD" {
         (input.diameter_mm - 2.0 * shell_t, input.diameter_mm / 2.0)
     } else {
         (input.diameter_mm, input.diameter_mm / 2.0 + shell_t)
     };
-    if !(300.0..=5000.0).contains(&di) {
+    if !(150.0..=5000.0).contains(&di) {
         return Err(invalid(
             "diameter_mm",
-            format!("折算内径 {di:.1} mm 超出 300 ~ 5000 mm 范围"),
+            format!("折算内径 {di:.1} mm 超出 150 ~ 5000 mm 范围"),
         ));
     }
 
-    let start_mm = if dir == "-X" { cursor - thk } else { cursor };
-    let end_mm = if dir == "-X" { cursor } else { cursor + thk };
+    let flange_step_h = if fh_type == "flanged" {
+        (3.0 * shell_t.max(10.0)).clamp(25.0, 60.0)
+    } else {
+        0.0
+    };
+    let total_len = thk + flange_step_h;
+    let start_mm = if dir == "-X" { cursor - total_len } else { cursor };
+    let end_mm = if dir == "-X" { cursor } else { cursor + total_len };
     let base = if dir == "-X" { end_mm } else { start_mm };
 
+    let outer_r = if fh_type == "bolted_blind" {
+        input
+            .flange_od_mm
+            .map(|d| d * 0.5)
+            .unwrap_or_else(|| shell_outer_r + (di * 0.06).clamp(55.0, 120.0))
+    } else {
+        shell_outer_r
+    };
+    let bolt_circle_mm = input
+        .bolt_circle_mm
+        .unwrap_or_else(|| 2.0 * (shell_outer_r + (outer_r - shell_outer_r) * 0.55));
+    let bolt_hole_mm = input
+        .bolt_hole_mm
+        .unwrap_or_else(|| if di <= 600.0 { 22.0 } else if di <= 1200.0 { 26.0 } else { 33.0 });
+    let bolt_count = input.bolt_count.unwrap_or_else(|| {
+        if fh_type == "bolted_blind" {
+            ((std::f64::consts::PI * bolt_circle_mm / 130.0).round() as u32)
+                .clamp(8, 64)
+                / 4
+                * 4
+        } else {
+            0
+        }
+    });
+    let facing = input
+        .facing
+        .as_deref()
+        .unwrap_or("RF")
+        .trim()
+        .to_ascii_uppercase();
+
     let id = doc.next_id("head");
-    control::progress(0.15, &format!("创建平盖封头 {id}：DN{di:.0} × δ{thk:.0}"));
-    let (_comp_id, comp_name, body) = create_component(&format!("HEAD_FLAT_DN{di:.0}"))?;
-    cmd(
-        "solid.cylinder",
-        json!({
-            "radius": outer_r,
-            "height": thk,
-            "base": [base, 0.0, 0.0],
-            "axis": [sign, 0.0, 0.0],
-            "operation": "new",
-            "body_name": body,
-        }),
-    )?;
+    control::progress(
+        0.15,
+        &format!("创建平盖封头 {id}：{fh_type} DN{di:.0} × δ{thk:.0} (K={k_factor:.2})"),
+    );
+    let (comp_id, comp_name, body) = create_component(&format!("HEAD_FLAT_DN{di:.0}"))?;
     let preview = store::is_preview();
+    if fh_type == "flanged" {
+        // 翻边对接平盖：直边短节 + 外平盖板
+        cmd(
+            "solid.cylinder",
+            json!({
+                "radius": shell_outer_r,
+                "height": total_len,
+                "base": [base, 0.0, 0.0],
+                "axis": [sign, 0.0, 0.0],
+                "operation": "new",
+                "body_name": body,
+            }),
+        )?;
+        if !preview && flange_step_h > 1.0 {
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": di * 0.5,
+                    "height": flange_step_h + 2.0,
+                    "base": [base - sign * 2.0, 0.0, 0.0],
+                    "axis": [sign, 0.0, 0.0],
+                    "operation": "cut",
+                    "targets": [body],
+                }),
+            )?;
+        }
+    } else {
+        cmd(
+            "solid.cylinder",
+            json!({
+                "radius": outer_r,
+                "height": thk,
+                "base": [base, 0.0, 0.0],
+                "axis": [sign, 0.0, 0.0],
+                "operation": "new",
+                "body_name": body,
+            }),
+        )?;
+        if !preview && fh_type == "bolted_blind" {
+            // 内侧密封面台阶（RF / MFM / TG）
+            let face_h = match facing.as_str() {
+                "MFM" | "M" | "FM" => 5.0,
+                "TG" | "T" => 6.0,
+                "FF" => 0.0,
+                _ => 3.0,
+            };
+            if face_h > 0.5 {
+                let face_r = (shell_outer_r + (bolt_circle_mm * 0.5 - shell_outer_r) * 0.45)
+                    .min(bolt_circle_mm * 0.5 - bolt_hole_mm);
+                let rf_b = format!("{body}_rf");
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": face_r.max(di * 0.5 + 15.0),
+                        "height": face_h + 1.0,
+                        "base": [base + sign * 1.0, 0.0, 0.0],
+                        "axis": [-sign, 0.0, 0.0],
+                        "operation": "new",
+                        "body_name": rf_b,
+                    }),
+                )?;
+                cmd(
+                    "solid.combine",
+                    json!({
+                        "target": body,
+                        "tools": [rf_b],
+                        "operation": "join",
+                        "keep_tools": false,
+                    }),
+                )?;
+            }
+            // 螺栓孔圆周阵列（2 次调用）
+            if bolt_count > 0 {
+                cut_bolt_circle_pattern(
+                    &body,
+                    &format!("FH_{comp_id}"),
+                    [base, 0.0, 0.0],
+                    [sign, 0.0, 0.0],
+                    [0.0, 1.0, 0.0],
+                    [0.0, 0.0, 1.0],
+                    bolt_circle_mm * 0.5,
+                    bolt_hole_mm * 0.5,
+                    -10.0,
+                    thk + 20.0,
+                    bolt_count,
+                    true,
+                )?;
+            }
+        }
+    }
     if !preview {
         cmd(
             "material.assign",
@@ -1047,10 +1194,21 @@ pub fn insert_flat_head(raw: &Value) -> Result<Value, PluginError> {
     }
 
     let mut params = Map::new();
+    params.insert("standard".into(), json!("GB/T 150.3-2024"));
     params.insert("head_type".into(), json!("FLAT"));
+    params.insert("flat_head_type".into(), json!(fh_type));
+    params.insert("k_factor".into(), json!(k_factor));
+    if fh_type == "bolted_blind" {
+        params.insert("facing".into(), json!(facing));
+        params.insert("flange_od_mm".into(), json!(outer_r * 2.0));
+        params.insert("bolt_circle_mm".into(), json!(bolt_circle_mm));
+        params.insert("bolt_hole_mm".into(), json!(bolt_hole_mm));
+        params.insert("bolt_count".into(), json!(bolt_count));
+    }
     params.insert("diameter_basis".into(), json!(basis));
     params.insert("diameter_mm".into(), json!(input.diameter_mm));
     params.insert("thickness_mm".into(), json!(thk));
+    params.insert("total_depth_mm".into(), json!(total_len));
     params.insert("direction".into(), json!(dir));
     params.insert("material".into(), json!(grade));
     params.insert("body".into(), json!(body));
@@ -1399,6 +1557,8 @@ struct NozzleInput {
     #[serde(default)]
     with_bolt_holes: Option<bool>,
     #[serde(default)]
+    forged_neck: Option<bool>,
+    #[serde(default)]
     cut_opening: Option<bool>,
     #[serde(default)]
     material: Option<String>,
@@ -1441,7 +1601,7 @@ pub fn nozzle_geometry(
     (surface, start, projection + inner)
 }
 
-/// 新增一个管口（支持 DN15~800、筒节径向或封头轴向/偏心、欧标 HG/T 20592 与美标 HG/T 20615 法兰、盲板与小管口筋板）。
+/// 新增一个管口（支持 DN15~800、筒节径向或封头轴向/偏心、欧标 HG/T 20592-2009 与美标 HG/T 20615 法兰、盲板与小管口筋板）。
 pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
     let input: NozzleInput = serde_json::from_value(raw.clone())
         .map_err(|e| invalid("input", format!("参数解析失败：{e}")))?;
@@ -1521,12 +1681,22 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
     let with_blind = input.with_blind.unwrap_or(false) || flg_type.eq_ignore_ascii_case("BL");
     let with_gusset = input.with_gusset.unwrap_or(false);
     let with_bolt_holes = input.with_bolt_holes.unwrap_or(true);
+    let flg_type_u = flg_type.trim().to_ascii_uppercase();
+    let is_forged_neck = input.forged_neck.unwrap_or(false)
+        || flg_type_u == "FORGED_NECK"
+        || flg_type_u == "04-1484"
+        || flg_type_u == "LWN";
+    let flg_lookup_type = if flg_type_u == "FORGED_NECK" || flg_type_u == "04-1484" {
+        "WN"
+    } else {
+        flg_type.as_str()
+    };
     let cut_opening = input.cut_opening.unwrap_or(false);
     if with_flange {
-        catalog::validate_pipe_flange_combo(&flg_std, &flg_type, &rating, input.dn)
+        catalog::validate_pipe_flange_combo(&flg_std, flg_lookup_type, &rating, input.dn)
             .map_err(|msg| invalid("flange_type", msg))?;
     }
-    let flg = catalog::flange_dims_by_type(&flg_std, &flg_type, &rating, input.dn, od);
+    let flg = catalog::flange_dims_by_type(&flg_std, flg_lookup_type, &rating, input.dn, od);
 
     let mut doc = store::open(input.if_revision)?;
     let (parent, _) = resolve_parent(
@@ -1651,29 +1821,93 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
         ]
     };
 
-    cmd(
-        "solid.cylinder",
-        json!({
-            "radius": od / 2.0,
-            "height": neck_len + if with_flange { 1.0 } else { 0.0 },
-            "base": start,
-            "axis": d,
-            "operation": "new",
-            "body_name": body,
-        }),
-    )?;
-    if !preview {
+    let forged_spec = if is_forged_neck {
+        Some(crate::vcad_forging_data::lookup_or_derive(input.dn, od, wall, neck_len))
+    } else {
+        None
+    };
+    if let Some(fs) = forged_spec {
+        // NB/T 47008-2017 (04-1484) 整体补强锻件接管：大端补强圆柱 + 45° 锥过渡段 + 小端对接段
+        let r_big = fs.large_end_od_mm * 0.5;
+        let r_sml = fs.small_end_od_mm * 0.5;
+        let h_sml = fs.small_end_height_mm.min(neck_len * 0.3);
+        let taper_rad = fs.taper_angle_deg.clamp(15.0, 75.0).to_radians();
+        let h_cone = ((r_big - r_sml).max(4.0) / taper_rad.tan()).min((neck_len - h_sml) * 0.45);
+        let h_big = (neck_len - h_sml - h_cone).max(20.0);
         cmd(
             "solid.cylinder",
             json!({
-                "radius": od / 2.0 - wall,
-                "height": neck_len + 20.0,
-                "base": pt_from_start(-10.0),
+                "radius": r_big,
+                "height": h_big + 1.0,
+                "base": start,
                 "axis": d,
-                "operation": "cut",
-                "targets": [body],
+                "operation": "new",
+                "body_name": body,
             }),
         )?;
+        if !preview {
+            cmd(
+                "solid.cone",
+                json!({
+                    "radius": r_big,
+                    "top_radius": r_sml,
+                    "height": h_cone + 1.0,
+                    "base": pt_from_start(h_big),
+                    "axis": d,
+                    "operation": "join",
+                    "targets": [body],
+                }),
+            )?;
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": r_sml,
+                    "height": h_sml + if with_flange { 1.0 } else { 0.0 },
+                    "base": pt_from_start(h_big + h_cone),
+                    "axis": d,
+                    "operation": "join",
+                    "targets": [body],
+                }),
+            )?;
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": (fs.inner_diameter_mm * 0.5).max(6.0),
+                    "height": neck_len + 20.0,
+                    "base": pt_from_start(-10.0),
+                    "axis": d,
+                    "operation": "cut",
+                    "targets": [body],
+                }),
+            )?;
+        }
+    } else {
+        cmd(
+            "solid.cylinder",
+            json!({
+                "radius": od / 2.0,
+                "height": neck_len + if with_flange { 1.0 } else { 0.0 },
+                "base": start,
+                "axis": d,
+                "operation": "new",
+                "body_name": body,
+            }),
+        )?;
+    }
+    if !preview {
+        if forged_spec.is_none() {
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": od / 2.0 - wall,
+                    "height": neck_len + 20.0,
+                    "base": pt_from_start(-10.0),
+                    "axis": d,
+                    "operation": "cut",
+                    "targets": [body],
+                }),
+            )?;
+        }
 
         let ref_v = if d[0].abs() < 0.9 {
             [1.0, 0.0, 0.0]
@@ -1696,34 +1930,68 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
         ];
 
         if with_flange {
+            // 按法兰型式精确区分颈部几何：WN/LWN 锥颈；SO/SW 直/阶梯颈；PL 无颈
             if flg.hub_height_mm > 1.0
-                && !flg_type.eq_ignore_ascii_case("PL")
+                && !flg_lookup_type.eq_ignore_ascii_case("PL")
                 && neck_len > flg.hub_height_mm + 10.0
             {
-                // HG/T 20592 WN 法兰的锥颈：接管外径 → 法兰背 hub_od，按标准颈部高度过渡。
-                cmd(
-                    "solid.cone",
-                    json!({
-                        "radius": od / 2.0,
-                        "top_radius": flg.hub_od_mm / 2.0,
-                        "height": flg.hub_height_mm,
-                        "base": pt_from_start(neck_len - flg.hub_height_mm),
-                        "axis": d,
-                        "operation": "join",
-                        "targets": [body],
-                    }),
-                )?;
-                cmd(
-                    "solid.cylinder",
-                    json!({
-                        "radius": od / 2.0 - wall,
-                        "height": flg.hub_height_mm + 20.0,
-                        "base": pt_from_start(neck_len - flg.hub_height_mm - 10.0),
-                        "axis": d,
-                        "operation": "cut",
-                        "targets": [body],
-                    }),
-                )?;
+                let ft_u = flg_lookup_type.to_ascii_uppercase();
+                let hub_r = (flg.hub_od_mm * 0.5).max(od * 0.5 + 4.0);
+                if ft_u == "SO" || ft_u == "SW" {
+                    // 带颈平焊 SO / 承插焊 SW：短直筒/微锥台阶颈
+                    let step_h = if ft_u == "SW" {
+                        (flg.hub_height_mm * 0.85).max(10.0)
+                    } else {
+                        flg.hub_height_mm
+                    };
+                    cmd(
+                        "solid.cylinder",
+                        json!({
+                            "radius": hub_r,
+                            "height": step_h,
+                            "base": pt_from_start(neck_len - step_h),
+                            "axis": d,
+                            "operation": "join",
+                            "targets": [body],
+                        }),
+                    )?;
+                    cmd(
+                        "solid.cylinder",
+                        json!({
+                            "radius": od / 2.0 - wall,
+                            "height": step_h + 20.0,
+                            "base": pt_from_start(neck_len - step_h - 10.0),
+                            "axis": d,
+                            "operation": "cut",
+                            "targets": [body],
+                        }),
+                    )?;
+                } else {
+                    // HG/T 20592-2009 / HG/T 20615-2009 WN/LWN/IF 锥颈：接管外径 → 法兰背 hub_od
+                    cmd(
+                        "solid.cone",
+                        json!({
+                            "radius": od / 2.0,
+                            "top_radius": hub_r,
+                            "height": flg.hub_height_mm,
+                            "base": pt_from_start(neck_len - flg.hub_height_mm),
+                            "axis": d,
+                            "operation": "join",
+                            "targets": [body],
+                        }),
+                    )?;
+                    cmd(
+                        "solid.cylinder",
+                        json!({
+                            "radius": od / 2.0 - wall,
+                            "height": flg.hub_height_mm + 20.0,
+                            "base": pt_from_start(neck_len - flg.hub_height_mm - 10.0),
+                            "axis": d,
+                            "operation": "cut",
+                            "targets": [body],
+                        }),
+                    )?;
+                }
             }
 
             let flg_body = format!("{body}_flg");
@@ -1750,7 +2018,7 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
                     let (std_d, f2, f3) = catalog::facing_dims(&rating, input.dn).ok_or_else(|| {
                         invalid(
                             "facing",
-                            format!("DN{:.0} ({rating}) 的 {facing} 密封面尺寸不在 HG/T 20592 表 3.2.5-1 覆盖范围", input.dn),
+                            format!("DN{:.0} ({rating}) 的 {facing} 密封面尺寸不在 HG/T 20592-2009 表 3.2.5-1 覆盖范围", input.dn),
                         )
                     })?;
                     let f = if face_u == "M" || face_u == "FM" {
@@ -1846,7 +2114,35 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
         if with_blind {
             let bl_body = format!("{body}_bl");
             let bl_thk = (flg.thickness_mm * 0.9).max(14.0).round();
-            let bl_z0 = neck_len + flg.thickness_mm + 3.0; // 预留 3 mm 垫片间隙
+            let gsk_thk = 3.0;
+            let gsk_z0 = neck_len + flg.thickness_mm;
+            let bl_z0 = gsk_z0 + gsk_thk;
+            // 1) HG/T 20610-2009 / HG/T 20631-2009 金属缠绕垫片实体环
+            let gsk_body = format!("{body}_gsk");
+            let gsk_r = (flg.rf_od_mm * 0.5).max(od * 0.5 + 4.0);
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": gsk_r,
+                    "height": gsk_thk + 0.4,
+                    "base": pt_from_start(gsk_z0 - 0.2),
+                    "axis": d,
+                    "operation": "new",
+                    "body_name": gsk_body,
+                }),
+            )?;
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": (od - 2.0 * wall).max(6.0) * 0.5,
+                    "height": gsk_thk + 6.0,
+                    "base": pt_from_start(gsk_z0 - 3.0),
+                    "axis": d,
+                    "operation": "cut",
+                    "targets": [gsk_body],
+                }),
+            )?;
+            // 2) 盲板法兰盖
             cmd(
                 "solid.cylinder",
                 json!({
@@ -1874,11 +2170,87 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
                     true,
                 )?;
             }
+            let mut bl_tools = vec![gsk_body, bl_body];
+            // 3) HG/T 20613-2009 / HG/T 20634-2009 全螺纹螺柱 + 双螺母（1 颗种子 + solid.pattern.circular，仅 4 次调用）
+            if with_bolt_holes && flg.bolt_count > 0 {
+                let r_bc = flg.bolt_circle_mm * 0.5;
+                let bolt_r = ((flg.bolt_hole_mm - 2.0).max(8.0)) * 0.5;
+                let nut_r = bolt_r * 1.65;
+                let nut_h = (bolt_r * 1.6).clamp(10.0, 32.0);
+                let stud_z0 = neck_len - nut_h - 6.0;
+                let stud_len = flg.thickness_mm + gsk_thk + bl_thk + 2.0 * nut_h + 12.0;
+                let th0 = std::f64::consts::PI / (flg.bolt_count as f64);
+                let (cy, cz) = (th0.cos(), th0.sin());
+                let seed_pt = |z_off: f64| {
+                    let b = pt_from_start(z_off);
+                    [
+                        b[0] + u[0] * r_bc * cy + v[0] * r_bc * cz,
+                        b[1] + u[1] * r_bc * cy + v[1] * r_bc * cz,
+                        b[2] + u[2] * r_bc * cy + v[2] * r_bc * cz,
+                    ]
+                };
+                let stud_seed = format!("{body}_st0");
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": bolt_r,
+                        "height": stud_len,
+                        "base": seed_pt(stud_z0),
+                        "axis": d,
+                        "operation": "new",
+                        "body_name": stud_seed,
+                    }),
+                )?;
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": nut_r,
+                        "height": nut_h,
+                        "base": seed_pt(neck_len - nut_h),
+                        "axis": d,
+                        "operation": "join",
+                        "targets": [stud_seed],
+                    }),
+                )?;
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": nut_r,
+                        "height": nut_h,
+                        "base": seed_pt(bl_z0 + bl_thk),
+                        "axis": d,
+                        "operation": "join",
+                        "targets": [stud_seed],
+                    }),
+                )?;
+                bl_tools.push(stud_seed.clone());
+                if flg.bolt_count > 1 {
+                    if let Ok(pat) = cmd(
+                        "solid.pattern.circular",
+                        json!({
+                            "bodies": [stud_seed],
+                            "axis": { "origin": start, "dir": d },
+                            "count": flg.bolt_count,
+                            "angle": "360 deg",
+                            "body_name_template": format!("{body}_st{{i}}"),
+                            "body_name_start": 1,
+                        }),
+                    ) {
+                        if let Some(arr) = pat.get("created_bodies").and_then(|v| v.as_array()) {
+                            for v in arr {
+                                if let Some(n) = v.as_str() {
+                                    bl_tools.push(n.to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             cmd(
                 "solid.combine",
                 json!({
                     "target": body,
-                    "tools": [bl_body],
+                    "tools": bl_tools,
                     "operation": "join",
                     "touching": "one_body",
                     "keep_tools": false,
@@ -1937,6 +2309,18 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
     params.insert("pipe_series".into(), json!(series));
     params.insert("pipe_od_mm".into(), json!(od));
     params.insert("pipe_thickness_mm".into(), json!(wall));
+    if let Some(fs) = forged_spec {
+        params.insert(
+            "standard".into(),
+            json!(crate::vcad_forging_data::FORGING_STD_CODE),
+        );
+        params.insert("forged_neck".into(), json!(true));
+        params.insert("forged_large_od_mm".into(), json!(fs.large_end_od_mm));
+        params.insert("forged_small_od_mm".into(), json!(fs.small_end_od_mm));
+    } else {
+        params.insert("standard".into(), json!(flg_std));
+        params.insert("forged_neck".into(), json!(false));
+    }
     params.insert("flange_standard".into(), json!(flg_std));
     params.insert("pressure_rating".into(), json!(rating));
     params.insert("flange_type".into(), json!(flg_type));
