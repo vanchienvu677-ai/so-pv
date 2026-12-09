@@ -1,12 +1,12 @@
 //! 宿主 CAD 高层建模原语、子操作回滚与调用预算（SolidCraft 256 host_calls 约束）。
 
+use crate::core::context::{self, RollbackResources};
 use crate::craft::plugin::types::PluginError;
 use crate::error::{failed, invalid};
 use crate::schema::MainComponent;
 use crate::store::{self, cmd};
 use crate::topology;
 use serde_json::json;
-use std::cell::RefCell;
 
 /// SolidCraft 宿主调用预算常量（对应 `docs/plugin-runtime.md` & `docs/plugins.md`）。
 #[allow(dead_code)]
@@ -22,25 +22,14 @@ impl HostBudget {
     pub const LONG_JOB_MIN_CALLS: u32 = 1_048_576;
 }
 
-thread_local! {
-    // 仅为失败后仍要继续的子操作追踪新资源。整次入口失败交给宿主回滚。
-    static ACTIVE_RESOURCES: RefCell<Option<RollbackResources>> = const { RefCell::new(None) };
-}
-
-#[derive(Default)]
-struct RollbackResources {
-    components: Vec<u64>,
-    parameters: Vec<String>,
-}
-
 /// 内层 Err 是已清理的子操作失败，外层 Err 必须结束整次入口，由宿主撤销。
 pub(crate) fn try_with_rollback<T>(
     f: impl FnOnce() -> Result<T, PluginError>,
 ) -> Result<Result<T, PluginError>, PluginError> {
     let before = store::raw_document()?;
-    ACTIVE_RESOURCES.with(|resources| *resources.borrow_mut() = Some(RollbackResources::default()));
+    context::with_mut(|ctx| ctx.rollback = Some(RollbackResources::default()));
     let result = f();
-    let resources = ACTIVE_RESOURCES.with(|resources| resources.borrow_mut().take().unwrap());
+    let resources = context::with_mut(|ctx| ctx.rollback.take()).unwrap_or_default();
     if matches!(
         result,
         Err(PluginError::Cancelled | PluginError::LimitExceeded(_))
@@ -67,8 +56,8 @@ pub(crate) fn create_component(tag: &str) -> Result<(u64, String, String), Plugi
         .get("component")
         .and_then(|v| v.as_u64())
         .ok_or_else(|| failed("component.create", "返回值缺少 component ID"))?;
-    ACTIVE_RESOURCES.with(|resources| {
-        if let Some(resources) = resources.borrow_mut().as_mut() {
+    context::with_mut(|ctx| {
+        if let Some(resources) = ctx.rollback.as_mut() {
             resources.components.push(id);
         }
     });
@@ -78,11 +67,14 @@ pub(crate) fn create_component(tag: &str) -> Result<(u64, String, String), Plugi
     Ok((id, name, body))
 }
 
-pub(crate) fn rotate_vertical_body(body: &str) -> Result<(), PluginError> {
+pub(crate) fn rotate_vertical_bodies(bodies: &[&str]) -> Result<(), PluginError> {
+    if bodies.is_empty() {
+        return Ok(());
+    }
     cmd(
         "solid.move",
         json!({
-            "bodies": [body],
+            "bodies": bodies,
             "origin": [0.0, 0.0, 0.0],
             "axis": [0.0, 1.0, 0.0],
             "angle": -90.0,
@@ -164,8 +156,8 @@ pub(crate) fn add_param(name: &str, value_mm: f64) -> Result<(), PluginError> {
         "parameters.add",
         json!({ "name": name, "expression": format!("{value_mm} mm") }),
     )?;
-    ACTIVE_RESOURCES.with(|resources| {
-        if let Some(resources) = resources.borrow_mut().as_mut() {
+    context::with_mut(|ctx| {
+        if let Some(resources) = ctx.rollback.as_mut() {
             resources.parameters.push(name.to_string());
         }
     });

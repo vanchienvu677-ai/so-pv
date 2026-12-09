@@ -10,30 +10,19 @@
 
 use crate::accessory;
 use crate::coil;
+use crate::core::context::{self, EditBuild};
 use crate::craft::plugin::types::PluginError;
 use crate::error::invalid;
 use crate::geometry;
 use crate::internal;
 use crate::saddle;
-#[cfg(test)]
 use crate::schema::Document;
 use crate::store::{self, cmd};
 use crate::vessel_flange;
 use serde_json::{json, Map, Value};
-use std::cell::RefCell;
-
-#[derive(Default)]
-struct EditBuild {
-    main_index: Option<usize>,
-    opening: Option<(String, Option<String>, Value)>,
-}
-
-thread_local! {
-    static EDIT_BUILD: RefCell<Option<EditBuild>> = const { RefCell::new(None) };
-}
 
 pub(crate) fn edit_main_index() -> Option<usize> {
-    EDIT_BUILD.with(|edit| edit.borrow().as_ref().and_then(|edit| edit.main_index))
+    context::with(|ctx| ctx.edit_build.as_ref().and_then(|edit| edit.main_index))
 }
 
 /// 切到父壳体组件执行真实布尔开孔，确保切除特征落在父组件内并真正切穿父体，
@@ -59,18 +48,23 @@ pub(crate) fn cut_parent_opening(
     restore_component: Option<&str>,
     args: Value,
 ) -> Result<Option<u64>, PluginError> {
-    EDIT_BUILD.with(|edit| {
-        if let Some(edit) = edit.borrow_mut().as_mut() {
+    let deferred = context::with_mut(|ctx| {
+        if let Some(edit) = ctx.edit_build.as_mut() {
             edit.opening = Some((
                 parent_component.to_string(),
                 restore_component.map(str::to_string),
-                args,
+                args.clone(),
             ));
-            Ok(None)
+            true
         } else {
-            execute_parent_opening(parent_component, restore_component, args)
+            false
         }
-    })
+    });
+    if deferred {
+        Ok(None)
+    } else {
+        execute_parent_opening(parent_component, restore_component, args)
+    }
 }
 
 /// 提取可选的 `edit_id` 字段（空字符串视为新建）。
@@ -362,21 +356,21 @@ fn run_in_place_edit(
     builder: impl FnOnce() -> Result<Value, PluginError>,
 ) -> Result<(EditSnapshot, Value), PluginError> {
     let snap = capture_and_remove_old(edit_id, if_revision)?;
-    EDIT_BUILD.with(|edit| {
-        *edit.borrow_mut() = Some(EditBuild {
+    context::with_mut(|ctx| {
+        ctx.edit_build = Some(EditBuild {
             main_index: snap.is_main.then_some(snap.index),
             opening: None,
         });
     });
     let result = builder();
-    let edit = EDIT_BUILD.with(|edit| edit.borrow_mut().take().unwrap());
+    let edit = context::with_mut(|ctx| ctx.edit_build.take()).unwrap_or_default();
     let mut reply = result?;
     let new_id = reply
         .get("id")
         .and_then(Value::as_str)
         .ok_or_else(|| invalid("edit_id", "重建未返回构件 ID"))?;
     restore_identity_and_slot(&snap, new_id)?;
-    apply_vertical_orientation_if_needed(&reply)?;
+    apply_vertical_orientation_if_needed(&mut reply, false)?;
     if let Some(name) = &snap.old_component {
         delete_old_component_best_effort(name)?;
     }
@@ -432,24 +426,122 @@ fn run_cascade_edit(
     geometry::try_with_rollback(|| run_in_place_edit(edit_id, None, builder))
 }
 
-/// 若当前装配为立式（vertical），将刚在标准 +X 坐标系中建好的实体绕 Y 轴旋转 -90°（+X → +Z）。
-fn apply_vertical_orientation_if_needed(reply: &Value) -> Result<(), PluginError> {
+/// 将立式容器经过 -90° Y 轴旋转后的主构件/附属件 `+X` 坐标同步写入 `start_z_mm` / `abs_z_mm`，
+/// 保证后续 `pv-sync` 重排、干涉检查与右侧面板标高一致。返回是否发生了字段补写。
+pub fn sync_vertical_z_metadata(doc: &mut Document) -> bool {
+    let mut changed = false;
+    let a = doc.assembly_mut();
+    for mc in &mut a.main_components {
+        if mc.params.get("start_z_mm").is_none() {
+            if let Some(sx) = mc.params.get("start_x_mm").and_then(|v| v.as_f64()) {
+                mc.params.insert("start_z_mm".into(), json!(sx));
+                changed = true;
+            }
+        }
+    }
+    for att in &mut a.attachments {
+        if att.params.get("abs_z_mm").is_none() {
+            if let Some(ax) = att.params.get("abs_x_mm").and_then(|v| v.as_f64()) {
+                att.params.insert("abs_z_mm".into(), json!(ax));
+                if att.params.get("elevation_datum").is_none() {
+                    att.params
+                        .insert("elevation_datum".into(), json!("vessel_base"));
+                }
+                if att.params.get("elevation_mm").is_none() {
+                    att.params.insert("elevation_mm".into(), json!(ax));
+                }
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
+/// 若当前装配为立式（vertical），将刚在标准 +X 坐标系中建好的构件全部实体绕 Y 轴旋转 -90°（+X → +Z），
+/// 并在正式运行模式下同步写回立式标高字段 `start_z_mm` / `abs_z_mm`。
+fn apply_vertical_orientation_if_needed(reply: &mut Value, preview: bool) -> Result<(), PluginError> {
     let snap = store::load()?;
-    let is_vert = snap
-        .document
-        .as_ref()
-        .and_then(|d| d.assembly())
+    let Some(mut doc) = snap.document else {
+        return Ok(());
+    };
+    let is_vert = doc
+        .assembly()
         .map(|a| a.orientation.eq_ignore_ascii_case("vertical"))
         .unwrap_or(false);
     if !is_vert {
         return Ok(());
     }
-    if let Some(body) = reply
-        .get("body")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-    {
-        geometry::rotate_vertical_body(body)?;
+
+    // 收集本次新建/重建关联的全部组件名（兼顾单组件、管束 bundle_name 与成对鞍座 ids）。
+    let mut comp_names: Vec<String> = Vec::new();
+    let mut push_comp = |name: &str| {
+        if !name.is_empty() && !comp_names.iter().any(|s| s == name) {
+            comp_names.push(name.to_string());
+        }
+    };
+    if let Some(c) = reply.get("component").and_then(Value::as_str) {
+        push_comp(c);
+    }
+    if let Some(c) = reply.get("bundle_name").and_then(Value::as_str) {
+        push_comp(c);
+    }
+    if let (Some(a), Some(ids)) = (doc.assembly(), reply.get("ids").and_then(Value::as_array)) {
+        for id in ids.iter().filter_map(Value::as_str) {
+            if let Some(mc) = a.main_components.iter().find(|c| c.id == id) {
+                push_comp(&mc.component);
+            }
+            if let Some(att) = a.attachments.iter().find(|t| t.id == id) {
+                if let Some(comp) = att.component.as_deref() {
+                    push_comp(comp);
+                }
+            }
+        }
+    }
+
+    let mut rotated_any = false;
+    if !comp_names.is_empty() {
+        if let Ok(list) = cmd("component.list", json!({ "compact": true, "bodies": true })) {
+            if let Some(arr) = list.get("components").and_then(Value::as_array) {
+                for cname in &comp_names {
+                    if let Some(bodies) = arr
+                        .iter()
+                        .find(|item| item.get("name").and_then(Value::as_str) == Some(cname))
+                        .and_then(|item| item.get("bodies").and_then(Value::as_array))
+                    {
+                        let brefs: Vec<&str> = bodies.iter().filter_map(Value::as_str).collect();
+                        if !brefs.is_empty() {
+                            let _ = cmd("component.activate", json!({ "component": cname }));
+                            geometry::rotate_vertical_bodies(&brefs)?;
+                            rotated_any = true;
+                        }
+                    }
+                }
+                if rotated_any {
+                    let _ = cmd("component.activate", json!({ "component": 0 }));
+                }
+            }
+        }
+    }
+
+    if !rotated_any {
+        if let Some(body) = reply
+            .get("body")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            if let Some(cname) = comp_names.first() {
+                let _ = cmd("component.activate", json!({ "component": cname }));
+            }
+            geometry::rotate_vertical_bodies(&[body])?;
+            if !comp_names.is_empty() {
+                let _ = cmd("component.activate", json!({ "component": 0 }));
+            }
+        }
+    }
+
+    if !preview && sync_vertical_z_metadata(&mut doc) {
+        let rev = store::save(&mut doc)?;
+        reply["data_revision"] = json!(rev);
     }
     Ok(())
 }
@@ -461,9 +553,9 @@ where
 {
     let preview = store::is_preview();
     let Some(edit_id) = extract_edit_id(params).filter(|_| !preview) else {
-        let reply = builder(params)?;
+        let mut reply = builder(params)?;
+        apply_vertical_orientation_if_needed(&mut reply, preview)?;
         if !preview {
-            apply_vertical_orientation_if_needed(&reply)?;
             if let Some(cid) = reply
                 .get("id")
                 .and_then(|v| v.as_str())
@@ -775,5 +867,70 @@ mod tests {
             || delete_old_component_best_effort("SHELL_OLD"),
         );
         assert!(err_res.is_err());
+    }
+
+    #[test]
+    fn vertical_orientation_rotates_all_component_bodies_and_syncs_z_metadata() {
+        let mut doc = Document::default();
+        doc.assembly_mut().orientation = "vertical".into();
+        doc.assembly_mut().attachments.push(Attachment {
+            id: "nozzle_1".into(),
+            kind: "nozzle_manhole".into(),
+            parent_id: Some("shell_1".into()),
+            component: Some("NOZZLE_N1_c2".into()),
+            params: json!({ "abs_x_mm": 1200.0 })
+                .as_object()
+                .cloned()
+                .unwrap(),
+            extra: Map::new(),
+        });
+        let stored = Rc::new(RefCell::new(json!(doc)));
+        let moved_bodies = Rc::new(RefCell::new(Vec::<Value>::new()));
+        let mut reply = json!({
+            "ok": true,
+            "id": "nozzle_1",
+            "component": "NOZZLE_N1_c2",
+            "body": "NOZZLE_N1_Body_2",
+        });
+
+        let res = store::with_test_commands(
+            {
+                let stored = Rc::clone(&stored);
+                let moved_bodies = Rc::clone(&moved_bodies);
+                move |command, args| match command {
+                    "storage.get" => Ok(json!({ "document": *stored.borrow(), "format": 2 })),
+                    "storage.set" => {
+                        *stored.borrow_mut() = args["document"].clone();
+                        Ok(Value::Null)
+                    }
+                    "component.list" => Ok(json!({
+                        "components": [{
+                            "name": "NOZZLE_N1_c2",
+                            "bodies": ["NOZZLE_N1_Body_2", "NOZZLE_N1_Blind_2"]
+                        }]
+                    })),
+                    "component.activate" => Ok(Value::Null),
+                    "solid.move" => {
+                        moved_bodies.borrow_mut().push(args["bodies"].clone());
+                        Ok(Value::Null)
+                    }
+                    _ => panic!("未预期命令 {command}"),
+                }
+            },
+            || apply_vertical_orientation_if_needed(&mut reply, false),
+        );
+        assert!(res.is_ok());
+        assert_eq!(
+            *moved_bodies.borrow(),
+            vec![json!(["NOZZLE_N1_Body_2", "NOZZLE_N1_Blind_2"])]
+        );
+        let updated: Document = serde_json::from_value(stored.borrow().clone()).unwrap();
+        let att = &updated.assembly().unwrap().attachments[0];
+        assert_eq!(att.params.get("abs_z_mm"), Some(&json!(1200.0)));
+        assert_eq!(att.params.get("elevation_mm"), Some(&json!(1200.0)));
+        assert_eq!(
+            att.params.get("elevation_datum"),
+            Some(&json!("vessel_base"))
+        );
     }
 }

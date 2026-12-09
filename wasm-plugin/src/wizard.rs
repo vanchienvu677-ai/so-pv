@@ -186,16 +186,7 @@ fn rotate_vertical_bodies(bodies: &[(String, String)]) -> Result<(), PluginError
     }
     // 全部本体同轴 -90°，合并成一次 solid.move：省去逐件 component.activate + move（满配塔器约 24 次）。
     let names: Vec<&str> = bodies.iter().map(|(_, body)| body.as_str()).collect();
-    store::cmd(
-        "solid.move",
-        json!({
-            "bodies": names,
-            "origin": [0.0, 0.0, 0.0],
-            "axis": [0.0, 1.0, 0.0],
-            "angle": -90.0,
-        }),
-    )?;
-    Ok(())
+    crate::core::cad_ops::rotate_vertical_bodies(&names)
 }
 
 /// `pv-wizard-horizontal-tank` 运行时入口：一键生成卧式储罐 / 立式容器 / 填料塔器 / BEM 换热器。
@@ -462,28 +453,9 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
     // 保证后续 pv-sync 重排、干涉检查与右侧面板标高显示完全一致。
     if is_vertical {
         let mut doc = store::open(None)?;
-        for mc in &mut doc.assembly_mut().main_components {
-            if mc.params.get("start_z_mm").is_none() {
-                if let Some(sx) = mc.params.get("start_x_mm").and_then(|v| v.as_f64()) {
-                    mc.params.insert("start_z_mm".into(), json!(sx));
-                }
-            }
+        if crate::reconcile::sync_vertical_z_metadata(&mut doc) {
+            store::save(&mut doc)?;
         }
-        for att in &mut doc.assembly_mut().attachments {
-            if att.params.get("abs_z_mm").is_none() {
-                if let Some(ax) = att.params.get("abs_x_mm").and_then(|v| v.as_f64()) {
-                    att.params.insert("abs_z_mm".into(), json!(ax));
-                    if att.params.get("elevation_datum").is_none() {
-                        att.params
-                            .insert("elevation_datum".into(), json!("vessel_base"));
-                    }
-                    if att.params.get("elevation_mm").is_none() {
-                        att.params.insert("elevation_mm".into(), json!(ax));
-                    }
-                }
-            }
-        }
-        store::save(&mut doc)?;
     }
 
     // 6) 写入技术特性表并自动推导 TSG 21-2016 容器类别
