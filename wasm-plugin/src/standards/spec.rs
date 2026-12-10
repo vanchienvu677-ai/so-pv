@@ -219,6 +219,45 @@ pub fn validate_bracket_model(model: &str) -> Result<(), PluginError> {
     Ok(())
 }
 
+// ============================================================================
+// 5. 刚性环支座（NB/T 47065.5-2018）与吊耳/耳轴（HG/T 21574-2018）边界校验
+// ============================================================================
+
+pub fn validate_rigid_ring_di(di_mm: f64) -> Result<(), PluginError> {
+    if !di_mm.is_finite() || !(400.0..=8000.0).contains(&di_mm) {
+        return Err(invalid(
+            "dn",
+            format!("NB/T 47065.5-2018 刚性环支座覆盖容器内径 DN600~DN8000，不支持 DN{di_mm:.0}"),
+        ));
+    }
+    Ok(())
+}
+
+pub fn validate_lifting_lug_spec(style: &str, load_ton: f64) -> Result<(), PluginError> {
+    let s = style.trim().to_ascii_uppercase();
+    if !load_ton.is_finite() || load_ton < 0.5 {
+        return Err(invalid("load_ton", "吊耳额定起重量需不小于 0.5 t"));
+    }
+    let max_ton = match s.as_str() {
+        "TPB" | "TPA" | "HP" => 15.0,
+        "AX" => 80.0,
+        "SP" => 200.0,
+        _ => {
+            return Err(invalid(
+                "lug_style",
+                format!("HG/T 21574-2018 仅支持 SP / HP / TPB / TPA / AX 型吊耳，不支持 {s}"),
+            ));
+        }
+    };
+    if load_ton > max_ton {
+        return Err(invalid(
+            "load_ton",
+            format!("HG/T 21574-2018 {s} 型吊耳标准表最大载荷上限为 {max_ton:.0} t（当前 {load_ton:.1} t）"),
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -373,5 +412,126 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn invariant_vessel_flange_stud_and_gasket_consistency() {
+        use crate::standards::data::flange_ext_data::{
+            nbt47024_gasket_for_std, nbt47027_stud, nbt47027_stud_for_flange,
+        };
+        use crate::standards::vessel_flange::vessel_flange_dims;
+
+        // 1) NB/T 47022 PN1.6 仅覆盖 DN700~DN1400；DN1600+ 必须拒绝
+        assert!(vessel_flange_dims("NB/T 47022-2012", 1.6, 1400.0).is_some());
+        assert!(vessel_flange_dims("NB/T 47022-2012", 1.6, 1600.0).is_none());
+        assert!(vessel_flange_dims("NB/T 47022-2012", 1.6, 2000.0).is_none());
+
+        // 2) NB/T 47021 PN0.25 DN1100~1900 奇数整百补齐 & DN2000 OD=2130
+        assert!(vessel_flange_dims("NB/T 47021-2012", 0.25, 1100.0).is_some());
+        assert_eq!(
+            vessel_flange_dims("NB/T 47021-2012", 0.25, 2000.0)
+                .unwrap()
+                .od_mm,
+            2130.0
+        );
+
+        // 3) NB/T 47023 PN2.5 DN2600 总高 H=355 mm
+        assert_eq!(
+            vessel_flange_dims("NB/T 47023-2012", 2.5, 2600.0)
+                .unwrap()
+                .total_height_mm,
+            355.0
+        );
+
+        // 4) 全量 NB/T 47021/47022/47023 法兰的螺柱与垫片尺寸自洽性
+        let dns = [
+            300.0, 350.0, 400.0, 450.0, 500.0, 550.0, 600.0, 650.0, 700.0, 800.0, 900.0, 1000.0,
+            1100.0, 1200.0, 1300.0, 1400.0, 1500.0, 1600.0, 1700.0, 1800.0, 1900.0, 2000.0,
+            2100.0, 2200.0, 2300.0, 2400.0, 2500.0, 2600.0,
+        ];
+        for std_name in ["NB/T 47021-2012", "NB/T 47022-2012", "NB/T 47023-2012"] {
+            for &pn in vessel_flange_pn_choices(std_name) {
+                for &dn in &dns {
+                    let Some(vf) = vessel_flange_dims(std_name, pn, dn) else {
+                        continue;
+                    };
+                    let gsk = nbt47024_gasket_for_std(std_name, pn, dn).unwrap_or_else(|| {
+                        panic!("missing gasket for {std_name} PN{pn} DN{dn}")
+                    });
+                    assert!(
+                        gsk.inner_d_mm >= dn && gsk.outer_d_mm <= vf.seal_od_mm + 1.0,
+                        "gasket out of seal face for {std_name} PN{pn} DN{dn}: gsk=({}~{}) vs seal_od={}",
+                        gsk.inner_d_mm, gsk.outer_d_mm, vf.seal_od_mm
+                    );
+                    let st = nbt47027_stud_for_flange(
+                        pn,
+                        dn,
+                        vf.bolt_spec,
+                        vf.bolt_count,
+                        vf.thickness_mm,
+                        gsk.thickness_mm,
+                    )
+                    .unwrap();
+                    assert_eq!(st.bolt_spec, vf.bolt_spec);
+                    assert_eq!(st.count, vf.bolt_count);
+                    assert!(st.bolt_dia_mm < vf.bolt_hole_mm);
+                    assert!(st.length_mm > 2.0 * vf.thickness_mm);
+
+                    if std_name == "NB/T 47023-2012" {
+                        let st_direct = nbt47027_stud(pn, dn).unwrap();
+                        assert_eq!(st_direct.bolt_spec, vf.bolt_spec);
+                        assert_eq!(st_direct.count, vf.bolt_count);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn invariant_ear_lug_tables_and_errata_bounds() {
+        use crate::standards::data::fittings_safety_data::{
+            find_breather_arrestor, find_rupture_disc, find_safety_valve,
+        };
+        use crate::standards::data::vcad_flange_data::{
+            lookup as vcad_lookup, FTYPE_BL, FTYPE_IF, STD_HG20592, STD_HG20615, STD_HG20623A,
+        };
+        use crate::standards::pipe_flange::{flange_dims, flange_dims_by_type};
+        use crate::standards::vertical_support::ear_lug_dims;
+
+        // 1) NB/T 47065.3 耳式支座 24 档标准检验
+        for lvl in 1..=8 {
+            let a = ear_lug_dims(&format!("A{lvl}"));
+            let b = ear_lug_dims(&format!("B{lvl}"));
+            let c = ear_lug_dims(&format!("C{lvl}"));
+            assert!(a.base_width_mm > a.base_depth_mm && a.base_depth_mm > a.bolt_radial_offset_mm);
+            assert!(b.web_depth_mm > b.base_depth_mm);
+            assert!(c.web_depth_mm > c.base_depth_mm);
+            if lvl >= 6 {
+                assert_eq!(a.cover_width_mm, 50.0);
+                assert_eq!(b.cover_width_mm, 100.0);
+            }
+            if lvl <= 3 {
+                assert_eq!(c.bolt_pitch_mm, 0.0);
+            } else {
+                assert!(c.bolt_pitch_mm >= 90.0);
+            }
+        }
+
+        // 2) VcAD errata 固化及 Class 2500 一致性检验
+        assert_eq!(vcad_lookup(STD_HG20615, FTYPE_BL, 25000, 15).unwrap().mass_kg, 3.18);
+        assert_eq!(vcad_lookup(STD_HG20592, FTYPE_IF, 250, 350).unwrap().hub_od_mm, 418.0);
+        assert_eq!(vcad_lookup(STD_HG20623A, FTYPE_BL, 6000, 1250).unwrap().mass_kg, 3494.4);
+        let f2500 = flange_dims("HG/T 20615-2009", "Class 2500", 100.0, 114.3);
+        let f2500_t = flange_dims_by_type("HG/T 20615-2009", "WN", "Class 2500", 100.0, 114.3);
+        assert_eq!(f2500.hub_height_mm, f2500_t.hub_height_mm);
+        assert_eq!(f2500.hub_od_mm, f2500_t.hub_od_mm);
+
+        // 3) 安全附件及吊耳/刚性环超界严格拦截
+        assert!(find_safety_valve(500, 16).is_none());
+        assert!(find_rupture_disc(500, 16).is_none());
+        assert!(find_breather_arrestor("ARRESTOR", 400).is_none());
+        assert!(validate_lifting_lug_spec("AX", 100.0).is_err());
+        assert!(validate_lifting_lug_spec("TPB", 20.0).is_err());
+        assert!(validate_rigid_ring_di(9000.0).is_err());
     }
 }

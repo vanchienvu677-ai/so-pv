@@ -1,6 +1,6 @@
 //! 刚性环支座建造器（NB/T 47065.5-2018 A/B 型）。
 
-use super::helpers::radial_box_yz;
+use super::helpers::{extrude_radial_trapezoid_web, radial_box_yz};
 use super::VerticalSupportCtx;
 use crate::catalog;
 use crate::craft::plugin::control;
@@ -27,6 +27,7 @@ pub(super) fn build_rigid_ring(
         .unwrap_or("A")
         .trim()
         .to_ascii_uppercase();
+    crate::standards::spec::validate_rigid_ring_di(di)?;
     let dims = catalog::ring_support_dims(&series, di);
     let start_ang = input.start_angle_deg.unwrap_or(45.0);
     control::progress(
@@ -121,7 +122,9 @@ pub(super) fn build_rigid_ring(
                 "new",
                 &ear_seed,
             )?;
-            for (side_idx, s_off) in [-70.0_f64, 70.0_f64].iter().enumerate() {
+            // 环向筋间距随支耳宽 ear_w 参数化缩放（取代旧硬编码 ±70）
+            let ring_rib_off = (ear_w * 0.40).clamp(45.0, 110.0);
+            for (side_idx, s_off) in [-ring_rib_off, ring_rib_off].iter().enumerate() {
                 radial_box_yz(
                     &format!("Sk_RRRib_{comp_id}_0_{side_idx}"),
                     r_out - 2.0,
@@ -135,28 +138,32 @@ pub(super) fn build_rigid_ring(
                     &ear_seed,
                 )?;
             }
-            radial_box_yz(
+            // 主支耳竖板与两侧加强斜肋采用斜切直角梯形，贴合环壁并避开外端地脚扳手区
+            extrude_radial_trapezoid_web(
                 &format!("Sk_RREarWeb_{comp_id}_0"),
-                r_ring_out - 10.0,
-                r_ring_out + ear_len * 0.72,
-                -ear_t * 0.5,
-                ear_t * 0.5,
                 ang,
+                0.0,
+                r_ring_out - 10.0,
+                r_ring_out + ear_len * 0.85,
+                r_ring_out + ear_len * 0.42,
                 x_bot,
-                dims.height_h_mm * 0.55,
+                x_bot + dims.height_h_mm * 0.68,
+                ear_t,
                 "join",
                 &ear_seed,
             )?;
             for (side_idx, s_off) in [-1.0_f64, 1.0].iter().enumerate() {
-                radial_box_yz(
+                let s_c = s_off * (ear_t * 0.5 + 12.0);
+                extrude_radial_trapezoid_web(
                     &format!("Sk_RREarGusset_{comp_id}_0_{side_idx}"),
-                    r_ring_out + 10.0,
-                    r_ring_out + ear_len * 0.55,
-                    s_off * (ear_t * 0.5 + 6.0),
-                    s_off * (ear_t * 0.5 + 18.0),
                     ang,
+                    s_c,
+                    r_ring_out + 10.0,
+                    r_ring_out + ear_len * 0.58,
+                    r_ring_out + ear_len * 0.25,
                     x_bot,
-                    dims.height_h_mm * 0.32,
+                    x_bot + dims.height_h_mm * 0.40,
+                    12.0,
                     "join",
                     &ear_seed,
                 )?;

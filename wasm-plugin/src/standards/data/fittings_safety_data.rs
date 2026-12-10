@@ -413,10 +413,22 @@ pub fn find_safety_valve(
     inlet_dn_mm: u32,
     pn_bar: u32,
 ) -> Option<&'static SafetyValveStandardRecord> {
-    SAFETY_VALVE_STANDARDS
+    let max_dn = SAFETY_VALVE_STANDARDS
         .iter()
         .filter(|r| r.pn_bar >= pn_bar)
-        .min_by_key(|r| (r.pn_bar - pn_bar, r.inlet_dn_mm.abs_diff(inlet_dn_mm)))
+        .map(|r| r.inlet_dn_mm)
+        .max()?;
+    if inlet_dn_mm < 15 || inlet_dn_mm > max_dn {
+        return None;
+    }
+    let hit = SAFETY_VALVE_STANDARDS
+        .iter()
+        .filter(|r| r.pn_bar >= pn_bar)
+        .min_by_key(|r| (r.pn_bar - pn_bar, r.inlet_dn_mm.abs_diff(inlet_dn_mm)))?;
+    if hit.inlet_dn_mm.abs_diff(inlet_dn_mm) > 25 {
+        return None;
+    }
+    Some(hit)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -488,10 +500,22 @@ pub const RUPTURE_DISC_STANDARDS: &[RuptureDiscStandardRecord] = &[
 ];
 
 pub fn find_rupture_disc(dn_mm: u32, pn_bar: u32) -> Option<&'static RuptureDiscStandardRecord> {
-    RUPTURE_DISC_STANDARDS
+    let max_dn = RUPTURE_DISC_STANDARDS
         .iter()
         .filter(|r| r.pn_bar >= pn_bar)
-        .min_by_key(|r| (r.pn_bar - pn_bar, r.dn_mm.abs_diff(dn_mm)))
+        .map(|r| r.dn_mm)
+        .max()?;
+    if dn_mm < 15 || dn_mm > max_dn {
+        return None;
+    }
+    let hit = RUPTURE_DISC_STANDARDS
+        .iter()
+        .filter(|r| r.pn_bar >= pn_bar)
+        .min_by_key(|r| (r.pn_bar - pn_bar, r.dn_mm.abs_diff(dn_mm)))?;
+    if hit.dn_mm.abs_diff(dn_mm) > 50 {
+        return None;
+    }
+    Some(hit)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -616,10 +640,22 @@ pub fn find_breather_arrestor(
     dn_mm: u32,
 ) -> Option<&'static BreatherArrestorRecord> {
     let key = device_kind.trim().to_ascii_uppercase();
-    BREATHER_ARRESTOR_STANDARDS
+    let max_dn = BREATHER_ARRESTOR_STANDARDS
         .iter()
         .filter(|r| r.device_kind == key)
-        .min_by_key(|r| r.dn_mm.abs_diff(dn_mm))
+        .map(|r| r.dn_mm)
+        .max()?;
+    if dn_mm < 25 || dn_mm > max_dn {
+        return None;
+    }
+    let hit = BREATHER_ARRESTOR_STANDARDS
+        .iter()
+        .filter(|r| r.device_kind == key)
+        .min_by_key(|r| r.dn_mm.abs_diff(dn_mm))?;
+    if hit.dn_mm.abs_diff(dn_mm) > 50 {
+        return None;
+    }
+    Some(hit)
 }
 
 #[cfg(test)]

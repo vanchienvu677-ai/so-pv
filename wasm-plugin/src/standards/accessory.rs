@@ -109,12 +109,6 @@ pub fn lifting_lug_dims_for(style: &str, load_ton: f64) -> LiftingLugDims {
     }
 }
 
-#[allow(dead_code)]
-pub fn lifting_lug_dims(load_ton: f64) -> LiftingLugDims {
-    lifting_lug_dims_for("SP", load_ton)
-}
-
-
 /// NB/T 47017-2011 表 4 压力容器视镜（DN50 ~ DN200）1:1 尺寸表。
 #[derive(Debug, Clone, Copy)]
 pub struct SightGlassDims {

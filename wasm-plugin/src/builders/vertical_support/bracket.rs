@@ -1,6 +1,8 @@
 //! 支承式支座建造器（NB/T 47065.4-2018 A1~A6 钢板焊制 / B1~B8 钢管焊制）。
 
-use super::helpers::{extrude_arc_pad, radial_box_yz};
+use super::helpers::{
+    cut_pad_vent_hole, extrude_arc_pad, extrude_radial_trapezoid_web, radial_box_yz,
+};
 use super::VerticalSupportCtx;
 use crate::catalog;
 use crate::craft::plugin::control;
@@ -125,6 +127,13 @@ pub(super) fn build_bracket(
             "join",
             &bname,
         )?;
+        cut_pad_vent_hole(
+            &bname,
+            ang,
+            x_pad + 16.0,
+            r_out,
+            dims.pad_thk_mm,
+        )?;
         let cap_t = (dims.base_thk_mm * 0.8).max(10.0);
         let cap_x = if dir == "+X" {
             slot.end_mm()
@@ -155,12 +164,14 @@ pub(super) fn build_bracket(
                     "targets": [col_name],
                 }),
             )?;
+            // NB/T 47065.4-2018 表 3：B 型钢管顶部承压托盘取标准尺寸 d3（pad_w_mm）
+            let cap_half = (dims.pad_w_mm * 0.5).max(dims.col_od_mm * 0.5 + 12.0);
             radial_box_yz(
                 &format!("Sk_BrkCap_{comp_id}_0"),
-                r_center - dims.col_od_mm * 0.5 - 25.0,
-                r_center + dims.col_od_mm * 0.5 + 25.0,
-                -dims.col_od_mm * 0.5 - 25.0,
-                dims.col_od_mm * 0.5 + 25.0,
+                (r_center - cap_half).max(r_out + dims.pad_thk_mm - 2.0),
+                r_center + cap_half,
+                -cap_half,
+                cap_half,
                 ang,
                 cap_x,
                 cap_t,
@@ -178,18 +189,28 @@ pub(super) fn build_bracket(
                 }),
             )?;
         } else {
-            // NB/T 47065.4-2018 图 1/图 2：A 型支承式支座为左右双筋板（中间不设遮挡地脚孔的中央腹板）。
-            let side_s = hb * 0.72;
+            // NB/T 47065.4-2018 图 1/图 2：A 型左右双斜切梯形筋板（按标准 b2 间距布置，顶边收窄避让筒体边角）
+            let side_s = if dims.web_spacing_mm > 10.0 {
+                (dims.web_spacing_mm * 0.5).min(dims.pad_w_mm * 0.45)
+            } else {
+                hb * 0.72
+            };
+            let rib_x_bot = x_col0 - 1.0;
+            let rib_x_top = x_col0 + col_h + 1.0;
+            let r_rib_in = r_out + dims.pad_thk_mm - 2.0;
+            let r_rib_bot = r_center + hl * 0.88;
+            let r_rib_top = (r_rib_in + dims.base_l_mm * 0.65).min(r_rib_bot - 12.0);
             for (s_idx, s_pos) in [-side_s, side_s].iter().enumerate() {
-                radial_box_yz(
+                extrude_radial_trapezoid_web(
                     &format!("Sk_BrkRib_{comp_id}_0_{s_idx}"),
-                    r_center - hl * 0.85,
-                    r_center + hl * 0.85,
-                    s_pos - dims.web_thk_mm * 0.5,
-                    s_pos + dims.web_thk_mm * 0.5,
                     ang,
-                    x_col0 - 1.0,
-                    col_h + 2.0,
+                    *s_pos,
+                    r_rib_in,
+                    r_rib_bot,
+                    r_rib_top,
+                    rib_x_bot,
+                    rib_x_top,
+                    dims.web_thk_mm,
                     "join",
                     &bname,
                 )?;

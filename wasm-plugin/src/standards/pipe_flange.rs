@@ -188,7 +188,21 @@ pub fn flange_dims(standard: &str, rating: &str, dn: f64, pipe_od_mm: f64) -> Fl
         }
     }
 
-    // 优先命中高压扩展表（HG/T 20592 PN100/PN160 与 HG/T 20615 Class 900/2500；GB/T 9124.2 / ASME B16.47 保持英寸换算表）
+    // 优先命中高压扩展表（HG/T 20592 PN100/PN160 与 HG/T 20615 Class 900；Class 2500 若 VcAD 表有精确记录则直接走 VcAD，否则回退高压简表）
+    if is_class && parse_rating_num(rating) == 2500 {
+        if let Some((rat_x10, _)) = crate::standards::data::vcad_flange_data::parse_rating_x10(rating) {
+            if let Some(std_code) = crate::standards::data::vcad_flange_data::parse_std_code(standard, true, dn) {
+                if let Some(r) = crate::standards::data::vcad_flange_data::lookup(
+                    std_code,
+                    crate::standards::data::vcad_flange_data::FTYPE_WN,
+                    rat_x10,
+                    dn.round().clamp(1.0, u16::MAX as f64) as u16,
+                ) {
+                    return vcad_rec_to_flange_dims(r, pipe_od_mm);
+                }
+            }
+        }
+    }
     let hp_hit = if is_class {
         let cls = parse_rating_num(rating);
         if cls == 900 || cls == 2500 {
@@ -1536,6 +1550,25 @@ mod facing_tests {
             facing_dims("PN40", 100.0).unwrap().0
         );
     }
+
+    #[test]
+    fn facing_wxyz_dims_follow_hgt20592_ring_clearance_invariants() {
+        let dns = [
+            10.0, 15.0, 20.0, 25.0, 32.0, 40.0, 50.0, 65.0, 80.0, 100.0, 125.0, 150.0, 200.0,
+            250.0, 300.0, 350.0, 400.0, 450.0, 500.0, 600.0,
+        ];
+        for dn in dns {
+            let (w, x, y, z, f2, f3) = facing_wxyz_dims(dn).expect("wxyz present");
+            let (d_rf, f2_d, f3_d) = facing_dims("PN16", dn).expect("rf facing");
+            assert!(z < w && w < x && x < y && y < d_rf, "DN{dn}: {z}/{w}/{x}/{y} vs {d_rf}");
+            assert!((y - x - 1.0).abs() < 1e-6, "DN{dn}: Y-X=1");
+            assert!((w - z - 1.0).abs() < 1e-6, "DN{dn}: W-Z=1");
+            assert_eq!(f2, f2_d);
+            assert_eq!(f3, f3_d);
+            assert!(f2 > f3, "DN{dn}: 榫高 f2 须大于槽深 f3 防止压死");
+        }
+        assert_eq!(facing_wxyz_dims(100.0), Some((129.0, 149.0, 150.0, 128.0, 5.0, 4.5)));
+    }
 }
 
 /// HG/T 20615-2009 环连接面 (RJ) 凸台外径 d_min 与凸台高度 E（mm）。
@@ -1589,5 +1622,39 @@ pub fn rj_facing_dims(rating: &str, dn: f64) -> Option<(f64, f64)> {
         .iter()
         .find(|(d, _, _)| (*d - dn).abs() < 1e-6)
         .map(|(_, d_min, e)| (*d_min, *e))
+}
+
+/// 密封面凹凸/榫槽精确环形尺寸（HG/T 20592-2009 表 3.2.5-1，DN10~DN600 全 20 档原书表）。
+/// 返回 `(w_mm, x_mm, y_mm, z_mm, f2_mm, f3_mm)`：
+/// - `M` 凸面外径 = `x_mm`，凸台高 = `f2_mm`
+/// - `FM` 凹面内壁直径 = `y_mm`，凹深 = `f3_mm`（外圈突面直径 `d` 来自 `facing_dims`）
+/// - `T` 榫面环形凸台：内径 = `w_mm`、外径 = `x_mm`、高 = `f2_mm`
+/// - `G` / `TG` 槽面环形凹槽：内径 = `z_mm`、外径 = `y_mm`、深 = `f3_mm`
+pub fn facing_wxyz_dims(dn: f64) -> Option<(f64, f64, f64, f64, f64, f64)> {
+    const WXYZ: &[(f64, f64, f64, f64, f64, f64, f64)] = &[
+        (10.0, 24.0, 34.0, 35.0, 23.0, 4.5, 4.0),
+        (15.0, 29.0, 39.0, 40.0, 28.0, 4.5, 4.0),
+        (20.0, 36.0, 50.0, 51.0, 35.0, 4.5, 4.0),
+        (25.0, 43.0, 57.0, 58.0, 42.0, 4.5, 4.0),
+        (32.0, 51.0, 65.0, 66.0, 50.0, 4.5, 4.0),
+        (40.0, 61.0, 75.0, 76.0, 60.0, 4.5, 4.0),
+        (50.0, 73.0, 87.0, 88.0, 72.0, 4.5, 4.0),
+        (65.0, 95.0, 109.0, 110.0, 94.0, 4.5, 4.0),
+        (80.0, 106.0, 120.0, 121.0, 105.0, 4.5, 4.0),
+        (100.0, 129.0, 149.0, 150.0, 128.0, 5.0, 4.5),
+        (125.0, 155.0, 175.0, 176.0, 154.0, 5.0, 4.5),
+        (150.0, 183.0, 203.0, 204.0, 182.0, 5.0, 4.5),
+        (200.0, 239.0, 259.0, 260.0, 238.0, 5.0, 4.5),
+        (250.0, 292.0, 312.0, 313.0, 291.0, 5.0, 4.5),
+        (300.0, 343.0, 363.0, 364.0, 342.0, 5.0, 4.5),
+        (350.0, 395.0, 421.0, 422.0, 394.0, 5.5, 5.0),
+        (400.0, 447.0, 473.0, 474.0, 446.0, 5.5, 5.0),
+        (450.0, 497.0, 523.0, 524.0, 496.0, 5.5, 5.0),
+        (500.0, 549.0, 575.0, 576.0, 548.0, 5.5, 5.0),
+        (600.0, 649.0, 675.0, 676.0, 648.0, 5.5, 5.0),
+    ];
+    WXYZ.iter()
+        .find(|r| (r.0 - dn).abs() < 1e-6)
+        .map(|r| (r.1, r.2, r.3, r.4, r.5, r.6))
 }
 

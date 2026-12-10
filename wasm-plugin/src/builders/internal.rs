@@ -9,7 +9,7 @@ use crate::catalog;
 use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
 use crate::error::invalid;
-use crate::core::cad_ops::create_component;
+use crate::core::cad_ops::{create_component, hex_nut_dims_mm, join_hex_nut, ortho_basis};
 use crate::core::pipeline::radial_dir;
 use crate::parent_resolve::{resolve_axial_x, resolve_parent};
 use crate::schema::Attachment;
@@ -810,13 +810,25 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     "targets": [bname],
                 }),
             )?;
-            // 可选壳体 Φ6 通气检漏孔短管（HG/T 4088-2024，布置在筒体外壁）
+            // 可选壳体通气检漏短管 + 正六角 M10 检漏丝堵（严格按 HG/T 4088-2024 `boss_spec` 参数建模）
             if !preview && with_vent {
                 let vd = radial_dir(input.angle_deg);
                 let r_lin_out = di * 0.5;
                 let boss_b = format!("{bname}_vent");
-                let boss_r = 9.0;
-                let boss_h = 30.0;
+                let (boss_od, boss_wall, boss_h, has_plug): (f64, f64, f64, bool) =
+                    match lspec.code {
+                        "PTFE" | "PFA" | "FEP" | "ETFE" | "PVDF" | "ECTFE" => {
+                            (18.0, 4.0, 35.0, true)
+                        }
+                        "PO" | "HDPE" | "UHMWPE" | "PP" | "PVC" | "CPVC" => {
+                            (14.0, 3.0, 25.0, false)
+                        }
+                        _ => (16.0, 3.5, 30.0, false),
+                    };
+                let boss_r = boss_od * 0.5;
+                let hole_r = boss_spec
+                    .map(|bs| (bs.hole_dia_mm * 0.5).max(2.0))
+                    .unwrap_or((boss_r - boss_wall).max(2.5));
                 let vent_x = x_start + lin_len * 0.5;
                 cmd(
                     "solid.cylinder",
@@ -832,7 +844,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 cmd(
                     "solid.cylinder",
                     json!({
-                        "radius": 3.0,
+                        "radius": hole_r,
                         "height": t_shell + boss_h + 10.0,
                         "base": [vent_x, vd[1] * (r_lin_out - 4.0), vd[2] * (r_lin_out - 4.0)],
                         "axis": vd,
@@ -840,6 +852,21 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                         "targets": [boss_b],
                     }),
                 )?;
+                if has_plug {
+                    let (plug_s, plug_h) = hex_nut_dims_mm(10.0);
+                    let (vu, vv) = ortho_basis(vd);
+                    let r_tip = r_lin_out + t_shell + boss_h;
+                    join_hex_nut(
+                        &format!("Sk_VentPlug_{_cid}"),
+                        [vent_x, vd[1] * r_tip, vd[2] * r_tip],
+                        vd,
+                        vu,
+                        vv,
+                        plug_s,
+                        plug_h,
+                        &boss_b,
+                    )?;
+                }
                 cmd(
                     "solid.combine",
                     json!({

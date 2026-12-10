@@ -219,122 +219,263 @@ pub struct VesselFlangeStudDims {
     pub count: u32,
 }
 
-/// NB/T 47024 / 47025 / 47026-2012 容器设备法兰垫片（DN300~DN3000，对齐 `huyang-pv/vessel_gaskets.rs`）。
-/// PN ≤ 1.6 MPa 优先配非金属软垫（NB/T 47024），> 1.6 MPa 优先配缠绕垫（NB/T 47025）。
+/// NB/T 47024 / 47025-2012 容器设备法兰垫片（DN300~DN3000，按 NB/T 47024-2012 表 2 与 NB/T 47025-2012 表 4 精确按 PN×DN 查表）。
+/// - PN ≤ 1.6 MPa 且 DN ≤ 2000 优先配非金属软垫（NB/T 47024-2012，δ=3.0 mm）；
+/// - PN > 1.6 MPa 或 DN > 2000 优先配金属缠绕垫密封元件尺寸 (D2, D3)（NB/T 47025-2012，δ=4.5 mm）。
 pub fn nbt47024_gasket(pn_mpa: f64, dn: f64) -> Option<VesselFlangeGasketDims> {
-    // (dn, d1, d2, soft_kg, spiral_kg)
-    const TABLE: &[(f64, f64, f64, f64, f64)] = &[
-        (300.0, 325.0, 365.0, 0.14, 0.62),
-        (400.0, 425.0, 465.0, 0.18, 0.80),
-        (500.0, 525.0, 565.0, 0.22, 0.98),
-        (600.0, 625.0, 665.0, 0.26, 1.16),
-        (700.0, 728.0, 770.0, 0.32, 1.42),
-        (800.0, 830.0, 874.0, 0.38, 1.68),
-        (900.0, 930.0, 976.0, 0.44, 1.96),
-        (1000.0, 1030.0, 1078.0, 0.50, 2.25),
-        (1200.0, 1230.0, 1282.0, 0.66, 2.92),
-        (1400.0, 1430.0, 1484.0, 0.80, 3.52),
-        (1600.0, 1630.0, 1686.0, 0.94, 4.15),
-        (1800.0, 1830.0, 1888.0, 1.10, 4.82),
-        (2000.0, 2030.0, 2090.0, 1.26, 5.55),
-        (2200.0, 2230.0, 2292.0, 1.45, 6.32),
-        (2400.0, 2430.0, 2494.0, 1.65, 7.10),
-        (2600.0, 2630.0, 2695.0, 1.85, 7.92),
-        (2800.0, 2830.0, 2896.0, 2.05, 8.76),
-        (3000.0, 3030.0, 3098.0, 2.28, 9.65),
+    nbt47024_gasket_for_std("", pn_mpa, dn)
+}
+
+/// 按具体容器法兰标准（`NB/T 47021` 用甲型平焊分子尺寸，`NB/T 47022/47023` 用长颈/乙型分母尺寸）查询容器法兰垫片。
+pub fn nbt47024_gasket_for_std(
+    flange_std: &str,
+    pn_mpa: f64,
+    dn: f64,
+) -> Option<VesselFlangeGasketDims> {
+    const VALID_DNS: &[f64] = &[
+        300.0, 350.0, 400.0, 450.0, 500.0, 550.0, 600.0, 650.0, 700.0, 800.0, 900.0, 1000.0,
+        1100.0, 1200.0, 1300.0, 1400.0, 1500.0, 1600.0, 1700.0, 1800.0, 1900.0, 2000.0, 2100.0,
+        2200.0, 2300.0, 2400.0, 2500.0, 2600.0, 2800.0, 3000.0,
     ];
-    let hit = TABLE
-        .iter()
-        .min_by(|a, b| (a.0 - dn).abs().total_cmp(&(b.0 - dn).abs()))?;
-    if (hit.0 - dn).abs() > 150.0 {
+    let hit_dn = *VALID_DNS.iter().find(|&&d| (d - dn).abs() <= 5.0)?;
+    if !pn_mpa.is_finite() || pn_mpa <= 0.0 || pn_mpa > 6.5 {
         return None;
     }
-    let use_spiral = pn_mpa > 1.6 || dn > 2000.0;
+    let is_47021 = flange_std.to_ascii_uppercase().contains("47021");
+    let use_spiral = !is_47021 && (pn_mpa > 1.65 || hit_dn > 2000.0);
+
+    let (inner_d, outer_d) = if !use_spiral {
+        // NB/T 47024-2012 表 2（非金属软垫片 d, D）
+        if pn_mpa <= 0.30 {
+            if is_47021 && hit_dn >= 700.0 {
+                if hit_dn <= 900.0 {
+                    (hit_dn + 3.0, hit_dn + 39.0)
+                } else if hit_dn <= 1000.0 {
+                    (1004.0, 1044.0)
+                } else if hit_dn <= 2000.0 {
+                    (hit_dn, hit_dn + 40.0)
+                } else {
+                    return None;
+                }
+            } else if hit_dn <= 650.0 {
+                // NB/T 47024-2012：PN0.25 DN300~650 按 PN1.0 尺寸选用
+                if is_47021 {
+                    (hit_dn + 3.0, hit_dn + 39.0)
+                } else {
+                    (hit_dn + 10.0, hit_dn + 54.0)
+                }
+            } else if hit_dn <= 900.0 {
+                (hit_dn + 3.0, hit_dn + 39.0)
+            } else if hit_dn <= 1000.0 {
+                (1004.0, 1044.0)
+            } else if hit_dn <= 2000.0 {
+                (hit_dn, hit_dn + 40.0)
+            } else {
+                (hit_dn + 5.0, hit_dn + 55.0)
+            }
+        } else if pn_mpa <= 0.65 {
+            if hit_dn <= 400.0 {
+                // PN0.6 DN300~400 按 PN1.0 尺寸选用
+                if is_47021 {
+                    (hit_dn + 3.0, hit_dn + 39.0)
+                } else {
+                    (hit_dn + 10.0, hit_dn + 54.0)
+                }
+            } else if hit_dn <= 650.0 {
+                (hit_dn + 3.0, hit_dn + 39.0)
+            } else if hit_dn <= 1000.0 {
+                (hit_dn + 4.0, hit_dn + 44.0)
+            } else if hit_dn <= 1200.0 {
+                (hit_dn, hit_dn + 40.0)
+            } else if hit_dn <= 2600.0 {
+                (hit_dn + 5.0, hit_dn + 55.0)
+            } else {
+                return None;
+            }
+        } else if pn_mpa <= 1.05 {
+            if hit_dn <= 900.0 {
+                if is_47021 {
+                    if hit_dn <= 450.0 {
+                        (hit_dn + 3.0, hit_dn + 39.0)
+                    } else {
+                        (hit_dn + 4.0, hit_dn + 44.0)
+                    }
+                } else {
+                    (hit_dn + 10.0, hit_dn + 54.0)
+                }
+            } else if hit_dn <= 1000.0 {
+                (1010.0, 1054.0)
+            } else if hit_dn <= 1800.0 {
+                (hit_dn + 5.0, hit_dn + 55.0)
+            } else if hit_dn <= 2600.0 {
+                (hit_dn + 27.0, hit_dn + 77.0)
+            } else {
+                return None;
+            }
+        } else {
+            // PN1.6 MPa
+            if hit_dn <= 650.0 {
+                if is_47021 {
+                    (hit_dn + 4.0, hit_dn + 44.0)
+                } else {
+                    (hit_dn + 10.0, hit_dn + 54.0)
+                }
+            } else if hit_dn <= 1000.0 {
+                (hit_dn + 15.0, hit_dn + 65.0)
+            } else if hit_dn <= 1400.0 {
+                (hit_dn + 5.0, hit_dn + 55.0)
+            } else if hit_dn <= 1800.0 {
+                (hit_dn + 27.0, hit_dn + 77.0)
+            } else if hit_dn <= 2600.0 {
+                (hit_dn + 29.0, hit_dn + 89.0)
+            } else {
+                return None;
+            }
+        }
+    } else {
+        // NB/T 47025-2012 表 4 缠绕垫片（密封元件内径 D2 与外径 D3）
+        if pn_mpa <= 1.05 {
+            if hit_dn <= 1800.0 {
+                (hit_dn + 15.0, hit_dn + 55.0)
+            } else if hit_dn <= 2600.0 {
+                (hit_dn + 37.0, hit_dn + 77.0)
+            } else {
+                return None;
+            }
+        } else if pn_mpa <= 1.65 {
+            if hit_dn <= 2600.0 {
+                (hit_dn + 39.0, hit_dn + 89.0)
+            } else {
+                return None;
+            }
+        } else if pn_mpa <= 2.55 {
+            if hit_dn <= 450.0 {
+                (hit_dn + 22.0, hit_dn + 54.0)
+            } else if hit_dn <= 800.0 {
+                (hit_dn + 25.0, hit_dn + 65.0)
+            } else if hit_dn <= 1000.0 {
+                (hit_dn + 47.0, hit_dn + 87.0)
+            } else if hit_dn <= 1400.0 {
+                (hit_dn + 37.0, hit_dn + 77.0)
+            } else if hit_dn <= 1600.0 {
+                (hit_dn + 39.0, hit_dn + 89.0)
+            } else if hit_dn <= 2600.0 {
+                (hit_dn + 58.0, hit_dn + 108.0)
+            } else {
+                return None;
+            }
+        } else if pn_mpa <= 4.05 {
+            if hit_dn <= 600.0 {
+                (hit_dn + 25.0, hit_dn + 65.0)
+            } else if hit_dn <= 650.0 {
+                (697.0, 737.0)
+            } else if hit_dn <= 800.0 {
+                (hit_dn + 47.0, hit_dn + 87.0)
+            } else if hit_dn <= 1000.0 {
+                (hit_dn + 49.0, hit_dn + 99.0)
+            } else if hit_dn <= 2000.0 {
+                (hit_dn + 58.0, hit_dn + 108.0)
+            } else {
+                return None;
+            }
+        } else {
+            // PN6.4 MPa (DN300~1200)
+            if hit_dn <= 400.0 {
+                (hit_dn + 25.0, hit_dn + 65.0)
+            } else if hit_dn <= 450.0 {
+                (497.0, 537.0)
+            } else if hit_dn <= 550.0 {
+                (hit_dn + 47.0, hit_dn + 87.0)
+            } else if hit_dn <= 600.0 {
+                (649.0, 699.0)
+            } else if hit_dn <= 650.0 {
+                (699.0, 749.0)
+            } else if hit_dn <= 1200.0 {
+                (hit_dn + 68.0, hit_dn + 118.0)
+            } else {
+                return None;
+            }
+        }
+    };
+
+    let thk = if use_spiral { 4.5 } else { 3.0 };
+    // 按 7.85 g/cm³（缠绕钢带）/ 1.6 g/cm³（非金属软垫）计算贴近原表的单重（kg）
+    let area_cm2 = std::f64::consts::PI * 0.25 * (outer_d * outer_d - inner_d * inner_d) * 0.01;
+    let density_g_cm3 = if use_spiral { 5.2 } else { 1.6 };
+    let weight_kg = ((area_cm2 * (thk * 0.1) * density_g_cm3) * 0.001 * 100.0).round() / 100.0;
+
     Some(VesselFlangeGasketDims {
         standard: if use_spiral {
             "NB/T 47025-2012"
         } else {
             "NB/T 47024-2012"
         },
-        dn: hit.0,
+        dn: hit_dn,
         pn_mpa,
-        inner_d_mm: hit.1,
-        outer_d_mm: hit.2,
-        thickness_mm: if use_spiral { 4.5 } else { 3.0 },
-        unit_weight_kg: if use_spiral { hit.4 } else { hit.3 },
+        inner_d_mm: inner_d,
+        outer_d_mm: outer_d,
+        thickness_mm: thk,
+        unit_weight_kg: weight_kg.max(0.05),
     })
 }
 
-/// NB/T 47027-2012 容器设备法兰配套双头螺柱（PN 0.6/1.0/1.6/2.5 MPa，DN300~DN2400）。
-pub fn nbt47027_stud(pn_mpa: f64, dn: f64) -> Option<VesselFlangeStudDims> {
-    // (dn, bolt_spec, bolt_dia, length_mm, count)
-    let table: &[(f64, &str, f64, f64, u32)] = if pn_mpa >= 2.2 {
-        &[
-            (300.0, "M20", 20.0, 130.0, 16),
-            (400.0, "M20", 20.0, 135.0, 20),
-            (500.0, "M24", 24.0, 155.0, 20),
-            (600.0, "M24", 24.0, 160.0, 24),
-            (800.0, "M30", 30.0, 195.0, 28),
-            (1000.0, "M30", 30.0, 205.0, 32),
-            (1200.0, "M36", 36.0, 235.0, 36),
-            (1400.0, "M36", 36.0, 245.0, 40),
-            (1600.0, "M42", 42.0, 275.0, 40),
-            (1800.0, "M42", 42.0, 285.0, 44),
-            (2000.0, "M48", 48.0, 315.0, 44),
-            (2400.0, "M52", 52.0, 350.0, 52),
-        ]
-    } else if pn_mpa >= 1.3 {
-        &[
-            (300.0, "M20", 20.0, 120.0, 12),
-            (400.0, "M20", 20.0, 125.0, 16),
-            (500.0, "M20", 20.0, 130.0, 20),
-            (600.0, "M20", 20.0, 135.0, 24),
-            (800.0, "M24", 24.0, 155.0, 28),
-            (1000.0, "M27", 27.0, 175.0, 32),
-            (1200.0, "M30", 30.0, 190.0, 36),
-            (1400.0, "M33", 33.0, 210.0, 36),
-            (1600.0, "M36", 36.0, 230.0, 40),
-            (1800.0, "M36", 36.0, 240.0, 44),
-            (2000.0, "M42", 42.0, 265.0, 44),
-            (2400.0, "M42", 42.0, 285.0, 52),
-            (2600.0, "M48", 48.0, 310.0, 60),
-            (2800.0, "M52", 52.0, 330.0, 64),
-            (3000.0, "M52", 52.0, 345.0, 68),
-        ]
-    } else {
-        &[
-            (300.0, "M20", 20.0, 110.0, 12),
-            (400.0, "M20", 20.0, 115.0, 16),
-            (500.0, "M20", 20.0, 120.0, 16),
-            (600.0, "M20", 20.0, 125.0, 20),
-            (800.0, "M20", 20.0, 130.0, 24),
-            (1000.0, "M24", 24.0, 150.0, 28),
-            (1200.0, "M24", 24.0, 155.0, 32),
-            (1400.0, "M27", 27.0, 170.0, 36),
-            (1600.0, "M27", 27.0, 175.0, 40),
-            (1800.0, "M30", 30.0, 190.0, 40),
-            (2000.0, "M33", 33.0, 210.0, 44),
-            (2400.0, "M36", 36.0, 230.0, 48),
-            (2600.0, "M42", 42.0, 255.0, 60),
-            (2800.0, "M45", 45.0, 270.0, 64),
-            (3000.0, "M48", 48.0, 285.0, 68),
-        ]
+/// 依据配对容器法兰（NB/T 47021~47023-2012）自身螺栓规格/数量/环厚与 NB/T 47027-2012 表 1~2 计算等长双头螺柱。
+pub fn nbt47027_stud_for_flange(
+    pn_mpa: f64,
+    dn: f64,
+    bolt_spec: &'static str,
+    bolt_count: u32,
+    flange_thk_mm: f64,
+    gasket_thk_mm: f64,
+) -> Option<VesselFlangeStudDims> {
+    let d_digits: String = bolt_spec
+        .chars()
+        .skip_while(|c| !c.is_ascii_digit())
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    let dia_u = d_digits.parse::<u32>().ok()?;
+    // NB/T 47027-2012 表 2 螺母最大高度 m_max、垫片/露头及螺纹步长
+    let (nut_m, pitch, washer_t, step) = match dia_u {
+        16 => (16.4, 2.0, 3.0, 5.0),
+        20 => (20.4, 2.5, 3.0, 5.0),
+        24 => (24.4, 3.0, 4.0, 5.0),
+        27 => (27.4, 3.0, 4.0, 5.0),
+        30 => (30.4, 3.5, 4.0, 5.0),
+        33 => (33.5, 3.5, 5.0, 10.0),
+        36 => (36.5, 4.0, 5.0, 10.0),
+        42 => (42.5, 4.5, 6.0, 10.0),
+        45 => (45.5, 4.5, 6.0, 10.0),
+        48 => (48.5, 5.0, 6.0, 10.0),
+        52 => (52.5, 5.0, 6.0, 10.0),
+        _ => (dia_u as f64 + 0.5, 3.5, 5.0, 10.0),
     };
-    let hit = table
-        .iter()
-        .min_by(|a, b| (a.0 - dn).abs().total_cmp(&(b.0 - dn).abs()))?;
-    if (hit.0 - dn).abs() > 150.0 {
-        return None;
-    }
+    // 一对法兰夹紧厚度 + 2 侧重型螺母 + 垫圈 + 2.5 倍螺距外露丝扣（含凹凸面/突面高度余量）
+    let grip = 2.0 * flange_thk_mm.max(18.0) + gasket_thk_mm.max(3.0) + 4.0;
+    let min_len = grip + 2.0 * (nut_m + washer_t + 2.5 * pitch);
+    let std_len = (min_len / step).ceil() * step;
     Some(VesselFlangeStudDims {
         standard: "NB/T 47027-2012",
-        dn: hit.0,
+        dn,
         pn_mpa,
-        bolt_spec: hit.1,
-        bolt_dia_mm: hit.2,
-        length_mm: hit.3,
-        count: hit.4,
+        bolt_spec,
+        bolt_dia_mm: dia_u as f64,
+        length_mm: std_len,
+        count: bolt_count,
     })
+}
+
+/// NB/T 47027-2012 容器设备法兰配套双头螺柱（严格联动 NB/T 47023 / 47022 / 47021 法兰本体表的真实螺栓规格与数量，杜绝跨表错配）。
+pub fn nbt47027_stud(pn_mpa: f64, dn: f64) -> Option<VesselFlangeStudDims> {
+    use crate::standards::vessel_flange::vessel_flange_dims;
+    let dims = vessel_flange_dims("NB/T 47023-2012", pn_mpa, dn)
+        .or_else(|| vessel_flange_dims("NB/T 47022-2012", pn_mpa, dn))
+        .or_else(|| vessel_flange_dims("NB/T 47021-2012", pn_mpa, dn))?;
+    let g_thk = if pn_mpa > 1.65 || dn > 2000.0 {
+        4.5
+    } else {
+        3.0
+    };
+    nbt47027_stud_for_flange(pn_mpa, dn, dims.bolt_spec, dims.bolt_count, dims.thickness_mm, g_thk)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -437,7 +578,6 @@ pub fn hgt20612_rtj_gasket(dn: f64, class_num: u32) -> Option<RtjGasketDims> {
 }
 
 /// NB/T 47026-2012 容器设备法兰金属包垫片（PN ≤ 6.4 MPa）。
-#[allow(dead_code)]
 pub fn nbt47026_metal_jacketed_gasket(pn_mpa: f64, dn: f64) -> Option<VesselFlangeGasketDims> {
     let mut g = nbt47024_gasket(pn_mpa, dn)?;
     g.standard = "NB/T 47026-2012";
@@ -513,14 +653,15 @@ mod tests {
     fn vessel_flange_gasket_and_stud_anchors() {
         let g = nbt47024_gasket(1.6, 1000.0).unwrap();
         assert_eq!(g.standard, "NB/T 47024-2012");
-        assert_eq!(g.inner_d_mm, 1030.0);
-        assert_eq!(g.outer_d_mm, 1078.0);
+        assert_eq!(g.inner_d_mm, 1015.0);
+        assert_eq!(g.outer_d_mm, 1065.0);
 
         let g25 = nbt47024_gasket(2.5, 1600.0).unwrap();
         assert_eq!(g25.standard, "NB/T 47025-2012");
+        assert_eq!((g25.inner_d_mm, g25.outer_d_mm), (1639.0, 1689.0));
 
         let st = nbt47027_stud(1.6, 1000.0).unwrap();
-        assert_eq!(st.bolt_spec, "M27");
+        assert_eq!(st.bolt_spec, "M24");
         assert_eq!(st.count, 32);
     }
 }

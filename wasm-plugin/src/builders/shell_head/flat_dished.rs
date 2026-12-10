@@ -2,7 +2,9 @@
 
 use super::sgn;
 use crate::catalog;
-use crate::core::cad_ops::{create_component, cut_bolt_circle_pattern, main_insertion_point};
+use crate::core::cad_ops::{
+    annular_ring_op, create_component, cut_bolt_circle_pattern, main_insertion_point,
+};
 use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
 use crate::error::invalid;
@@ -31,6 +33,10 @@ struct FlatHeadInput {
     bolt_hole_mm: Option<f64>,
     #[serde(default)]
     bolt_count: Option<u32>,
+    #[serde(default)]
+    flange_standard: Option<String>,
+    #[serde(default)]
+    pressure_mpa: Option<f64>,
     #[serde(default)]
     direction: Option<String>,
     #[serde(default)]
@@ -122,30 +128,57 @@ pub fn insert_flat_head(raw: &Value) -> Result<Value, PluginError> {
     let end_mm = if dir == "-X" { cursor } else { cursor + total_len };
     let base = if dir == "-X" { end_mm } else { start_mm };
 
+    // bolted_blind 优先精确配对 NB/T 47021~47023-2012 容器设备法兰尺寸（保留用户显式传入值优先）
+    let std_vf_name = input
+        .flange_standard
+        .as_deref()
+        .unwrap_or("NB/T 47023-2012");
+    let std_vf_pn = input.pressure_mpa.unwrap_or(1.0);
+    let std_vf = if fh_type == "bolted_blind" {
+        catalog::vessel_flange_dims(std_vf_name, std_vf_pn, di)
+            .or_else(|| catalog::vessel_flange_dims("NB/T 47022-2012", std_vf_pn, di))
+            .or_else(|| catalog::vessel_flange_dims("NB/T 47021-2012", std_vf_pn, di))
+            .or_else(|| catalog::vessel_flange_dims("NB/T 47021-2012", 0.6, di))
+    } else {
+        None
+    };
+
     let outer_r = if fh_type == "bolted_blind" {
         input
             .flange_od_mm
             .map(|d| d * 0.5)
+            .or_else(|| std_vf.map(|vf| vf.od_mm * 0.5))
             .unwrap_or_else(|| shell_outer_r + (di * 0.06).clamp(55.0, 120.0))
     } else {
         shell_outer_r
     };
     let bolt_circle_mm = input
         .bolt_circle_mm
+        .or_else(|| std_vf.map(|vf| vf.bolt_circle_mm))
         .unwrap_or(2.0 * (shell_outer_r + (outer_r - shell_outer_r) * 0.55));
     let bolt_hole_mm = input
         .bolt_hole_mm
-        .unwrap_or(if di <= 600.0 { 22.0 } else if di <= 1200.0 { 26.0 } else { 33.0 });
-    let bolt_count = input.bolt_count.unwrap_or_else(|| {
-        if fh_type == "bolted_blind" {
-            ((std::f64::consts::PI * bolt_circle_mm / 130.0).round() as u32)
-                .clamp(8, 64)
-                / 4
-                * 4
+        .or_else(|| std_vf.map(|vf| vf.bolt_hole_mm))
+        .unwrap_or(if di <= 600.0 {
+            22.0
+        } else if di <= 1200.0 {
+            26.0
         } else {
-            0
-        }
-    });
+            33.0
+        });
+    let bolt_count = input
+        .bolt_count
+        .or_else(|| std_vf.map(|vf| vf.bolt_count))
+        .unwrap_or_else(|| {
+            if fh_type == "bolted_blind" {
+                ((std::f64::consts::PI * bolt_circle_mm / 130.0).round() as u32)
+                    .clamp(8, 64)
+                    / 4
+                    * 4
+            } else {
+                0
+            }
+        });
     let facing = input
         .facing
         .as_deref()
@@ -199,37 +232,89 @@ pub fn insert_flat_head(raw: &Value) -> Result<Value, PluginError> {
             }),
         )?;
         if !preview && fh_type == "bolted_blind" {
-            // 内侧密封面台阶（RF / MFM / TG）
-            let face_h = match facing.as_str() {
-                "MFM" | "M" | "FM" => 5.0,
-                "TG" | "T" => 6.0,
-                "FF" => 0.0,
-                _ => 3.0,
-            };
-            if face_h > 0.5 {
-                let face_r = (shell_outer_r + (bolt_circle_mm * 0.5 - shell_outer_r) * 0.45)
-                    .min(bolt_circle_mm * 0.5 - bolt_hole_mm);
-                let rf_b = format!("{body}_rf");
-                cmd(
-                    "solid.cylinder",
-                    json!({
-                        "radius": face_r.max(di * 0.5 + 15.0),
-                        "height": face_h + 1.0,
-                        "base": [base + sign * 1.0, 0.0, 0.0],
-                        "axis": [-sign, 0.0, 0.0],
-                        "operation": "new",
-                        "body_name": rf_b,
-                    }),
-                )?;
-                cmd(
-                    "solid.combine",
-                    json!({
-                        "target": body,
-                        "tools": [rf_b],
-                        "operation": "join",
-                        "keep_tools": false,
-                    }),
-                )?;
+            // 密封面（按 NB/T 47021~47023 D2/D3/D4 精建 RF 突面、M 凸面、FM 凹面、T 榫环、TG/G 槽环）
+            let seal_axis = [-sign, 0.0, 0.0];
+            let seal_origin = [base, 0.0, 0.0];
+            let d2_r = std_vf
+                .map(|vf| vf.seal_od_mm * 0.5)
+                .unwrap_or_else(|| {
+                    (shell_outer_r + (bolt_circle_mm * 0.5 - shell_outer_r) * 0.45)
+                        .min(bolt_circle_mm * 0.5 - bolt_hole_mm)
+                        .max(di * 0.5 + 15.0)
+                });
+            let d3_r = std_vf
+                .map(|vf| vf.seal_id_mm * 0.5)
+                .unwrap_or((d2_r - 16.0).max(di * 0.5 + 4.0));
+            let d4_r = std_vf
+                .map(|vf| vf.tongue_od_mm * 0.5)
+                .unwrap_or((d2_r - 3.0).max(d3_r + 8.0));
+            match facing.as_str() {
+                "FF" => {}
+                "M" | "MFM" => {
+                    annular_ring_op(
+                        &body,
+                        "fh_m",
+                        [base + sign * 0.5, 0.0, 0.0],
+                        seal_axis,
+                        0.0,
+                        d4_r,
+                        5.0,
+                        "join",
+                    )?;
+                }
+                "FM" => {
+                    // 凹面：保留外挡环 (D4+0.5 ~ D2) 高 4.5 mm 形成标准内凹密封窝
+                    if d2_r > d4_r + 1.5 {
+                        annular_ring_op(
+                            &body,
+                            "fh_fm",
+                            [base + sign * 0.5, 0.0, 0.0],
+                            seal_axis,
+                            d4_r + 0.5,
+                            d2_r,
+                            5.0,
+                            "join",
+                        )?;
+                    }
+                }
+                "T" => {
+                    // 榫面：环形凸榫 (D3+1 ~ D4, 高 5.0 mm)
+                    annular_ring_op(
+                        &body,
+                        "fh_t",
+                        [base + sign * 0.5, 0.0, 0.0],
+                        seal_axis,
+                        d3_r + 1.0,
+                        d4_r,
+                        5.5,
+                        "join",
+                    )?;
+                }
+                "TG" | "G" => {
+                    // 槽面：在端面内侧车出环形密封槽 (D3 ~ D2, 深 4.5 mm)
+                    annular_ring_op(
+                        &body,
+                        "fh_tg",
+                        [base + sign * 4.5, 0.0, 0.0],
+                        seal_axis,
+                        d3_r,
+                        d2_r,
+                        5.0,
+                        "cut",
+                    )?;
+                }
+                _ => {
+                    annular_ring_op(
+                        &body,
+                        "fh_rf",
+                        seal_origin,
+                        seal_axis,
+                        0.0,
+                        d2_r,
+                        2.5,
+                        "join",
+                    )?;
+                }
             }
             // 螺栓孔圆周阵列（2 次调用）
             if bolt_count > 0 {

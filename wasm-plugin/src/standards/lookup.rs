@@ -159,6 +159,7 @@ pub fn lookup(params: &Value) -> Result<Value, PluginError> {
         "rigid_ring" => {
             let series = lookup_text(params, "series", "A");
             let dn = num("dn", 2000.0);
+            crate::standards::spec::validate_rigid_ring_di(dn)?;
             let rr = ring_support_dims(series, dn);
             Ok(json!({
                 "ok": true,
@@ -207,6 +208,7 @@ pub fn lookup(params: &Value) -> Result<Value, PluginError> {
         }
         "ax_lug" => {
             let load_ton = num("load_ton", 10.0);
+            crate::standards::spec::validate_lifting_lug_spec("AX", load_ton)?;
             let ax = ax_trunnion_lug_dims(load_ton);
             Ok(json!({
                 "ok": true,
@@ -315,9 +317,43 @@ pub fn lookup(params: &Value) -> Result<Value, PluginError> {
                 "mass_kg": mass_kg,
             }))
         }
+        "vessel_gasket" => {
+            let std_f = lookup_text(params, "standard", "NB/T 47023-2012");
+            let gtype = lookup_text(params, "gasket_type", "auto");
+            let pn_mpa = num("pressure_mpa", 1.6);
+            let dn = num("dn", 1000.0);
+            let g = if gtype.eq_ignore_ascii_case("metal_jacketed")
+                || std_f.contains("47026")
+            {
+                crate::standards::data::flange_ext_data::nbt47026_metal_jacketed_gasket(
+                    pn_mpa, dn,
+                )
+            } else {
+                crate::standards::data::flange_ext_data::nbt47024_gasket_for_std(
+                    std_f, pn_mpa, dn,
+                )
+            }
+            .ok_or_else(|| {
+                crate::error::invalid(
+                    "dn",
+                    format!("未命中容器法兰垫片（DN{dn:.0} @ PN{pn_mpa:.2} MPa）"),
+                )
+            })?;
+            Ok(json!({
+                "ok": true,
+                "kind": "vessel_gasket",
+                "standard": g.standard,
+                "dn": g.dn,
+                "pn_mpa": g.pn_mpa,
+                "inner_d_mm": g.inner_d_mm,
+                "outer_d_mm": g.outer_d_mm,
+                "thickness_mm": g.thickness_mm,
+                "unit_weight_kg": g.unit_weight_kg,
+            }))
+        }
         other => Err(crate::error::invalid(
             "kind",
-            format!("不支持的查询类型 {other}（支持 flange / hx_tube / elbow / safety_valve / rupture_disc / breather_arrestor / material / rigid_ring / handhole / ax_lug / pwht / skirt_chair / groove）"),
+            format!("不支持的查询类型 {other}（支持 flange / vessel_gasket / hx_tube / elbow / safety_valve / rupture_disc / breather_arrestor / material / rigid_ring / handhole / ax_lug / pwht / skirt_chair / groove）"),
         )),
     }
 }
@@ -350,6 +386,15 @@ mod lookup_tests {
         let mat = lookup(&json!({ "kind": "material", "grade": "Q345R+PTFE" })).unwrap();
         assert_eq!(mat["lining"]["density_kg_m3"], 2180.0);
         assert_eq!(mat["vent_hole_boss"]["vent_hole_allowed"], true);
+
+        let vg = lookup(&json!({
+            "kind": "vessel_gasket",
+            "gasket_type": "metal_jacketed",
+            "pressure_mpa": 1.6,
+            "dn": 1000
+        }))
+        .unwrap();
+        assert_eq!(vg["standard"], "NB/T 47026-2012");
     }
 
     #[test]

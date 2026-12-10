@@ -786,7 +786,8 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                     });
                     next_no += 1;
                     if include_fasteners {
-                        if let Some(g) = catalog::nbt47024_gasket(pn_mpa, dn) {
+                        let gsk_opt = catalog::nbt47024_gasket_for_std(std_no, pn_mpa, dn);
+                        if let Some(g) = gsk_opt {
                             rows.push(BomRow {
                                 item_no: next_no,
                                 id: format!("{}_gasket", att.id),
@@ -805,7 +806,19 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                             });
                             next_no += 1;
                         }
-                        if let Some(st) = catalog::nbt47027_stud(pn_mpa, dn) {
+                        let stud_opt = catalog::vessel_flange_dims(std_no, pn_mpa, dn)
+                            .and_then(|vf| {
+                                catalog::nbt47027_stud_for_flange(
+                                    pn_mpa,
+                                    dn,
+                                    vf.bolt_spec,
+                                    vf.bolt_count,
+                                    vf.thickness_mm,
+                                    gsk_opt.map(|g| g.thickness_mm).unwrap_or(3.0),
+                                )
+                            })
+                            .or_else(|| catalog::nbt47027_stud(pn_mpa, dn));
+                        if let Some(st) = stud_opt {
                             let u_kg =
                                 round2(st.bolt_dia_mm * st.bolt_dia_mm * st.length_mm * 6.2e-6);
                             rows.push(BomRow {

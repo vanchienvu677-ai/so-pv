@@ -1,6 +1,8 @@
 //! 耳式支座建造器（NB/T 47065.3-2018 A1~A8 / B1~B8 / C1~C8）。
 
-use super::helpers::{extrude_arc_pad, radial_box_yz};
+use super::helpers::{
+    cut_pad_vent_hole, extrude_arc_pad, extrude_radial_trapezoid_web, radial_box_yz,
+};
 use super::VerticalSupportCtx;
 use crate::catalog;
 use crate::craft::plugin::control;
@@ -37,14 +39,18 @@ pub(super) fn build_ear_lug(
     control::progress(0.2, &format!("创建耳式支座 {id}：{count}×{model}"));
     let (comp_id, cname, bname) = create_component(&format!("EAR_{model}_x{count}"))?;
 
-    // 精细化单组种子耳座（底板 + 贴壁垫板 + 左右双筋板 + 盖板 + 地脚螺栓孔）+ solid.pattern.circular 环形阵列（56~112次→~16次）
+    // 精细化单组种子耳座（加长保温悬臂底板 + 弧形垫板与Ø8通气孔 + 斜切梯形双筋板 + 盖板 + 地脚孔）+ solid.pattern.circular 环形阵列
     let ang = start_ang.rem_euclid(360.0);
     let hw = dims.base_width_mm / 2.0;
-    // 1) 底板（b1 × l1 × δ1）
+    let r_pad_out = r_out + dims.pad_thk_mm;
+    // l2（web_depth_mm）为垫板外表面起算总外伸长；底板（b1=base_depth_mm）靠外端布置，自动保留 B/C 型保温隔热悬臂间隙 (l2 - b1)。
+    let r_tip = r_pad_out + dims.web_depth_mm.max(dims.base_depth_mm);
+    let r_base_in = (r_tip - dims.base_depth_mm).max(r_pad_out - 2.0);
+    // 1) 底板（l1 × b1 × δ1）
     radial_box_yz(
         &format!("Sk_EarBase_{comp_id}_0"),
-        r_out + dims.pad_thk_mm - 2.0,
-        r_out + dims.pad_thk_mm + dims.base_depth_mm,
+        r_base_in,
+        r_tip,
         -hw,
         hw,
         ang,
@@ -54,56 +60,74 @@ pub(super) fn build_ear_lug(
         &bname,
     )?;
     if !preview {
-        // 2) 弧形贴壁垫板（b3 × l3 × δ3，贴合筒体外圆避免两侧月牙缝）
+        // 2) 弧形贴壁垫板（b3 × l3 × δ3，贴合筒体外圆）+ 下部标准 Ø8 通气孔
         let pad_half_ang = (dims.pad_width_mm / (2.0 * (r_out + 0.5)))
             .to_degrees()
             .clamp(5.0, 45.0);
+        let x_pad_start = x_abs - dims.base_thk_mm / 2.0 - 30.0;
         extrude_arc_pad(
             &format!("Sk_EarPad_{comp_id}_0"),
             r_out - 2.0,
-            r_out + dims.pad_thk_mm,
+            r_pad_out,
             ang,
             pad_half_ang,
-            x_abs - dims.base_thk_mm / 2.0 - 30.0,
+            x_pad_start,
             dims.pad_height_mm,
             "join",
             &bname,
         )?;
-        // 3) 左右双筋板（l2 × δ2 × H）
-        let web_offset = hw * 0.62;
+        cut_pad_vent_hole(
+            &bname,
+            ang,
+            x_pad_start + 14.0,
+            r_out,
+            dims.pad_thk_mm,
+        )?;
+        // 3) 左右双斜切梯形筋板（严格按标准 b2 间距与总悬臂 l2，顶边收至标准承压区并避让外侧螺栓扳手）
+        let web_offset = (dims.web_spacing_mm * 0.5).clamp(20.0, hw - dims.web_thk_mm * 0.5);
+        let web_x_bot = x_abs + dims.base_thk_mm / 2.0 - 1.0;
+        let web_x_top = x_abs + dims.height_mm - dims.base_thk_mm / 2.0;
+        let r_web_top = if dims.cover_thk_mm > 0.0 {
+            (r_tip - dims.bolt_radial_offset_mm * 0.35)
+                .max(r_pad_out + dims.cover_e_mm + dims.cover_width_mm * 0.85)
+                .min(r_tip)
+        } else {
+            (r_pad_out + dims.cover_e_mm + dims.base_depth_mm * 0.45).min(r_tip - 15.0)
+        };
         for (side_idx, s_center) in [-web_offset, web_offset].iter().enumerate() {
-            radial_box_yz(
+            extrude_radial_trapezoid_web(
                 &format!("Sk_EarWeb_{comp_id}_0_{side_idx}"),
-                r_out + dims.pad_thk_mm - 2.0,
-                r_out + dims.pad_thk_mm + dims.web_depth_mm.min(dims.base_depth_mm),
-                s_center - dims.web_thk_mm / 2.0,
-                s_center + dims.web_thk_mm / 2.0,
                 ang,
-                x_abs + dims.base_thk_mm / 2.0 - 1.0,
-                dims.height_mm - dims.base_thk_mm,
+                *s_center,
+                r_pad_out - 2.0,
+                r_tip,
+                r_web_top,
+                web_x_bot,
+                web_x_top,
+                dims.web_thk_mm,
                 "join",
                 &bname,
             )?;
         }
-        // 4) 盖板（6~8 号或 C 型，b4 × δ4）
+        // 4) 盖板（6~8 号或 C 型，l1 × b4 × δ4，叠焊于筋板顶外缘）
         if dims.cover_thk_mm > 0.0 {
             radial_box_yz(
                 &format!("Sk_EarCover_{comp_id}_0"),
-                r_out + dims.pad_thk_mm + dims.base_depth_mm - dims.cover_width_mm,
-                r_out + dims.pad_thk_mm + dims.base_depth_mm,
+                (r_web_top - dims.cover_width_mm).max(r_pad_out - 1.0),
+                r_web_top,
                 -hw,
                 hw,
                 ang,
-                x_abs + dims.height_mm - dims.base_thk_mm / 2.0 - dims.cover_thk_mm,
+                web_x_top - dims.cover_thk_mm,
                 dims.cover_thk_mm,
                 "join",
                 &bname,
             )?;
         }
-        // 5) 底板地脚螺栓孔（s1；双孔时 ±c/2）
+        // 5) 底板地脚螺栓孔（距底板外端 s1；双孔时 ±c/2）
         let d = radial_dir(ang);
         let t_dir = [0.0, d[2], -d[1]];
-        let r_hole = r_out + dims.pad_thk_mm + dims.base_depth_mm - dims.bolt_radial_offset_mm;
+        let r_hole = r_tip - dims.bolt_radial_offset_mm;
         let offsets: Vec<f64> = if dims.bolt_pitch_mm > 1.0 {
             vec![-dims.bolt_pitch_mm / 2.0, dims.bolt_pitch_mm / 2.0]
         } else {

@@ -7,7 +7,10 @@ use crate::catalog;
 use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
 use crate::error::invalid;
-use crate::core::cad_ops::{create_component, cut_bolt_circle_pattern};
+use crate::core::cad_ops::{
+    add_stud_hex_nuts_ring, annular_ring_op, create_component, cut_bolt_circle_pattern,
+    hex_nut_dims_mm, washer_dims_mm,
+};
 use crate::core::pipeline::radial_dir;
 use crate::parent_resolve::{head_outer_surface_x, resolve_axial_x, resolve_parent};
 use crate::schema::{Attachment, Weld};
@@ -74,7 +77,7 @@ fn ortho_basis(axis: [f64; 3]) -> ([f64; 3], [f64; 3]) {
     (u, v)
 }
 
-/// 在 (u, axis) 平面内加一块耳板，厚度沿 v 方向（不再预切放大 0.6 mm 的间隙孔，避免销轴与耳板间出现悬空空气隙导致单实体布尔报错）。
+/// 在 (u, axis) 平面内加一块带外端圆弧头（沿铰链销方向切角过渡）的耳板，厚度沿 v 方向。
 #[allow(clippy::too_many_arguments)]
 fn add_hinge_lug(
     body: &str,
@@ -106,10 +109,20 @@ fn add_hinge_lug(
             "name": name,
         }),
     )?;
+    let yc = (y0 + y1) * 0.5;
+    let r_head = ((y1 - y0) * 0.5).max(8.0);
+    let xc = (x1 - r_head).max(x0 + 4.0);
+    let mut pts = vec![[x0, y0], [xc, y0]];
+    for i in 1..6 {
+        let th = -std::f64::consts::FRAC_PI_2 + (i as f64) * std::f64::consts::PI / 6.0;
+        pts.push([xc + r_head * th.cos(), yc + r_head * th.sin()]);
+    }
+    pts.push([xc, y1]);
+    pts.push([x0, y1]);
     cmd(
         "sketch.line",
         json!({
-            "points": [[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
+            "points": pts,
             "closed": true,
         }),
     )?;
@@ -412,36 +425,32 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             }),
         )?;
 
-        // 3) 垫片（件 5，间隙 3.5 mm）+ 人孔盖板（件 6）
-        let gasket_h = 3.5;
-        let gasket_od = rf_dims
-            .map(|(d, _)| (d - 2.0).max(od + 20.0))
+        // 3) 垫片（HG/T 20610 缠绕垫或非金属垫片，查标准内外径）+ 人孔盖板（背面同步带 RF 配合台肩）
+        let pn_gsk = catalog::pn_gasket_dims(&rating, dn);
+        let gasket_h = if rf_dims.is_some() {
+            pn_gsk.map(|g| g.wind_thk_mm).unwrap_or(4.5)
+        } else {
+            3.0
+        };
+        let gasket_od = pn_gsk
+            .map(|g| g.d4_mm)
+            .or_else(|| rf_dims.map(|(d, _)| (d - 2.0).max(od + 20.0)))
             .unwrap_or_else(|| (mdims.bolt_circle_mm - mdims.bolt_hole_mm - 4.0).max(od + 20.0));
-        let gasket_body = format!("{body}_gasket");
-        cmd(
-            "solid.cylinder",
-            json!({
-                "radius": gasket_od / 2.0,
-                "height": gasket_h,
-                "base": pt_along(neck_h + mdims.flange_thk_mm),
-                "axis": axis,
-                "operation": "new",
-                "body_name": gasket_body,
-            }),
-        )?;
-        cmd(
-            "solid.cylinder",
-            json!({
-                "radius": od / 2.0 - wall,
-                "height": gasket_h + 10.0,
-                "base": pt_along(neck_h + mdims.flange_thk_mm - 5.0),
-                "axis": axis,
-                "operation": "cut",
-                "targets": [gasket_body],
-            }),
+        let gasket_id = pn_gsk
+            .map(|g| g.d1_mm)
+            .unwrap_or_else(|| (od - 2.0 * wall).max(dn));
+        annular_ring_op(
+            &body,
+            "gasket",
+            pt_along(neck_h + mdims.flange_thk_mm - 0.2),
+            axis,
+            gasket_id * 0.5,
+            gasket_od * 0.5,
+            gasket_h + 0.4,
+            "join",
         )?;
 
-        let cover_z = neck_h + mdims.flange_thk_mm + gasket_h;
+        let cover_z = neck_h + mdims.flange_thk_mm + gasket_h + rf_h;
         let cover_body = format!("{body}_cover");
         cmd(
             "solid.cylinder",
@@ -454,22 +463,35 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 "body_name": cover_body,
             }),
         )?;
+        if rf_od > od + 4.0 && rf_h > 0.0 {
+            let neg_axis = [-axis[0], -axis[1], -axis[2]];
+            annular_ring_op(
+                &cover_body,
+                "cov_rf",
+                pt_along(cover_z + 0.3),
+                neg_axis,
+                0.0,
+                rf_od * 0.5,
+                rf_h + 0.3,
+                "join",
+            )?;
+        }
         cmd(
             "solid.combine",
             json!({
                 "target": body,
-                "tools": [gasket_body, cover_body],
+                "tools": [cover_body],
                 "operation": "join",
                 "touching": "one_body",
                 "keep_tools": false,
             }),
         )?;
 
-        // 4) 标准均布螺栓孔 + 全螺纹螺柱/螺母（改用 solid.pattern.circular，单个人孔由 ~81 次宿主调用降至 6 次）
+        // 4) 标准均布螺栓孔 + 全螺纹螺柱 + GB/T 97.1 平垫圈 + GB/T 6170 正六角双螺母阵列
         let (u, v) = ortho_basis(axis);
         if with_bolt_holes && mdims.bolt_count > 0 {
             let r_bc = mdims.bolt_circle_mm / 2.0;
-            let hole_h = mdims.flange_thk_mm + gasket_h + mdims.cover_thk_mm + 20.0;
+            let hole_h = mdims.flange_thk_mm + gasket_h + rf_h + mdims.cover_thk_mm + 20.0;
             cut_bolt_circle_pattern(
                 &body,
                 &body,
@@ -485,88 +507,31 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 true,
             )?;
 
-            // 首颗种子紧固件（下螺母 + 上螺母 + 螺柱直接 join 到 body，再一次圆形阵列）
-            let stack_h = mdims.flange_thk_mm + gasket_h + mdims.cover_thk_mm;
-            let stud_len = mdims.bolt_len_mm.max(stack_h + mdims.bolt_dia_mm * 1.8);
+            let stack_h = mdims.flange_thk_mm + gasket_h + rf_h + mdims.cover_thk_mm;
+            let (_, nut_h) = hex_nut_dims_mm(mdims.bolt_dia_mm);
+            let (_, washer_t) = washer_dims_mm(mdims.bolt_dia_mm);
+            let min_stud = stack_h + 2.0 * (washer_t + nut_h) + 12.0;
+            let stud_len = mdims.bolt_len_mm.max(min_stud);
             let stud_start = neck_h - (stud_len - stack_h) * 0.5;
-            let nut_h = (mdims.bolt_dia_mm * 0.8).clamp(16.0, 36.0);
-            let nut_r = mdims.bolt_dia_mm * 0.85;
-            // 首颗种子紧固件与螺栓孔同相位：跨中心线布置时首孔在 π/n。
-            let th0 = std::f64::consts::PI / (mdims.bolt_count as f64);
-            let ru = [
-                th0.cos() * u[0] + th0.sin() * v[0],
-                th0.cos() * u[1] + th0.sin() * v[1],
-                th0.cos() * u[2] + th0.sin() * v[2],
-            ];
-            let pt_seed = |dist: f64| {
-                [
-                    base_pt[0] + axis[0] * dist + r_bc * ru[0],
-                    base_pt[1] + axis[1] * dist + r_bc * ru[1],
-                    base_pt[2] + axis[2] * dist + r_bc * ru[2],
-                ]
-            };
-            let bn_seed = format!("{body}_bnut0");
-            let r_bn = cmd(
-                "solid.cylinder",
-                json!({
-                    "name": bn_seed,
-                    "radius": nut_r,
-                    "height": nut_h + 0.5,
-                    "base": pt_seed(neck_h - nut_h),
-                    "axis": axis,
-                    "operation": "join",
-                    "targets": [body],
-                }),
+            add_stud_hex_nuts_ring(
+                &body,
+                "mhst",
+                base_pt,
+                axis,
+                u,
+                v,
+                r_bc,
+                mdims.bolt_dia_mm,
+                stud_start,
+                stud_len,
+                &[
+                    neck_h - washer_t - nut_h,
+                    cover_z + mdims.cover_thk_mm + washer_t,
+                ],
+                &[neck_h - washer_t, cover_z + mdims.cover_thk_mm],
+                mdims.bolt_count,
+                true,
             )?;
-            let tn_seed = format!("{body}_tnut0");
-            let r_tn = cmd(
-                "solid.cylinder",
-                json!({
-                    "name": tn_seed,
-                    "radius": nut_r,
-                    "height": nut_h + 0.5,
-                    "base": pt_seed(cover_z + mdims.cover_thk_mm - 0.5),
-                    "axis": axis,
-                    "operation": "join",
-                    "targets": [body],
-                }),
-            )?;
-            let st_seed = format!("{body}_stud0");
-            let r_st = cmd(
-                "solid.cylinder",
-                json!({
-                    "name": st_seed,
-                    "radius": mdims.bolt_dia_mm / 2.0,
-                    "height": stud_len,
-                    "base": pt_seed(stud_start),
-                    "axis": axis,
-                    "operation": "join",
-                    "targets": [body],
-                }),
-            )?;
-            if mdims.bolt_count > 1 {
-                let pick = |r: &Value, fb: &str| {
-                    r.get("feature")
-                        .or_else(|| r.get("name"))
-                        .and_then(|x| x.as_str())
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or(fb)
-                        .to_string()
-                };
-                cmd(
-                    "solid.pattern.circular",
-                    json!({
-                        "features": [
-                            pick(&r_bn, &bn_seed),
-                            pick(&r_tn, &tn_seed),
-                            pick(&r_st, &st_seed),
-                        ],
-                        "axis": { "origin": base_pt, "dir": axis },
-                        "count": mdims.bolt_count,
-                        "angle": "360 deg",
-                    }),
-                )?;
-            }
         }
 
         // 5) 附属件：回转盖用人孔铰链耳板+销轴+提升臂；吊盖人孔用世界竖直吊柱+悬臂+吊环。

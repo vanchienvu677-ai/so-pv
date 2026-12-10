@@ -4,7 +4,10 @@
 //! RF/FF/M/FM/T/TG/RJ 密封面（含 HG/T 20612-2009 环槽）、盲板、紧固件与可选壳体布尔开孔。
 
 use crate::catalog;
-use crate::core::cad_ops::{create_component, cut_bolt_circle_pattern};
+use crate::core::cad_ops::{
+    add_radial_gusset_ring, add_stud_hex_nuts_ring, annular_ring_op, apply_pipe_flange_facing,
+    create_component, cut_bolt_circle_pattern, hex_nut_dims_mm, washer_dims_mm,
+};
 use crate::core::pipeline::radial_dir;
 use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
@@ -271,7 +274,7 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
                 .unwrap_or(6.35)
         } else if face_u == "M" || face_u == "T" {
             catalog::facing_dims(&rating, input.dn)
-                .map(|(_, f2, f3)| if face_u == "M" { f2 } else { f3 })
+                .map(|(_, f2, _)| f2)
                 .unwrap_or(0.0)
         } else {
             0.0
@@ -508,119 +511,28 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
                     "body_name": flg_body,
                 }),
             )?;
-            // 密封面几何（HG/T 20592-2009 表 3.2.5-1）：
-            // RF 突面凸台 / M 凸面凸台 / T 榫面凸台 → join；FM 凹面 / TG 槽面 → 在法兰面切凹坑。
-            // FF 全平面不加工。f1=2.0（RF）；M/FM 用 f2、T/TG 用 f3（catalog::facing_dims）。
+            // 密封面几何（HG/T 20592-2009 表 3.2.5-1 / HG/T 20612-2009）：统一调用标准端面原语
+            let bore_id = (od - 2.0 * wall).max(6.0);
             if !with_blind && face_u != "FF" {
-                let (face_d, face_f) = if face_u == "RF" {
-                    (flg.rf_od_mm, flg.rf_height_mm)
-                } else if face_u == "RJ" {
-                    catalog::rj_facing_dims(&rating, input.dn).unwrap_or((flg.rf_od_mm, 6.35))
-                } else if matches!(face_u.as_str(), "M" | "FM" | "T" | "TG") {
-                    let (std_d, f2, f3) = catalog::facing_dims(&rating, input.dn).ok_or_else(|| {
-                        invalid(
-                            "facing",
-                            format!("DN{:.0} ({rating}) 的 {facing} 密封面尺寸不在 HG/T 20592-2009 表 3.2.5-1 覆盖范围", input.dn),
-                        )
-                    })?;
-                    let f = if face_u == "M" || face_u == "FM" {
-                        f2
-                    } else {
-                        f3
-                    };
-                    (std_d, f)
-                } else {
-                    return Err(invalid(
-                        "facing",
-                        format!("密封面 {facing} 不支持；可选 RF/FF/M/FM/T/TG/RJ"),
-                    ));
-                };
-                if face_u == "RF" || face_u == "M" || face_u == "T" || face_u == "RJ" {
-                    let boss_body = format!("{body}_face");
-                    // 往法兰盘内嵌 0.5 mm 保证布尔并集重叠，同时总高度加 0.5 mm 保持真实伸出高度 = face_f
-                    cmd(
-                        "solid.cylinder",
-                        json!({
-                            "radius": face_d / 2.0,
-                            "height": face_f + 0.5,
-                            "base": pt_from_start(neck_len + flg.thickness_mm - 0.5),
-                            "axis": d,
-                            "operation": "new",
-                            "body_name": boss_body,
-                        }),
-                    )?;
-                    cmd(
-                        "solid.combine",
-                        json!({
-                            "target": flg_body,
-                            "tools": [boss_body],
-                            "operation": "join",
-                            "keep_tools": false,
-                        }),
-                    )?;
-                    // HG/T 20612-2009 环连接面（RJ）八角/椭圆金属环垫槽（查表精切环槽）
-                    if face_u == "RJ" {
-                        let class_num = catalog::parse_rating_num(&rating);
-                        if let Some(rtj) = catalog::hgt20612_rtj_gasket(input.dn, class_num) {
-                            let groove_depth = (rtj.height_h_mm * 0.5).clamp(4.0, face_f);
-                            let gr_b = format!("{body}_rtjg");
-                            if cmd(
-                                "solid.cylinder",
-                                json!({
-                                    "radius": (rtj.pitch_dia_mm + rtj.width_a_mm) * 0.5,
-                                    "height": groove_depth + 1.0,
-                                    "base": pt_from_start(neck_len + flg.thickness_mm + face_f - groove_depth),
-                                    "axis": d,
-                                    "operation": "new",
-                                    "body_name": gr_b,
-                                }),
-                            )
-                            .is_ok()
-                            {
-                                let _ = cmd(
-                                    "solid.cylinder",
-                                    json!({
-                                        "radius": ((rtj.pitch_dia_mm - rtj.width_a_mm) * 0.5).max(od * 0.5 + 1.0),
-                                        "height": groove_depth + 4.0,
-                                        "base": pt_from_start(neck_len + flg.thickness_mm + face_f - groove_depth - 1.5),
-                                        "axis": d,
-                                        "operation": "cut",
-                                        "targets": [gr_b],
-                                    }),
-                                );
-                                let _ = cmd(
-                                    "solid.combine",
-                                    json!({
-                                        "target": flg_body,
-                                        "tools": [gr_b],
-                                        "operation": "cut",
-                                        "keep_tools": false,
-                                    }),
-                                );
-                            }
-                        }
-                    }
-                } else if face_u == "FM" || face_u == "TG" {
-                    // 凹坑：在法兰面往内挖 face_f 深的圆盘（[face−f, face]）
-                    cmd(
-                        "solid.cylinder",
-                        json!({
-                            "radius": face_d / 2.0,
-                            "height": face_f,
-                            "base": pt_from_start(neck_len + flg.thickness_mm - face_f),
-                            "axis": d,
-                            "operation": "cut",
-                            "targets": [flg_body],
-                        }),
-                    )?;
-                }
+                apply_pipe_flange_facing(
+                    &flg_body,
+                    &format!("{tag}_flg"),
+                    pt_from_start(neck_len + flg.thickness_mm),
+                    d,
+                    &facing,
+                    &rating,
+                    input.dn,
+                    flg.rf_od_mm,
+                    flg.rf_height_mm,
+                    bore_id,
+                )?;
             }
-            if !with_blind {
+            if !flg_type_u.eq_ignore_ascii_case("BL") {
                 cmd(
                     "solid.cylinder",
                     json!({
-                        "radius": od / 2.0 - wall,
-                        "height": flg.thickness_mm + flg.rf_height_mm + 20.0,
+                        "radius": bore_id * 0.5,
+                        "height": flg.thickness_mm + face_protrusion + 20.0,
                         "base": pt_from_start(neck_len - 10.0),
                         "axis": d,
                         "operation": "cut",
@@ -656,41 +568,48 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
         }
 
         if with_blind {
-            let bl_body = format!("{body}_bl");
-            let bl_thk = (flg.thickness_mm * 0.9).max(14.0).round();
-            let gsk_thk = 3.0;
+            // 查 HG/T 20592 / 20615 标准盲板法兰盖（BL）厚度与密封面
+            let bl_dims = catalog::flange_dims_by_type(&flg_std, "BL", &rating, input.dn, od);
+            let bl_thk = bl_dims.thickness_mm.max(12.0);
+            let is_class_rating = flg_std.to_ascii_uppercase().contains("20615")
+                || flg_std.to_ascii_uppercase().contains("9124.2")
+                || flg_std.to_ascii_uppercase().contains("B16")
+                || flg_std.to_ascii_uppercase().contains("ASME")
+                || rating.to_ascii_uppercase().contains("CLASS")
+                || rating.to_ascii_uppercase().contains("CL");
+            // 1) 标准金属缠绕垫片（HG/T 20631-2009 / HG/T 20610-2009）
+            let (gsk_r_in, gsk_r_out, gsk_thk) = if is_class_rating {
+                catalog::class_gasket_dims(&rating, input.dn)
+                    .map(|g| (g.d1_mm * 0.5, g.d4_mm * 0.5, g.wind_thk_mm))
+                    .unwrap_or(((od - 2.0 * wall).max(6.0) * 0.5, flg.rf_od_mm * 0.5, 4.5))
+            } else {
+                catalog::pn_gasket_dims(&rating, input.dn)
+                    .map(|g| (g.d1_mm * 0.5, g.d4_mm * 0.5, g.wind_thk_mm))
+                    .unwrap_or(((od - 2.0 * wall).max(6.0) * 0.5, flg.rf_od_mm * 0.5, 4.5))
+            };
+            let bl_rf_h = if face_u == "FF" {
+                0.0
+            } else {
+                bl_dims.rf_height_mm.max(2.0)
+            };
             let gsk_z0 = neck_len + flg.thickness_mm;
-            let bl_z0 = gsk_z0 + gsk_thk;
-            // 1) HG/T 20610-2009 / HG/T 20631-2009 金属缠绕垫片实体环
-            let gsk_body = format!("{body}_gsk");
-            let gsk_r = (flg.rf_od_mm * 0.5).max(od * 0.5 + 4.0);
-            cmd(
-                "solid.cylinder",
-                json!({
-                    "radius": gsk_r,
-                    "height": gsk_thk + 0.4,
-                    "base": pt_from_start(gsk_z0 - 0.2),
-                    "axis": d,
-                    "operation": "new",
-                    "body_name": gsk_body,
-                }),
+            let bl_z0 = gsk_z0 + gsk_thk + bl_rf_h;
+            annular_ring_op(
+                &body,
+                "gsk",
+                pt_from_start(gsk_z0 - 0.2),
+                d,
+                gsk_r_in,
+                gsk_r_out.max(gsk_r_in + 4.0),
+                gsk_thk + 0.4,
+                "join",
             )?;
+            // 2) 盲板法兰盖（含贴合密封突面 + 标准盲板本体）
+            let bl_body = format!("{body}_bl");
             cmd(
                 "solid.cylinder",
                 json!({
-                    "radius": (od - 2.0 * wall).max(6.0) * 0.5,
-                    "height": gsk_thk + 6.0,
-                    "base": pt_from_start(gsk_z0 - 3.0),
-                    "axis": d,
-                    "operation": "cut",
-                    "targets": [gsk_body],
-                }),
-            )?;
-            // 2) 盲板法兰盖
-            cmd(
-                "solid.cylinder",
-                json!({
-                    "radius": flg.od_mm / 2.0,
+                    "radius": bl_dims.od_mm * 0.5,
                     "height": bl_thk,
                     "base": pt_from_start(bl_z0),
                     "axis": d,
@@ -698,6 +617,19 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
                     "body_name": bl_body,
                 }),
             )?;
+            if bl_rf_h > 0.5 {
+                let d_neg = [-d[0], -d[1], -d[2]];
+                annular_ring_op(
+                    &bl_body,
+                    "bl_rf",
+                    pt_from_start(bl_z0 + 0.2),
+                    d_neg,
+                    0.0,
+                    bl_dims.rf_od_mm * 0.5,
+                    bl_rf_h + 0.2,
+                    "join",
+                )?;
+            }
             if with_bolt_holes && flg.bolt_count > 0 {
                 cut_bolt_circle_pattern(
                     &bl_body,
@@ -714,130 +646,79 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
                     true,
                 )?;
             }
-            let mut bl_tools = vec![gsk_body, bl_body];
-            // 3) HG/T 20613-2009 / HG/T 20634-2009 全螺纹螺柱 + 双螺母（1 颗种子 + solid.pattern.circular，仅 4 次调用）
-            if with_bolt_holes && flg.bolt_count > 0 {
-                let r_bc = flg.bolt_circle_mm * 0.5;
-                let bolt_r = ((flg.bolt_hole_mm - 2.0).max(8.0)) * 0.5;
-                let nut_r = bolt_r * 1.65;
-                let nut_h = (bolt_r * 1.6).clamp(10.0, 32.0);
-                let stud_z0 = neck_len - nut_h - 6.0;
-                let stud_len = flg.thickness_mm + gsk_thk + bl_thk + 2.0 * nut_h + 12.0;
-                let th0 = std::f64::consts::PI / (flg.bolt_count as f64);
-                let (cy, cz) = (th0.cos(), th0.sin());
-                let seed_pt = |z_off: f64| {
-                    let b = pt_from_start(z_off);
-                    [
-                        b[0] + u[0] * r_bc * cy + v[0] * r_bc * cz,
-                        b[1] + u[1] * r_bc * cy + v[1] * r_bc * cz,
-                        b[2] + u[2] * r_bc * cy + v[2] * r_bc * cz,
-                    ]
-                };
-                let stud_seed = format!("{body}_st0");
-                cmd(
-                    "solid.cylinder",
-                    json!({
-                        "radius": bolt_r,
-                        "height": stud_len,
-                        "base": seed_pt(stud_z0),
-                        "axis": d,
-                        "operation": "new",
-                        "body_name": stud_seed,
-                    }),
-                )?;
-                cmd(
-                    "solid.cylinder",
-                    json!({
-                        "radius": nut_r,
-                        "height": nut_h,
-                        "base": seed_pt(neck_len - nut_h),
-                        "axis": d,
-                        "operation": "join",
-                        "targets": [stud_seed],
-                    }),
-                )?;
-                cmd(
-                    "solid.cylinder",
-                    json!({
-                        "radius": nut_r,
-                        "height": nut_h,
-                        "base": seed_pt(bl_z0 + bl_thk),
-                        "axis": d,
-                        "operation": "join",
-                        "targets": [stud_seed],
-                    }),
-                )?;
-                bl_tools.push(stud_seed.clone());
-                if flg.bolt_count > 1 {
-                    if let Ok(pat) = cmd(
-                        "solid.pattern.circular",
-                        json!({
-                            "bodies": [stud_seed],
-                            "axis": { "origin": start, "dir": d },
-                            "count": flg.bolt_count,
-                            "angle": "360 deg",
-                            "body_name_template": format!("{body}_st{{i}}"),
-                            "body_name_start": 1,
-                        }),
-                    ) {
-                        if let Some(arr) = pat.get("created_bodies").and_then(|v| v.as_array()) {
-                            for v in arr {
-                                if let Some(n) = v.as_str() {
-                                    bl_tools.push(n.to_string());
-                                }
-                            }
-                        }
-                    }
-                }
-            }
             cmd(
                 "solid.combine",
                 json!({
                     "target": body,
-                    "tools": bl_tools,
+                    "tools": [bl_body],
                     "operation": "join",
-                    "touching": "one_body",
                     "keep_tools": false,
                 }),
             )?;
+            // 3) HG/T 20613-2009 / HG/T 20634-2009 标准全螺纹螺柱 + 平垫圈 + 正六角双螺母阵列
+            if with_bolt_holes && flg.bolt_count > 0 {
+                let r_bc = flg.bolt_circle_mm * 0.5;
+                let std_bolt_dia = if is_class_rating {
+                    catalog::class_stud_dims(&rating, input.dn).map(|s| {
+                        let sl = if face_u == "RJ" { s.rj_len_mm } else { s.rf_len_mm };
+                        (s.bolt_dia_mm, sl)
+                    })
+                } else {
+                    catalog::pn_stud_dims(&rating, input.dn)
+                        .map(|s| (s.bolt_dia_mm, s.stud_len_mm))
+                };
+                let bolt_dia = std_bolt_dia
+                    .map(|(bd, _)| bd)
+                    .unwrap_or(((flg.bolt_hole_mm - 2.0).max(8.0)).round());
+                let (_, nut_h) = hex_nut_dims_mm(bolt_dia);
+                let (_, washer_t) = washer_dims_mm(bolt_dia);
+                let min_stud_len =
+                    (bl_z0 + bl_thk - neck_len) + 2.0 * (washer_t + nut_h) + 12.0;
+                let stud_len = std_bolt_dia
+                    .map(|(_, l)| l.max(min_stud_len))
+                    .unwrap_or(min_stud_len);
+                let stud_z0 = neck_len - (stud_len - (bl_z0 + bl_thk - neck_len)) * 0.5;
+                add_stud_hex_nuts_ring(
+                    &body,
+                    "blst",
+                    start,
+                    d,
+                    u,
+                    v,
+                    r_bc,
+                    bolt_dia,
+                    stud_z0,
+                    stud_len,
+                    &[neck_len - washer_t - nut_h, bl_z0 + bl_thk + washer_t],
+                    &[neck_len - washer_t, bl_z0 + bl_thk],
+                    flg.bolt_count,
+                    true,
+                )?;
+            }
         }
 
         if with_gusset {
-            let gus_h = (projection * 0.45).clamp(45.0, 100.0);
-            // 半径 6 mm 筋柱中心置于 od/2 + 4 mm，内侧嵌入管壁 2 mm 保证与接管实体相连
-            let r_g = od / 2.0 + 4.0;
-            let mut gus_tools: Vec<String> = Vec::new();
-            for (idx, dir_vec) in [u, [-u[0], -u[1], -u[2]], v, [-v[0], -v[1], -v[2]]]
-                .iter()
-                .enumerate()
-            {
-                let gb = format!("{body}_gus_{idx}");
-                cmd(
-                    "solid.cylinder",
-                    json!({
-                        "radius": 6.0,
-                        "height": gus_h,
-                        "base": [
-                            surface[0] + dir_vec[0] * r_g,
-                            surface[1] + dir_vec[1] * r_g,
-                            surface[2] + dir_vec[2] * r_g,
-                        ],
-                        "axis": d,
-                        "operation": "new",
-                        "body_name": gb,
-                    }),
-                )?;
-                gus_tools.push(gb);
-            }
-            cmd(
-                "solid.combine",
-                json!({
-                    "target": body,
-                    "tools": gus_tools,
-                    "operation": "join",
-                    "touching": "one_body",
-                    "keep_tools": false,
-                }),
+            // 4 块径向均布直角三角形焊接加强筋板（替代旧圆柱，径向外伸避开法兰螺栓孔）
+            let gus_h = (projection * 0.45).clamp(45.0, 120.0);
+            let max_r_span = if with_flange {
+                ((flg.bolt_circle_mm - flg.bolt_hole_mm - od) * 0.42).max(20.0)
+            } else {
+                projection * 0.28
+            };
+            let gus_r_span = max_r_span.clamp(20.0, 75.0);
+            let gus_t = wall.clamp(6.0, 14.0);
+            add_radial_gusset_ring(
+                &body,
+                "gus",
+                surface,
+                d,
+                u,
+                v,
+                od * 0.5,
+                gus_r_span,
+                gus_h,
+                gus_t,
+                4,
             )?;
         }
 

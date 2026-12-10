@@ -1,0 +1,24 @@
+{
+  "entry": "insert-vertical-support",
+  "description": "在夹具筒节 shell_1 上插入 A 型支承式支座（斜切梯形双筋板 + 垫板通气孔）",
+  "design": "base_shell.sc",
+  "params": {
+    "parent_id": "shell_1",
+    "support_type": "bracket",
+    "bracket_model": "A",
+    "count": 4,
+    "start_angle_deg": 45,
+    "material": "Q235B",
+    "if_revision": 1
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "kind": "vertical_support",
+        "support_type": "bracket",
+        "parent_id": "shell_1"
+      }
+    }
+  }
+}

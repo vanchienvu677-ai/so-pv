@@ -178,6 +178,35 @@ def build_flange_table(vcad_dir: Path) -> list[tuple]:
                     mass,
                 )
 
+    # 针对 VcAD 源 JSON 与国标原表已知录入/印刷误差的显式后处理补丁表：
+    # key = (std_code, ftype_code, rating_x10, dn_mm) -> {field_idx: corrected_value}
+    # 索引约定：4=od_mm, 5=thickness_mm, 6=hub_height_mm, 7=hub_od_mm, 8=bolt_circle_mm, 13=mass_kg
+    post_sync_patches = {
+        # 1) HG/T 20592-2009 IF PN25 DN350：JSON 中 法兰颈大端 N 误录为 118.0，按相邻口径与标准值应为 418.0
+        (STD_HG20592, FTYPE_IF, 250, 350): {7: 418.0},
+        # 2) HG/T 20615-2009 BL Class 2500 DN15：国标表 E-6 原印 13.18（7 lb 误植），理论应为 3.18 kg
+        (STD_HG20615, FTYPE_BL, 25000, 15): {13: 3.18},
+        # 3) HG/T 20623A-2009 BL Class 600 DN1250：JSON 缺小数点录成 349436.0，实为 3494.4 kg
+        (STD_HG20623A, FTYPE_BL, 6000, 1250): {13: 3494.4},
+        # 4) HG/T 20623B-2009 WN/BL Class 600 DN800~DN900：JSON 缺小数点(9842.0)且后续两行 K 串行错位
+        (STD_HG20623B, FTYPE_WN, 6000, 800): {8: 984.2},
+        (STD_HG20623B, FTYPE_WN, 6000, 850): {8: 1054.1},
+        (STD_HG20623B, FTYPE_WN, 6000, 900): {8: 1104.9},
+        (STD_HG20623B, FTYPE_BL, 6000, 800): {8: 984.2},
+        (STD_HG20623B, FTYPE_BL, 6000, 850): {8: 1054.1},
+        (STD_HG20623B, FTYPE_BL, 6000, 900): {8: 1104.9},
+    }
+    patched_count = 0
+    for key, fixes in post_sync_patches.items():
+        if key not in records:
+            raise KeyError(f"Post-sync patch target missing from parsed JSON: {key}")
+        row_list = list(records[key])
+        for idx, val in fixes.items():
+            row_list[idx] = val
+        records[key] = tuple(row_list)
+        patched_count += 1
+    print(f"[flanges] applied {patched_count} post-sync standard errata patches")
+
     sorted_rows = [records[k] for k in sorted(records.keys())]
     print(
         f"[flanges] parsed {total_raw} raw rows -> {len(sorted_rows)} unique sorted records"

@@ -7,7 +7,6 @@ use super::AccessoryCtx;
 use crate::catalog;
 use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
-use crate::error::invalid;
 use crate::core::cad_ops::create_component;
 use crate::store::cmd;
 use serde_json::{json, Map, Value};
@@ -166,9 +165,7 @@ pub(super) fn build_lifting_lug(
     let is_tailing = input.is_tailing.unwrap_or(false);
     let role_cn = if is_tailing { "溜尾吊耳" } else { "主吊耳" };
     let load_t = input.load_ton.unwrap_or(5.0);
-    if !(0.5..=200.0).contains(&load_t) {
-        return Err(invalid("load_ton", "吊耳额定起重量需在 0.5 ~ 200 t 之间"));
-    }
+    crate::standards::spec::validate_lifting_lug_spec(&style, load_t)?;
     if style == "AX" {
         let ax = catalog::ax_trunnion_lug_dims(load_t);
         control::progress(0.2, &format!("创建轴式吊耳 {id}：AX-{load_t:.1}t"));

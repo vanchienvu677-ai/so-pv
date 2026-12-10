@@ -2,10 +2,11 @@
 
 use super::helpers::{add_flange_fasteners_and_gasket, cut_bolt_ring};
 use super::AccessoryCtx;
+use crate::catalog;
+use crate::core::cad_ops::{annular_ring_op, create_component};
 use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
 use crate::error::invalid;
-use crate::core::cad_ops::create_component;
 use crate::store::cmd;
 use serde_json::{json, Map, Value};
 
@@ -37,11 +38,18 @@ pub(super) fn build_safety_valve(
         ),
     );
     let (_cid, cname, bname) = create_component(&format!("SAFETY_VALVE_DN{}", sv.inlet_dn_mm))?;
-    let in_r = (sv.inlet_dn_mm as f64 * 0.55).max(18.0);
-    let out_r = (sv.outlet_dn_mm as f64 * 0.55).max(24.0);
-    let flg_in_r = (sv.inlet_dn_mm as f64 * 1.1 + 35.0).min(170.0);
-    let flg_out_r = (sv.outlet_dn_mm as f64 * 1.05 + 35.0).min(195.0);
-    // 入口法兰 + 入口颈
+    let in_dn = sv.inlet_dn_mm as f64;
+    let out_dn = sv.outlet_dn_mm as f64;
+    let pn_str = format!("PN{}", sv.pn_bar);
+    let in_pipe_od = catalog::pipe_od(in_dn, "A").unwrap_or((in_dn + 8.0).max(20.0));
+    let out_pipe_od = catalog::pipe_od(out_dn, "A").unwrap_or((out_dn + 8.0).max(25.0));
+    let flg_in_std = catalog::flange_dims_by_type("HG/T 20592-2009", "WN", &pn_str, in_dn, in_pipe_od);
+    let flg_out_std = catalog::flange_dims_by_type("HG/T 20592-2009", "WN", "PN16", out_dn, out_pipe_od);
+    let in_r = in_pipe_od * 0.5;
+    let out_r = out_pipe_od * 0.5;
+    let in_bore_r = (in_r - 4.0).max(in_dn * 0.42).max(6.0);
+    let out_bore_r = (out_r - 4.0).max(out_dn * 0.42).max(8.0);
+    // 入口颈（主轴段）
     cmd(
         "solid.cylinder",
         json!({
@@ -64,14 +72,66 @@ pub(super) fn build_safety_valve(
         let flg_in = format!("{bname}_fin");
         cmd(
             "solid.cylinder",
-            json!({ "radius": flg_in_r, "height": 20.0, "base": mount_base, "axis": d, "operation": "new", "body_name": flg_in }),
+            json!({
+                "radius": flg_in_std.od_mm * 0.5,
+                "height": flg_in_std.thickness_mm,
+                "base": mount_base,
+                "axis": d,
+                "operation": "new",
+                "body_name": flg_in,
+            }),
         )?;
-        // 上阀盖弹簧筒
+        // 入口法兰背对贴合面 RF 突面（朝向容器接管侧 -d）
+        annular_ring_op(
+            &flg_in,
+            "rf_in",
+            pt(0.2),
+            [-d[0], -d[1], -d[2]],
+            in_bore_r,
+            flg_in_std.rf_od_mm * 0.5,
+            flg_in_std.rf_height_mm + 0.2,
+            "join",
+        )?;
+        // 入口法兰锥颈过渡
+        if flg_in_std.hub_od_mm > in_pipe_od + 0.5 {
+            cmd(
+                "solid.cone",
+                json!({
+                    "radius": flg_in_std.hub_od_mm * 0.5,
+                    "top_radius": in_r,
+                    "height": flg_in_std.hub_height_mm.min(sv.inlet_to_center_mm * 0.65),
+                    "base": pt(flg_in_std.thickness_mm - 0.5),
+                    "axis": d,
+                    "operation": "join",
+                    "targets": [flg_in],
+                }),
+            )?;
+        }
+        // 上阀盖弹簧筒 + 顶部六角调节防护罩帽
         let bonnet = format!("{bname}_bonnet");
         let bonnet_h = (sv.inlet_to_center_mm * 1.45).max(160.0);
         cmd(
             "solid.cylinder",
-            json!({ "radius": in_r * 1.25, "height": bonnet_h, "base": pt(sv.inlet_to_center_mm - 10.0), "axis": d, "operation": "new", "body_name": bonnet }),
+            json!({
+                "radius": in_r * 1.25,
+                "height": bonnet_h,
+                "base": pt(sv.inlet_to_center_mm - 10.0),
+                "axis": d,
+                "operation": "new",
+                "body_name": bonnet,
+            }),
+        )?;
+        let cap_b = format!("{bname}_cap");
+        cmd(
+            "solid.cylinder",
+            json!({
+                "radius": in_r * 0.72,
+                "height": (in_r * 0.95).clamp(24.0, 48.0),
+                "base": pt(sv.inlet_to_center_mm - 10.0 + bonnet_h - 1.0),
+                "axis": d,
+                "operation": "new",
+                "body_name": cap_b,
+            }),
         )?;
         // 阀盖内腔（弹簧室），保留顶部 20 mm 壁厚
         cmd(
@@ -85,7 +145,7 @@ pub(super) fn build_safety_valve(
                 "targets": [bonnet],
             }),
         )?;
-        // 阀座、阀瓣、阀杆、弹簧、杠杆
+        // 阀座、阀瓣、阀杆、弹簧、提升扳手杠杆
         let seat = format!("{bname}_seat");
         cmd(
             "solid.cylinder",
@@ -132,7 +192,7 @@ pub(super) fn build_safety_valve(
                 "body_name": lever,
             }),
         )?;
-        // 侧出口管 + 出口法兰（沿 u 方向）
+        // 侧出口管 + 国标出口法兰（沿 u 方向）
         let c_pt = pt(sv.inlet_to_center_mm);
         let out_pipe = format!("{bname}_out");
         cmd(
@@ -140,20 +200,36 @@ pub(super) fn build_safety_valve(
             json!({ "radius": out_r, "height": sv.outlet_to_center_mm, "base": c_pt, "axis": u, "operation": "new", "body_name": out_pipe }),
         )?;
         let out_end = [
-            c_pt[0] + u[0] * (sv.outlet_to_center_mm - 20.0),
-            c_pt[1] + u[1] * (sv.outlet_to_center_mm - 20.0),
-            c_pt[2] + u[2] * (sv.outlet_to_center_mm - 20.0),
+            c_pt[0] + u[0] * (sv.outlet_to_center_mm - flg_out_std.thickness_mm),
+            c_pt[1] + u[1] * (sv.outlet_to_center_mm - flg_out_std.thickness_mm),
+            c_pt[2] + u[2] * (sv.outlet_to_center_mm - flg_out_std.thickness_mm),
         ];
         let flg_out = format!("{bname}_fout");
         cmd(
             "solid.cylinder",
-            json!({ "radius": flg_out_r, "height": 20.0, "base": out_end, "axis": u, "operation": "new", "body_name": flg_out }),
+            json!({ "radius": flg_out_std.od_mm * 0.5, "height": flg_out_std.thickness_mm, "base": out_end, "axis": u, "operation": "new", "body_name": flg_out }),
+        )?;
+        // 出口法兰 RF 突面
+        let out_face_pt = [
+            c_pt[0] + u[0] * (sv.outlet_to_center_mm - 0.2),
+            c_pt[1] + u[1] * (sv.outlet_to_center_mm - 0.2),
+            c_pt[2] + u[2] * (sv.outlet_to_center_mm - 0.2),
+        ];
+        annular_ring_op(
+            &flg_out,
+            "rf_out",
+            out_face_pt,
+            u,
+            out_bore_r,
+            flg_out_std.rf_od_mm * 0.5,
+            flg_out_std.rf_height_mm + 0.2,
+            "join",
         )?;
         cmd(
             "solid.combine",
             json!({
                 "target": bname,
-                "tools": [flg_in, bonnet, out_pipe, flg_out, seat, disc, stem, spring, lever],
+                "tools": [flg_in, bonnet, cap_b, out_pipe, flg_out, seat, disc, stem, spring, lever],
                 "operation": "join",
                 "keep_tools": false,
             }),
@@ -162,7 +238,7 @@ pub(super) fn build_safety_valve(
         cmd(
             "solid.cylinder",
             json!({
-                "radius": in_r * 0.72,
+                "radius": in_bore_r,
                 "height": sv.inlet_to_center_mm + 16.0,
                 "base": [
                     mount_base[0] - d[0] * 2.0,
@@ -177,8 +253,8 @@ pub(super) fn build_safety_valve(
         cmd(
             "solid.cylinder",
             json!({
-                "radius": out_r * 0.72,
-                "height": sv.outlet_to_center_mm + 4.0,
+                "radius": out_bore_r,
+                "height": sv.outlet_to_center_mm + 8.0,
                 "base": [
                     c_pt[0] - u[0] * 2.0,
                     c_pt[1] - u[1] * 2.0,
@@ -189,8 +265,8 @@ pub(super) fn build_safety_valve(
                 "targets": [bname],
             }),
         )?;
-        let n_in = if sv.inlet_dn_mm >= 100 { 8 } else { 4 };
-        let hr_in = if sv.inlet_dn_mm >= 50 { 9.0 } else { 7.0 };
+        let gsk_in = catalog::pn_gasket_dims(&pn_str, in_dn);
+        let gsk_out = catalog::pn_gasket_dims("PN16", out_dn);
         cut_bolt_ring(
             &bname,
             "svin",
@@ -198,10 +274,10 @@ pub(super) fn build_safety_valve(
             d,
             u,
             v,
-            flg_in_r * 0.76,
-            hr_in,
-            n_in,
-            20.0,
+            flg_in_std.bolt_circle_mm * 0.5,
+            flg_in_std.bolt_hole_mm * 0.5,
+            flg_in_std.bolt_count.max(4) as usize,
+            flg_in_std.thickness_mm,
         )?;
         add_flange_fasteners_and_gasket(
             &bname,
@@ -210,15 +286,13 @@ pub(super) fn build_safety_valve(
             d,
             u,
             v,
-            flg_in_r * 0.62,
-            in_r * 0.72,
-            flg_in_r * 0.76,
-            hr_in,
-            n_in,
-            20.0,
+            gsk_in.map(|g| g.d4_mm * 0.5).unwrap_or(flg_in_std.rf_od_mm * 0.5),
+            gsk_in.map(|g| g.d1_mm * 0.5).unwrap_or(in_bore_r),
+            flg_in_std.bolt_circle_mm * 0.5,
+            flg_in_std.bolt_hole_mm * 0.5,
+            flg_in_std.bolt_count.max(4) as usize,
+            flg_in_std.thickness_mm,
         )?;
-        let n_out = if sv.outlet_dn_mm >= 100 { 8 } else { 4 };
-        let hr_out = if sv.outlet_dn_mm >= 50 { 9.0 } else { 7.0 };
         cut_bolt_ring(
             &bname,
             "svout",
@@ -226,10 +300,10 @@ pub(super) fn build_safety_valve(
             u,
             d,
             v,
-            flg_out_r * 0.76,
-            hr_out,
-            n_out,
-            20.0,
+            flg_out_std.bolt_circle_mm * 0.5,
+            flg_out_std.bolt_hole_mm * 0.5,
+            flg_out_std.bolt_count.max(4) as usize,
+            flg_out_std.thickness_mm,
         )?;
         add_flange_fasteners_and_gasket(
             &bname,
@@ -238,12 +312,12 @@ pub(super) fn build_safety_valve(
             u,
             d,
             v,
-            flg_out_r * 0.62,
-            out_r * 0.72,
-            flg_out_r * 0.76,
-            hr_out,
-            n_out,
-            20.0,
+            gsk_out.map(|g| g.d4_mm * 0.5).unwrap_or(flg_out_std.rf_od_mm * 0.5),
+            gsk_out.map(|g| g.d1_mm * 0.5).unwrap_or(out_bore_r),
+            flg_out_std.bolt_circle_mm * 0.5,
+            flg_out_std.bolt_hole_mm * 0.5,
+            flg_out_std.bolt_count.max(4) as usize,
+            flg_out_std.thickness_mm,
         )?;
     }
     params.insert("standard".into(), json!(sv.standard));
@@ -284,7 +358,12 @@ pub(super) fn build_breather_or_arrestor(
         &format!("创建{label} {id}：{} DN{}", rec.standard, rec.dn_mm),
     );
     let (_cid, cname, bname) = create_component(&format!("{dkind}_DN{}", rec.dn_mm))?;
-    let flg_r = (rec.dn_mm as f64 * 0.95 + 40.0).min(rec.outer_dia_mm * 0.5);
+    let rec_dn = rec.dn_mm as f64;
+    let pipe_od = catalog::pipe_od(rec_dn, "A").unwrap_or((rec_dn + 8.0).max(20.0));
+    let flg_std = catalog::flange_dims_by_type("HG/T 20592-2009", "PL", "PN10", rec_dn, pipe_od);
+    let flg_r = flg_std.od_mm * 0.5;
+    let flg_t = flg_std.thickness_mm.max(14.0);
+    let bore_r = (pipe_od * 0.5 - 4.0).max(rec_dn * 0.42).max(8.0);
     let pt = |dist: f64| {
         [
             mount_base[0] + d[0] * dist,
@@ -292,41 +371,75 @@ pub(super) fn build_breather_or_arrestor(
             mount_base[2] + d[2] * dist,
         ]
     };
-    // 底部法兰
+    // 底部国标管法兰（HG/T 20592 PN10 PL）
     cmd(
         "solid.cylinder",
-        json!({ "radius": flg_r, "height": 22.0, "base": mount_base, "axis": d, "operation": "new", "body_name": bname }),
+        json!({ "radius": flg_r, "height": flg_t, "base": mount_base, "axis": d, "operation": "new", "body_name": bname }),
     )?;
     if !preview {
         let mut tools = Vec::new();
+        // 底部法兰朝容器接管侧 -d 贴合 RF 突面
+        annular_ring_op(
+            &bname,
+            "rf_bot",
+            pt(0.2),
+            [-d[0], -d[1], -d[2]],
+            bore_r,
+            flg_std.rf_od_mm * 0.5,
+            flg_std.rf_height_mm + 0.2,
+            "join",
+        )?;
         if is_br {
-            // 阀体 + 顶部防雨帽
-            let body_h = (rec.total_height_mm - 52.0).max(120.0);
+            // 呼吸阀：中心接管筒体 + 顶部锥面防雨伞罩（solid.cone）
+            let cone_h = (rec.outer_dia_mm * 0.16).clamp(36.0, 75.0);
+            let body_h = (rec.total_height_mm - flg_t - cone_h).max(90.0);
             let vb = format!("{bname}_vb");
             cmd(
                 "solid.cylinder",
-                json!({ "radius": rec.outer_dia_mm * 0.36, "height": body_h, "base": pt(20.0), "axis": d, "operation": "new", "body_name": vb }),
+                json!({ "radius": (rec.outer_dia_mm * 0.36).max(pipe_od * 0.6), "height": body_h + 2.0, "base": pt(flg_t - 2.0), "axis": d, "operation": "new", "body_name": vb }),
             )?;
             tools.push(vb);
             let cap = format!("{bname}_cap");
             cmd(
-                "solid.cylinder",
-                json!({ "radius": rec.outer_dia_mm * 0.5, "height": 34.0, "base": pt(rec.total_height_mm - 34.0), "axis": d, "operation": "new", "body_name": cap }),
+                "solid.cone",
+                json!({
+                    "radius": rec.outer_dia_mm * 0.5,
+                    "top_radius": rec.outer_dia_mm * 0.12,
+                    "height": cone_h,
+                    "base": pt(rec.total_height_mm - cone_h),
+                    "axis": d,
+                    "operation": "new",
+                    "body_name": cap,
+                }),
             )?;
             tools.push(cap);
         } else {
-            // 阻火芯壳体 + 顶部法兰
-            let core_h = (rec.total_height_mm - 44.0).max(80.0);
+            // 阻火器：接管短颈 + 扩大波纹阻火芯盒（含上下装配凸缘环）+ 顶部配对标准法兰
+            let core_h = (rec.total_height_mm - 2.0 * flg_t).max(80.0);
             let core = format!("{bname}_core");
             cmd(
                 "solid.cylinder",
-                json!({ "radius": rec.outer_dia_mm * 0.5, "height": core_h, "base": pt(20.0), "axis": d, "operation": "new", "body_name": core }),
+                json!({ "radius": rec.outer_dia_mm * 0.5, "height": core_h + 4.0, "base": pt(flg_t - 2.0), "axis": d, "operation": "new", "body_name": core }),
             )?;
+            // 阻火芯壳中部双法兰夹紧加强凸缘环
+            let mid_ring = format!("{bname}_mring");
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": rec.outer_dia_mm * 0.5 + 14.0,
+                    "height": 18.0,
+                    "base": pt(flg_t + core_h * 0.5 - 9.0),
+                    "axis": d,
+                    "operation": "new",
+                    "body_name": mid_ring,
+                }),
+            )?;
+            tools.push(mid_ring);
             tools.push(core);
             let top_f = format!("{bname}_topf");
             cmd(
                 "solid.cylinder",
-                json!({ "radius": flg_r, "height": 22.0, "base": pt(rec.total_height_mm - 22.0), "axis": d, "operation": "new", "body_name": top_f }),
+                json!({ "radius": flg_r, "height": flg_t, "base": pt(rec.total_height_mm - flg_t), "axis": d, "operation": "new", "body_name": top_f }),
             )?;
             tools.push(top_f);
         }
@@ -339,21 +452,30 @@ pub(super) fn build_breather_or_arrestor(
                 "keep_tools": false,
             }),
         )?;
-        let n_b = if rec.dn_mm >= 100 { 8 } else { 4 };
-        let hr_b = if rec.dn_mm >= 50 { 9.0 } else { 7.0 };
-        let bore_r = (rec.dn_mm as f64 * 0.45).max(16.0);
-        cut_bolt_ring(
-            &bname,
-            "bot",
-            mount_base,
-            d,
-            u,
-            v,
-            flg_r * 0.78,
-            hr_b,
-            n_b,
-            22.0,
+        // 贯通气体流道（呼吸阀保留顶部罩壳不穿顶，阻火器全通）
+        let bore_cut_h = if is_br {
+            rec.total_height_mm * 0.65
+        } else {
+            rec.total_height_mm + 16.0
+        };
+        cmd(
+            "solid.cylinder",
+            json!({
+                "radius": bore_r,
+                "height": bore_cut_h,
+                "base": pt(-6.0),
+                "axis": d,
+                "operation": "cut",
+                "targets": [bname],
+            }),
         )?;
+        let gsk = catalog::pn_gasket_dims("PN10", rec_dn);
+        let n_b = flg_std.bolt_count.max(4) as usize;
+        let hr_b = flg_std.bolt_hole_mm * 0.5;
+        let bc_r = flg_std.bolt_circle_mm * 0.5;
+        let g_out = gsk.map(|g| g.d4_mm * 0.5).unwrap_or(flg_std.rf_od_mm * 0.5);
+        let g_in = gsk.map(|g| g.d1_mm * 0.5).unwrap_or(bore_r);
+        cut_bolt_ring(&bname, "bot", mount_base, d, u, v, bc_r, hr_b, n_b, flg_t)?;
         add_flange_fasteners_and_gasket(
             &bname,
             "bot",
@@ -361,27 +483,16 @@ pub(super) fn build_breather_or_arrestor(
             d,
             u,
             v,
-            flg_r * 0.64,
-            bore_r,
-            flg_r * 0.78,
+            g_out,
+            g_in,
+            bc_r,
             hr_b,
             n_b,
-            22.0,
+            flg_t,
         )?;
         if !is_br {
-            let top_p = pt(rec.total_height_mm - 22.0);
-            cut_bolt_ring(
-                &bname,
-                "top",
-                top_p,
-                d,
-                u,
-                v,
-                flg_r * 0.78,
-                hr_b,
-                n_b,
-                22.0,
-            )?;
+            let top_p = pt(rec.total_height_mm - flg_t);
+            cut_bolt_ring(&bname, "top", top_p, d, u, v, bc_r, hr_b, n_b, flg_t)?;
             add_flange_fasteners_and_gasket(
                 &bname,
                 "top",
@@ -389,12 +500,12 @@ pub(super) fn build_breather_or_arrestor(
                 d,
                 u,
                 v,
-                flg_r * 0.64,
-                bore_r,
-                flg_r * 0.78,
+                g_out,
+                g_in,
+                bc_r,
                 hr_b,
                 n_b,
-                22.0,
+                flg_t,
             )?;
         }
     }

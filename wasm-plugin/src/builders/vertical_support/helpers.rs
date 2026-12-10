@@ -185,3 +185,81 @@ pub(super) fn extrude_radial_rib(
     cmd("solid.extrude", args)?;
     Ok(())
 }
+
+/// 沿径向平面（径向 r × 轴向 x）拉伸斜切直角梯形筋板，支持切向偏心 `s_center`（用于耳座、支承支座与刚性环斜边加强筋）。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn extrude_radial_trapezoid_web(
+    sk_name: &str,
+    angle_deg: f64,
+    s_center: f64,
+    r_in: f64,
+    r_out_bot: f64,
+    r_out_top: f64,
+    x_bot: f64,
+    x_top: f64,
+    thickness: f64,
+    operation: &str,
+    body: &str,
+) -> Result<(), PluginError> {
+    let d = radial_dir(angle_deg);
+    let t = [0.0, d[2], -d[1]];
+    let plane = json!({
+        "origin": [0.0, t[1] * s_center, t[2] * s_center],
+        "x_dir": [0.0, d[1], d[2]],
+        "y_dir": [1.0, 0.0, 0.0],
+    });
+    cmd("sketch.create", json!({ "plane": plane, "name": sk_name }))?;
+    cmd(
+        "sketch.line",
+        json!({
+            "points": [
+                [r_in, x_bot],
+                [r_out_bot, x_bot],
+                [r_out_top, x_top],
+                [r_in, x_top],
+            ],
+            "closed": true,
+        }),
+    )?;
+    let mut args = json!({
+        "sketch": sk_name,
+        "distance": thickness,
+        "start_offset": -thickness * 0.5,
+        "direction": "positive",
+        "operation": operation,
+    });
+    if operation == "new" {
+        args["body_name"] = json!(body);
+    } else {
+        args["targets"] = json!([body]);
+    }
+    cmd("solid.extrude", args)?;
+    Ok(())
+}
+
+/// 在支座弧形垫板下部沿径向贯通切除标准 Ø8 通气/检漏孔（NB/T 47065 图注要求）。
+pub(super) fn cut_pad_vent_hole(
+    body: &str,
+    angle_deg: f64,
+    x_vent: f64,
+    r_shell_out: f64,
+    pad_thk: f64,
+) -> Result<(), PluginError> {
+    let d = radial_dir(angle_deg);
+    cmd(
+        "solid.cylinder",
+        json!({
+            "radius": 4.0,
+            "height": pad_thk + 12.0,
+            "base": [
+                x_vent,
+                d[1] * (r_shell_out - 4.0),
+                d[2] * (r_shell_out - 4.0),
+            ],
+            "axis": d,
+            "operation": "cut",
+            "targets": [body],
+        }),
+    )?;
+    Ok(())
+}

@@ -1,0 +1,24 @@
+{
+  "entry": "insert-flat-head",
+  "description": "螺栓紧固平盖（DN1400 bolted_blind + NB/T 47023 法兰配对与 TG 环形密封槽）",
+  "params": {
+    "diameter_basis": "ID",
+    "diameter_mm": 1400,
+    "thickness_mm": 40,
+    "flat_head_type": "bolted_blind",
+    "facing": "TG",
+    "direction": "+X",
+    "material": "Q345R",
+    "if_revision": 0
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "kind": "flat_head",
+        "start_mm": 0,
+        "end_mm": 40
+      }
+    }
+  }
+}

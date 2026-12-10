@@ -1,7 +1,10 @@
 //! 通用附件共享几何辅助原语（螺栓孔圈、法兰垫片与紧固件、径向耳板/垫板/加强筋/弧形垫板）。
 
 use crate::craft::plugin::types::PluginError;
-use crate::core::cad_ops::cut_bolt_circle_pattern;
+use crate::core::cad_ops::{
+    add_stud_hex_nuts_ring, annular_ring_op, cut_bolt_circle_pattern, hex_nut_dims_mm,
+    washer_dims_mm,
+};
 use crate::core::pipeline::radial_dir;
 use crate::store::cmd;
 use serde_json::json;
@@ -35,7 +38,7 @@ pub(super) fn cut_bolt_ring(
     )
 }
 
-/// 在法兰密封面侧叠加金属缠绕垫片环（HG/T 20610-2009）+ 均布全螺纹螺柱与双螺母阵列（HG/T 20613-2009，仅约 6 次调用）。
+/// 在法兰密封面侧叠加金属缠绕垫片环（HG/T 20610-2009）+ 均布全螺纹螺柱、平垫圈与正六角双螺母阵列（HG/T 20613-2009 / GB/T 6170）。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn add_flange_fasteners_and_gasket(
     body: &str,
@@ -51,119 +54,44 @@ pub(super) fn add_flange_fasteners_and_gasket(
     count: usize,
     flange_thk: f64,
 ) -> Result<(), PluginError> {
-    let n = count.max(4);
-    let gsk_thk = 3.0;
-    let gsk_b = format!("{body}_{tag}_gsk");
-    let pt = |off: f64| {
-        [
-            flange_base[0] + axis[0] * off,
-            flange_base[1] + axis[1] * off,
-            flange_base[2] + axis[2] * off,
-        ]
-    };
-    cmd(
-        "solid.cylinder",
-        json!({
-            "radius": gasket_r_out,
-            "height": gsk_thk,
-            "base": pt(-gsk_thk),
-            "axis": axis,
-            "operation": "new",
-            "body_name": gsk_b,
-        }),
+    let n = count.max(4) as u32;
+    let gsk_thk = 4.5;
+    let gsk_base = [
+        flange_base[0] - axis[0] * gsk_thk,
+        flange_base[1] - axis[1] * gsk_thk,
+        flange_base[2] - axis[2] * gsk_thk,
+    ];
+    annular_ring_op(
+        body,
+        &format!("{tag}_gsk"),
+        gsk_base,
+        axis,
+        gasket_r_in.max(4.0),
+        gasket_r_out,
+        gsk_thk,
+        "join",
     )?;
-    cmd(
-        "solid.cylinder",
-        json!({
-            "radius": gasket_r_in.max(4.0),
-            "height": gsk_thk + 6.0,
-            "base": pt(-gsk_thk - 3.0),
-            "axis": axis,
-            "operation": "cut",
-            "targets": [gsk_b],
-        }),
-    )?;
-    let bolt_r = (hole_r - 1.0).max(5.0);
-    let nut_r = bolt_r * 1.6;
-    let nut_h = (bolt_r * 1.5).clamp(8.0, 22.0);
-    let stud_len = flange_thk + gsk_thk + 2.0 * nut_h + 10.0;
-    let th0 = std::f64::consts::PI / (n as f64);
-    let (cy, cz) = (th0.cos(), th0.sin());
-    let bpt = |off: f64| {
-        let p = pt(off);
-        [
-            p[0] + u_vec[0] * bolt_circle_r * cy + v_vec[0] * bolt_circle_r * cz,
-            p[1] + u_vec[1] * bolt_circle_r * cy + v_vec[1] * bolt_circle_r * cz,
-            p[2] + u_vec[2] * bolt_circle_r * cy + v_vec[2] * bolt_circle_r * cz,
-        ]
-    };
-    let seed = format!("{body}_{tag}_st0");
-    cmd(
-        "solid.cylinder",
-        json!({
-            "radius": bolt_r,
-            "height": stud_len,
-            "base": bpt(-gsk_thk - nut_h - 5.0),
-            "axis": axis,
-            "operation": "new",
-            "body_name": seed,
-        }),
-    )?;
-    cmd(
-        "solid.cylinder",
-        json!({
-            "radius": nut_r,
-            "height": nut_h,
-            "base": bpt(-gsk_thk - nut_h),
-            "axis": axis,
-            "operation": "join",
-            "targets": [seed],
-        }),
-    )?;
-    cmd(
-        "solid.cylinder",
-        json!({
-            "radius": nut_r,
-            "height": nut_h,
-            "base": bpt(flange_thk),
-            "axis": axis,
-            "operation": "join",
-            "targets": [seed],
-        }),
-    )?;
-    let mut tools = vec![gsk_b, seed.clone()];
-    if n > 1 {
-        if let Ok(pat) = cmd(
-            "solid.pattern.circular",
-            json!({
-                "bodies": [seed],
-                "axis": { "origin": flange_base, "dir": axis },
-                "count": n,
-                "angle": "360 deg",
-                "body_name_template": format!("{body}_{tag}_st{{i}}"),
-                "body_name_start": 1,
-            }),
-        ) {
-            if let Some(arr) = pat.get("created_bodies").and_then(|v| v.as_array()) {
-                for v in arr {
-                    if let Some(s) = v.as_str() {
-                        tools.push(s.to_string());
-                    }
-                }
-            }
-        }
-    }
-    let _ = cmd(
-        "solid.combine",
-        json!({
-            "target": body,
-            "tools": tools,
-            "operation": "join",
-            "touching": "one_body",
-            "keep_tools": false,
-        }),
-    );
-    Ok(())
+    let bolt_dia = ((hole_r * 2.0 - 2.0).round()).clamp(10.0, 48.0);
+    let (_, nut_h) = hex_nut_dims_mm(bolt_dia);
+    let (_, washer_t) = washer_dims_mm(bolt_dia);
+    let tail_expose = 6.0;
+    let stud_len = flange_thk + gsk_thk + 2.0 * (washer_t + nut_h + tail_expose);
+    add_stud_hex_nuts_ring(
+        body,
+        tag,
+        flange_base,
+        axis,
+        u_vec,
+        v_vec,
+        bolt_circle_r,
+        bolt_dia,
+        -(gsk_thk + washer_t + nut_h + tail_expose),
+        stud_len,
+        &[-(gsk_thk + washer_t + nut_h), flange_thk + washer_t],
+        &[-(gsk_thk + washer_t), flange_thk],
+        n,
+        true,
+    )
 }
 
 /// 按 SP 板式吊耳标准轮廓拉伸：底部窄、孔心处宽、顶部以孔心为圆心做半圆。

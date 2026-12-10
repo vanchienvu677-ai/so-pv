@@ -14,7 +14,7 @@ use crate::core::pipeline::check_cancelled;
 use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
 use crate::error::{failed, invalid};
-use crate::core::cad_ops::create_component;
+use crate::core::cad_ops::{create_component, hex_nut_dims_mm, join_hex_nut};
 use crate::parent_resolve::resolve_parent;
 use crate::schema::Attachment;
 use crate::store::{self, cmd};
@@ -781,7 +781,61 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     )?;
 
     if !preview {
-        // 5. GB/T 151-2026 拉杆 + 同轴定距管（1 组种子 + solid.pattern.circular 环形阵列，最多 12 次→3 次）
+        // 5. GB/T 151-2026 分程隔板密封槽（tube_passes >= 2 时在左管板外端面精切深 4.5 mm 隔板槽）
+        if input.tube_passes >= 2 {
+            let slot_half_w = 6.0;
+            let slot_half_len = (otl_radius + 8.0).min(ts_r - 12.0);
+            if slot_half_len > 20.0 {
+                let sk_pass = format!("Sk_PassGroove_{cid}");
+                let mut g_dxf = String::new();
+                // 2/4/6 管程均含水平主隔板槽
+                g_dxf.push_str(&format!(
+                    "0\nLINE\n8\n0\n10\n{y0:.4}\n20\n{z0:.4}\n11\n{y1:.4}\n21\n{z0:.4}\n\
+                     0\nLINE\n8\n0\n10\n{y1:.4}\n20\n{z0:.4}\n11\n{y1:.4}\n21\n{z1:.4}\n\
+                     0\nLINE\n8\n0\n10\n{y1:.4}\n20\n{z1:.4}\n11\n{y0:.4}\n21\n{z1:.4}\n\
+                     0\nLINE\n8\n0\n10\n{y0:.4}\n20\n{z1:.4}\n11\n{y0:.4}\n21\n{z0:.4}\n",
+                    y0 = -slot_half_w,
+                    y1 = slot_half_w,
+                    z0 = -slot_half_len,
+                    z1 = slot_half_len
+                ));
+                if input.tube_passes >= 4 {
+                    // 4/6 管程叠加正交隔板槽（避开中心交汇区间断绘制，确保多轮廓无交叉）
+                    for sgn in [-1.0_f64, 1.0_f64] {
+                        let za = sgn * (slot_half_w + 1.0);
+                        let zb = sgn * slot_half_len;
+                        let (lo, hi) = if za < zb { (za, zb) } else { (zb, za) };
+                        g_dxf.push_str(&format!(
+                            "0\nLINE\n8\n0\n10\n{lo:.4}\n20\n{z0:.4}\n11\n{hi:.4}\n21\n{z0:.4}\n\
+                             0\nLINE\n8\n0\n10\n{hi:.4}\n20\n{z0:.4}\n11\n{hi:.4}\n21\n{z1:.4}\n\
+                             0\nLINE\n8\n0\n10\n{hi:.4}\n20\n{z1:.4}\n11\n{lo:.4}\n21\n{z1:.4}\n\
+                             0\nLINE\n8\n0\n10\n{lo:.4}\n20\n{z1:.4}\n11\n{lo:.4}\n21\n{z0:.4}\n",
+                            z0 = -slot_half_w,
+                            z1 = slot_half_w,
+                        ));
+                    }
+                }
+                let dxf_txt = format!("0\nSECTION\n2\nENTITIES\n{g_dxf}0\nENDSEC\n0\nEOF\n");
+                cmd("sketch.create", json!({ "plane": "YZ", "name": sk_pass }))?;
+                cmd(
+                    "sketch.insert_dxf",
+                    json!({ "sketch": sk_pass, "text": dxf_txt, "units": "mm", "fixed": true }),
+                )?;
+                cmd(
+                    "solid.extrude",
+                    json!({
+                        "sketch": sk_pass,
+                        "distance": 5.5,
+                        "start_offset": x0 - 1.0,
+                        "direction": "positive",
+                        "operation": "cut",
+                        "targets": [body],
+                    }),
+                )?;
+            }
+        }
+
+        // 6. GB/T 151-2026 拉杆 + 同轴定距管 + 末端正六角锁紧双螺母（1 组种子 + solid.pattern.circular 环形阵列）
         let rod_r = (otl_radius - tie_dia).max(50.0);
         let render_rods = tie_count.min(12);
         if render_rods > 0 {
@@ -813,6 +867,22 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     "targets": [rname0],
                 }),
             )?;
+            // 拉杆末端 GB/T 6170 正六角双锁紧螺母
+            let (nut_s, nut_h) = hex_nut_dims_mm(tie_dia);
+            let lock_x1 = x0 + ts_thk + clear_len - 20.0;
+            let lock_x2 = x0 + ts_thk + clear_len - 20.0 + nut_h;
+            for (ni, lx) in [lock_x1, lock_x2].iter().enumerate() {
+                join_hex_nut(
+                    &format!("Sk_TieNut_{cid}_{ni}"),
+                    [*lx, ry0, rz0],
+                    [1.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0],
+                    [0.0, 0.0, 1.0],
+                    nut_s,
+                    nut_h,
+                    &rname0,
+                )?;
+            }
             sub_bodies.push(rname0.clone());
             if render_rods > 1 {
                 if let Ok(pat) = cmd(

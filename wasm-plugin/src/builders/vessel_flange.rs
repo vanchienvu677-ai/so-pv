@@ -9,7 +9,10 @@ use crate::catalog;
 use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
 use crate::error::invalid;
-use crate::core::cad_ops::{create_component, cut_bolt_circle_pattern};
+use crate::core::cad_ops::{
+    add_stud_hex_nuts_ring, annular_ring_op, create_component, cut_bolt_circle_pattern,
+    hex_nut_dims_mm, washer_dims_mm,
+};
 use crate::parent_resolve::{resolve_axial_x, resolve_parent};
 use crate::schema::Attachment;
 use crate::store::{self, cmd};
@@ -261,228 +264,150 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 dims.bolt_count,
                 true,
             )?;
-            let std_stud = catalog::nbt47027_stud(pn_mpa, dn);
+            let std_gsk = catalog::nbt47024_gasket_for_std(&std_name, pn_mpa, dn);
+            let std_stud = catalog::nbt47027_stud_for_flange(
+                pn_mpa,
+                dn,
+                dims.bolt_spec,
+                dims.bolt_count,
+                dims.thickness_mm,
+                std_gsk.map(|g| g.thickness_mm).unwrap_or(3.0),
+            );
             let r_bc = dims.bolt_circle_mm * 0.5;
-            let bolt_r = std_stud
-                .map(|s| s.bolt_dia_mm * 0.5)
-                .unwrap_or(((dims.bolt_hole_mm - 2.0).max(10.0)) * 0.5);
-            let nut_r = bolt_r * 1.65;
-            let nut_h = (bolt_r * 1.6).clamp(12.0, 36.0);
-            let min_stud_len = dims.thickness_mm + 2.0 * nut_h + 14.0;
+            let bolt_dia = std_stud
+                .map(|s| s.bolt_dia_mm)
+                .unwrap_or(((dims.bolt_hole_mm - 2.0).max(10.0)).round());
+            let (_, nut_h) = hex_nut_dims_mm(bolt_dia);
+            let (_, washer_t) = washer_dims_mm(bolt_dia);
+            let min_stud_len = dims.thickness_mm + 2.0 * (washer_t + nut_h) + 14.0;
             let stud_len = std_stud
                 .map(|s| s.length_mm.max(min_stud_len))
                 .unwrap_or(min_stud_len);
             let stud_overhang = (stud_len - dims.thickness_mm) * 0.5;
-            let th0 = std::f64::consts::PI / (dims.bolt_count as f64);
-            let (by, bz) = (r_bc * th0.cos(), r_bc * th0.sin());
-            let st_seed = format!("{body}_vfst0");
-            cmd(
-                "solid.cylinder",
-                json!({
-                    "radius": bolt_r,
-                    "height": stud_len,
-                    "base": [x_ring - stud_overhang, by, bz],
-                    "axis": [1.0, 0.0, 0.0],
-                    "operation": "new",
-                    "body_name": st_seed,
-                }),
+            add_stud_hex_nuts_ring(
+                &body,
+                "vfst",
+                [x_ring, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 1.0],
+                r_bc,
+                bolt_dia,
+                -stud_overhang,
+                stud_len,
+                &[-washer_t - nut_h, dims.thickness_mm + washer_t],
+                &[-washer_t, dims.thickness_mm],
+                dims.bolt_count,
+                true,
             )?;
-            cmd(
-                "solid.cylinder",
-                json!({
-                    "radius": nut_r,
-                    "height": nut_h,
-                    "base": [x_ring - nut_h, by, bz],
-                    "axis": [1.0, 0.0, 0.0],
-                    "operation": "join",
-                    "targets": [st_seed],
-                }),
-            )?;
-            cmd(
-                "solid.cylinder",
-                json!({
-                    "radius": nut_r,
-                    "height": nut_h,
-                    "base": [x_ring + dims.thickness_mm, by, bz],
-                    "axis": [1.0, 0.0, 0.0],
-                    "operation": "join",
-                    "targets": [st_seed],
-                }),
-            )?;
-            let mut st_tools = vec![st_seed.clone()];
-            if dims.bolt_count > 1 {
-                if let Ok(pat) = cmd(
-                    "solid.pattern.circular",
-                    json!({
-                        "bodies": [st_seed],
-                        "axis": { "origin": [x_ring, 0.0, 0.0], "dir": [1.0, 0.0, 0.0] },
-                        "count": dims.bolt_count,
-                        "angle": "360 deg",
-                        "body_name_template": format!("{body}_vfst{{i}}"),
-                        "body_name_start": 1,
-                    }),
-                ) {
-                    if let Some(arr) = pat.get("created_bodies").and_then(|v| v.as_array()) {
-                        for v in arr {
-                            if let Some(s) = v.as_str() {
-                                st_tools.push(s.to_string());
-                            }
-                        }
-                    }
-                }
-            }
-            let _ = cmd(
-                "solid.combine",
-                json!({
-                    "target": body,
-                    "tools": st_tools,
-                    "operation": "join",
-                    "touching": "one_body",
-                    "keep_tools": false,
-                }),
-            );
         }
 
-        // 密封面：RF 突面 D2、MFM 榫面 D4、TG 槽面 D2/D3，FF 全平面。
+        // 密封面：RF 突面 D2、M 凸面 D4、FM 凹面 D2/D4、T 环形榫(D3+2~D4)、G/TG 环形槽(D3~D2)、FF 全平面。
+        let face_axis = [sign, 0.0, 0.0];
         let outer_face_x = if sign < 0.0 {
             x_ring
         } else {
             x_ring + dims.thickness_mm
         };
-        if facing == "RF" || facing == "MFM" {
-            let (face_h, face_r) = if facing == "RF" {
-                (2.0, dims.seal_od_mm / 2.0)
-            } else {
-                (4.0, dims.tongue_od_mm / 2.0)
-            };
-            let face_body = format!("{body}_face");
-            let face_base_x = if sign < 0.0 {
-                outer_face_x - face_h
-            } else {
-                outer_face_x - 0.5
-            };
-            if face_r > dn / 2.0 + 1.0 {
-                cmd(
-                    "solid.cylinder",
-                    json!({
-                        "radius": face_r,
-                        "height": face_h + 0.5,
-                        "base": [face_base_x, 0.0, 0.0],
-                        "axis": [1.0, 0.0, 0.0],
-                        "operation": "new",
-                        "body_name": face_body,
-                    }),
-                )?;
-                cmd(
-                    "solid.cylinder",
-                    json!({
-                        "radius": dn / 2.0,
-                        "height": face_h + 12.0,
-                        "base": [face_base_x - 6.0, 0.0, 0.0],
-                        "axis": [1.0, 0.0, 0.0],
-                        "operation": "cut",
-                        "targets": [face_body],
-                    }),
-                )?;
-                cmd(
-                    "solid.combine",
-                    json!({
-                        "target": body,
-                        "tools": [face_body],
-                        "operation": "join",
-                        "keep_tools": false,
-                    }),
-                )?;
-            }
-        } else if facing == "TG" {
-            let groove_body = format!("{body}_groove");
-            let groove_base_x = if sign < 0.0 {
-                outer_face_x - 0.5
-            } else {
-                outer_face_x - 4.0
-            };
-            cmd(
-                "solid.cylinder",
-                json!({
-                    "radius": dims.seal_od_mm / 2.0,
-                    "height": 4.5,
-                    "base": [groove_base_x, 0.0, 0.0],
-                    "axis": [1.0, 0.0, 0.0],
-                    "operation": "new",
-                    "body_name": groove_body,
-                }),
-            )?;
-            cmd(
-                "solid.cylinder",
-                json!({
-                    "radius": dims.seal_id_mm / 2.0,
-                    "height": 14.0,
-                    "base": [groove_base_x - 5.0, 0.0, 0.0],
-                    "axis": [1.0, 0.0, 0.0],
-                    "operation": "cut",
-                    "targets": [groove_body],
-                }),
-            )?;
-            cmd(
-                "solid.combine",
-                json!({
-                    "target": body,
-                    "tools": [groove_body],
-                    "operation": "cut",
-                    "keep_tools": false,
-                }),
-            )?;
-        }
-
-        // NB/T 47024-2012 非金属软垫片实体（3 次宿主调用：外圆新建 + 内孔裁切 + 并入法兰）
-        if let Some(gsk) = catalog::nbt47024_gasket(pn_mpa, dn) {
-            let gsk_x = if facing == "RF" || facing == "MFM" {
-                let face_h = if facing == "RF" { 2.0 } else { 4.0 };
-                if sign > 0.0 {
-                    outer_face_x + face_h - 0.5
-                } else {
-                    outer_face_x - face_h - gsk.thickness_mm
+        let face_pt = |off: f64| [outer_face_x + sign * off, 0.0, 0.0];
+        let r_bore = dn * 0.5;
+        let gsk_offset = match facing.as_str() {
+            "RF" => {
+                if dims.seal_od_mm * 0.5 > r_bore + 1.0 {
+                    annular_ring_op(
+                        &body,
+                        "vf_rf",
+                        face_pt(-0.5),
+                        face_axis,
+                        r_bore,
+                        dims.seal_od_mm * 0.5,
+                        2.5,
+                        "join",
+                    )?;
                 }
-            } else if sign > 0.0 {
-                outer_face_x - 0.5
-            } else {
-                outer_face_x - gsk.thickness_mm
-            };
-            let gsk_b = format!("{body}_gsk");
-            if cmd(
-                "solid.cylinder",
-                json!({
-                    "radius": gsk.outer_d_mm * 0.5,
-                    "height": gsk.thickness_mm + 0.5,
-                    "base": [gsk_x, 0.0, 0.0],
-                    "axis": [1.0, 0.0, 0.0],
-                    "operation": "new",
-                    "body_name": gsk_b,
-                }),
-            )
-            .is_ok()
-            {
-                let _ = cmd(
-                    "solid.cylinder",
-                    json!({
-                        "radius": gsk.inner_d_mm * 0.5,
-                        "height": gsk.thickness_mm + 4.0,
-                        "base": [gsk_x - 1.5, 0.0, 0.0],
-                        "axis": [1.0, 0.0, 0.0],
-                        "operation": "cut",
-                        "targets": [gsk_b],
-                    }),
-                );
-                let _ = cmd(
-                    "solid.combine",
-                    json!({
-                        "target": body,
-                        "tools": [gsk_b],
-                        "operation": "join",
-                        "keep_tools": false,
-                    }),
-                );
+                2.0
             }
+            "M" | "MFM" => {
+                if dims.tongue_od_mm * 0.5 > r_bore + 1.0 {
+                    annular_ring_op(
+                        &body,
+                        "vf_m",
+                        face_pt(-0.5),
+                        face_axis,
+                        r_bore,
+                        dims.tongue_od_mm * 0.5,
+                        4.5,
+                        "join",
+                    )?;
+                }
+                4.0
+            }
+            "FM" => {
+                // 凹面：外挡环 (D4+1 ~ D2) 高 4.0 mm 形成标准凹腔配合
+                let fm_in = ((dims.tongue_od_mm + 1.0) * 0.5).max(r_bore + 4.0);
+                let fm_out = dims.seal_od_mm * 0.5;
+                if fm_out > fm_in + 1.0 {
+                    annular_ring_op(
+                        &body,
+                        "vf_fm",
+                        face_pt(-0.5),
+                        face_axis,
+                        fm_in,
+                        fm_out,
+                        4.5,
+                        "join",
+                    )?;
+                }
+                0.0
+            }
+            "T" => {
+                // 榫面：环形凸榫（内径 D3 + 2，外径 D4，高 4.5 mm）
+                let t_in = ((dims.seal_id_mm + 2.0) * 0.5).max(r_bore + 2.0);
+                let t_out = dims.tongue_od_mm * 0.5;
+                if t_out > t_in + 1.0 {
+                    annular_ring_op(
+                        &body,
+                        "vf_t",
+                        face_pt(-0.5),
+                        face_axis,
+                        t_in,
+                        t_out,
+                        5.0,
+                        "join",
+                    )?;
+                }
+                4.5
+            }
+            "TG" | "G" => {
+                // 槽面：在端面切出环形凹槽（内径 D3，外径 D2，深 4.0 mm）
+                annular_ring_op(
+                    &body,
+                    "vf_tg",
+                    face_pt(-4.0),
+                    face_axis,
+                    dims.seal_id_mm * 0.5,
+                    dims.seal_od_mm * 0.5,
+                    4.5,
+                    "cut",
+                )?;
+                -4.0
+            }
+            _ => 0.0,
+        };
+
+        // NB/T 47024-2012 / 47025-2012 垫片实体（按对应法兰标准取精确内外径）
+        if let Some(gsk) = catalog::nbt47024_gasket_for_std(&std_name, pn_mpa, dn) {
+            let gsk_base = face_pt(gsk_offset - 0.5);
+            let _ = annular_ring_op(
+                &body,
+                "vfgsk",
+                gsk_base,
+                face_axis,
+                gsk.inner_d_mm * 0.5,
+                gsk.outer_d_mm * 0.5,
+                gsk.thickness_mm + 0.5,
+                "join",
+            );
         }
 
         cmd(
@@ -503,12 +428,20 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     if !dims.bolt_spec.is_empty() {
         params.insert("bolt_spec".into(), json!(dims.bolt_spec));
     }
-    if let Some(st) = catalog::nbt47027_stud(pn_mpa, dn) {
+    let gsk_opt = catalog::nbt47024_gasket_for_std(&std_name, pn_mpa, dn);
+    if let Some(st) = catalog::nbt47027_stud_for_flange(
+        pn_mpa,
+        dn,
+        dims.bolt_spec,
+        dims.bolt_count,
+        dims.thickness_mm,
+        gsk_opt.map(|g| g.thickness_mm).unwrap_or(3.0),
+    ) {
         params.insert("stud_standard".into(), json!(st.standard));
         params.insert("stud_spec".into(), json!(st.bolt_spec));
         params.insert("stud_length_mm".into(), json!(st.length_mm));
     }
-    if let Some(gsk) = catalog::nbt47024_gasket(pn_mpa, dn) {
+    if let Some(gsk) = gsk_opt {
         params.insert("gasket_standard".into(), json!(gsk.standard));
         params.insert("gasket_od_mm".into(), json!(gsk.outer_d_mm));
         params.insert("gasket_id_mm".into(), json!(gsk.inner_d_mm));
