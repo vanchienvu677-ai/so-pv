@@ -101,7 +101,9 @@ pub(super) fn add_flange_fasteners_and_gasket(
     )
 }
 
-/// 按板式吊耳标准轮廓沿轴向-径向平面（XY）拉伸：底部宽、孔心处半圆顶、沿切向 Z 对称加厚。
+/// 按 HG/T 21574-2018 图 7.0.1 / 8.0.1（HP / TPB）板式吊耳标准轮廓沿轴向-径向平面（XY）拉伸：
+/// 顶部圆弧半径 `top_half`，两侧斜边按 `taper_angle_deg`（标准 20°）与顶圆相切向外展开至 `y_base`，
+/// 沿切向 Z 对称加厚。返回实际底边总宽（mm），供垫板自动保底包覆。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn extrude_axial_lug_profile(
     sk_name: &str,
@@ -109,18 +111,24 @@ pub(super) fn extrude_axial_lug_profile(
     y_base: f64,
     y_hole: f64,
     top_half: f64,
-    bottom_half: f64,
+    taper_angle_deg: f64,
     thickness_mm: f64,
     body: &str,
-) -> Result<(), PluginError> {
-    let bl = [x_center - bottom_half, y_base];
-    let br = [x_center + bottom_half, y_base];
-    let tr = [x_center + top_half, y_hole];
-    let tl = [x_center - top_half, y_hole];
+) -> Result<f64, PluginError> {
+    let beta = taper_angle_deg.clamp(0.0, 35.0).to_radians();
+    let r_top = top_half;
+    let dx_t = r_top * beta.cos();
+    let dy_t = r_top * beta.sin();
+    let tr = [x_center + dx_t, y_hole + dy_t];
+    let tl = [x_center - dx_t, y_hole + dy_t];
+    let dy = ((y_hole + dy_t) - y_base).max(1.0);
+    let half_bot = dx_t + dy * beta.tan();
+    let bl = [x_center - half_bot, y_base];
+    let br = [x_center + half_bot, y_base];
     cmd("sketch.create", json!({ "plane": "XY", "name": sk_name }))?;
     cmd("sketch.line", json!({ "points": [bl, br] }))?;
     cmd("sketch.line", json!({ "points": [br, tr] }))?;
-    // XY 平面逆时针半圆：tr(+X, y_hole) -> (x_center, y_hole + top_half) -> tl(-X, y_hole)
+    // XY 平面逆时针圆弧：tr -> (x_center, y_hole + r_top) -> tl，与两侧 β 斜边严格 G1 相切
     cmd(
         "sketch.arc.center_point",
         json!({
@@ -142,7 +150,7 @@ pub(super) fn extrude_axial_lug_profile(
             "body_name": body,
         }),
     )?;
-    Ok(())
+    Ok(half_bot * 2.0)
 }
 
 #[allow(clippy::too_many_arguments)]

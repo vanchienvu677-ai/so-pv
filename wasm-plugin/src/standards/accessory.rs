@@ -10,6 +10,7 @@ pub use crate::standards::data::parts_ext_data::ax_trunnion_lug_dims;
 pub struct LiftingLugDims {
     pub width_mm: f64,
     pub bottom_width_mm: f64,
+    #[allow(dead_code)]
     pub height_mm: f64,
     pub hole_center_mm: f64,
     pub thickness_mm: f64,
@@ -19,12 +20,24 @@ pub struct LiftingLugDims {
     #[allow(dead_code)]
     pub pad_dia_mm: f64,
     pub pad_thk_mm: f64,
+    /// SP 双面系绳环板外径 ØD1（HP/TPB 为 0）
+    pub ring_od_mm: f64,
+    /// SP 双面系绳环板单片厚 S2（HP/TPB 为 0）
+    pub ring_thk_mm: f64,
+    /// SP 底部倒 U 形焊缝槽宽 F（HP/TPB 为 0）
+    pub slot_width_mm: f64,
+    /// SP 底部倒 U 形焊缝槽深 L1（HP/TPB 为 0）
+    pub slot_height_mm: f64,
+    /// SP 吊耳板底边距垫板底边距离 G（HP/TPB 为 0）
+    pub pad_bottom_margin_mm: f64,
+    /// HP / TPB 两侧斜边外扩倾角 β（标准为 20°；SP 等宽为 0°）
+    pub taper_angle_deg: f64,
 }
 
 pub fn lifting_lug_dims_for(style: &str, load_ton: f64) -> LiftingLugDims {
     let s_u = style.trim().to_ascii_uppercase();
     if s_u == "TPB" || s_u == "TPA" {
-        // HG/T 21574-2018 表 7.0.2 (load_t, S, D, L, R, L_TP, H_TP)
+        // HG/T 21574-2018 表 7.0.2 (load_t, S, D, L, R, L_TP, H_TP)，两侧斜边外扩倾角 β=20°
         const TPB: &[(f64, f64, f64, f64, f64, f64, f64)] = &[
             (1.0, 16.0, 50.0, 80.0, 50.0, 120.0, 60.0),
             (3.5, 18.0, 50.0, 140.0, 65.0, 220.0, 140.0),
@@ -37,9 +50,12 @@ pub fn lifting_lug_dims_for(style: &str, load_ton: f64) -> LiftingLugDims {
             .iter()
             .find(|r| load_ton <= r.0 + 1e-6)
             .unwrap_or(TPB.last().unwrap());
+        let beta = 20.0_f64.to_radians();
+        let dy = r.3 + r.4 * beta.sin();
+        let bottom_w = 2.0 * (r.4 * beta.cos() + dy * beta.tan());
         return LiftingLugDims {
             width_mm: r.4 * 2.0,
-            bottom_width_mm: r.4 * 2.0,
+            bottom_width_mm: bottom_w,
             height_mm: r.3 + r.4,
             hole_center_mm: r.3,
             thickness_mm: r.1,
@@ -48,23 +64,34 @@ pub fn lifting_lug_dims_for(style: &str, load_ton: f64) -> LiftingLugDims {
             pad_height_mm: r.6,
             pad_dia_mm: r.4 * 2.0,
             pad_thk_mm: 12.0,
+            ring_od_mm: 0.0,
+            ring_thk_mm: 0.0,
+            slot_width_mm: 0.0,
+            slot_height_mm: 0.0,
+            pad_bottom_margin_mm: 0.0,
+            taper_angle_deg: 20.0,
         };
     } else if s_u == "HP" {
-        // HG/T 21574-2018 表 8.0.2 (load_t, S, D, L, R, L_HP, H_HP)
+        // HG/T 21574-2018 表 8.0.2 HP-1~HP-6 (load_t, S, D, L, R, L_HP, H_HP)，两侧斜边外扩倾角 β=20°
+        // 注：表 8.0.2 中 HP-5 (S=36, 500×250) 与 HP-6 (S=38, 560×280) 同为 15t 档，常规优先命中 HP-5
         const HP: &[(f64, f64, f64, f64, f64, f64, f64)] = &[
             (3.5, 18.0, 50.0, 140.0, 65.0, 220.0, 140.0),
             (7.5, 24.0, 80.0, 140.0, 95.0, 310.0, 200.0),
             (10.0, 32.0, 100.0, 140.0, 105.0, 400.0, 200.0),
             (12.5, 34.0, 100.0, 140.0, 105.0, 440.0, 220.0),
             (15.0, 36.0, 100.0, 140.0, 105.0, 500.0, 250.0),
+            (15.0, 38.0, 100.0, 140.0, 105.0, 560.0, 280.0),
         ];
         let r = HP
             .iter()
             .find(|r| load_ton <= r.0 + 1e-6)
             .unwrap_or(HP.last().unwrap());
+        let beta = 20.0_f64.to_radians();
+        let dy = r.3 + r.4 * beta.sin();
+        let bottom_w = 2.0 * (r.4 * beta.cos() + dy * beta.tan());
         return LiftingLugDims {
             width_mm: r.4 * 2.0,
-            bottom_width_mm: r.4 * 2.0,
+            bottom_width_mm: bottom_w,
             height_mm: r.3 + r.4,
             hole_center_mm: r.3,
             thickness_mm: r.1,
@@ -73,9 +100,17 @@ pub fn lifting_lug_dims_for(style: &str, load_ton: f64) -> LiftingLugDims {
             pad_height_mm: r.6,
             pad_dia_mm: r.4 * 2.0,
             pad_thk_mm: 12.0,
+            ring_od_mm: 0.0,
+            ring_thk_mm: 0.0,
+            slot_width_mm: 0.0,
+            slot_height_mm: 0.0,
+            pad_bottom_margin_mm: 0.0,
+            taper_angle_deg: 20.0,
         };
     }
     // HG/T 21574-2018 表 9.0.2 SP-1~SP-13 (load_t, S, D, D1, H, H_SP, L1, L_SP, S1)
+    // 严格对照图 9.0.1：H=耳板等宽宽度，D1=双面系绳环板外径，L1=底部倒U焊缝槽高，
+    // H_SP=弧形垫板周向宽，L_SP=弧形垫板轴向长，S1=垫板厚，S2=系绳环板单片厚，F=倒U槽宽，G=底边距
     type SpRow = (f64, f64, f64, f64, f64, f64, f64, f64, f64);
     const SP: &[SpRow] = &[
         (3.0, 8.0, 50.0, 100.0, 115.0, 130.0, 60.0, 110.0, 8.0),
@@ -96,17 +131,29 @@ pub fn lifting_lug_dims_for(style: &str, load_ton: f64) -> LiftingLugDims {
         .iter()
         .find(|r| load_ton <= r.0 + 1e-6)
         .unwrap_or(SP.last().unwrap());
+    let g: f64 = if r.0 <= 8.0 { 15.0 } else { 20.0 };
+    let g = g.min((r.7 - r.6 - 15.0).max(10.0));
+    let l_ext = (r.4 * 1.15).max(160.0);
+    let hole_center = (r.7 - g) + l_ext;
+    let slot_w = ((r.4 * 0.35 / 5.0).round() * 5.0).clamp(30.0, (r.4 - 44.0).max(30.0));
+    let s2 = ((r.1 * 0.75 / 2.0).round() * 2.0).clamp(6.0, r.8);
     LiftingLugDims {
-        width_mm: r.3,
-        bottom_width_mm: r.6,
-        height_mm: r.4 + r.3 * 0.5,
-        hole_center_mm: r.4,
+        width_mm: r.4,
+        bottom_width_mm: r.4,
+        height_mm: hole_center + r.4 * 0.5,
+        hole_center_mm: hole_center,
         thickness_mm: r.1,
         hole_dia_mm: r.2,
         pad_width_mm: r.7,
         pad_height_mm: r.5,
         pad_dia_mm: r.3,
         pad_thk_mm: r.8,
+        ring_od_mm: r.3,
+        ring_thk_mm: s2,
+        slot_width_mm: slot_w,
+        slot_height_mm: r.6,
+        pad_bottom_margin_mm: g,
+        taper_angle_deg: 0.0,
     }
 }
 

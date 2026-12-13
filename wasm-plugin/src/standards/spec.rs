@@ -723,7 +723,7 @@ mod tests {
             assert!(nbt47027_stud_for_flange(4.0, 2000.0, spec, 40, 150.0, 4.5).is_some());
         }
 
-        // 5) HG/T 21574 吊耳孔心距与总高、PWHT 52 牌号、鞍座 DN168、管孔公差 16 档
+        // 5) HG/T 21574 吊耳孔心距与总高、标准几何不变量、PWHT 52 牌号、鞍座 DN168、管孔公差 16 档
         for style in ["TPB", "HP", "SP"] {
             for &t in &[1.0, 3.5, 7.5, 10.0, 15.0, 50.0, 150.0] {
                 let d = lifting_lug_dims_for(style, t);
@@ -735,6 +735,16 @@ mod tests {
                     d.height_mm
                 );
                 assert!(d.hole_center_mm > d.hole_dia_mm * 0.5 + 10.0);
+                if style == "SP" {
+                    assert!(d.width_mm >= d.ring_od_mm && d.ring_od_mm > d.hole_dia_mm);
+                    assert!((d.bottom_width_mm - d.width_mm).abs() < 1e-6);
+                    assert!(d.pad_height_mm > d.width_mm);
+                    assert!(d.slot_height_mm < d.pad_width_mm);
+                    assert!(d.ring_thk_mm > 0.0 && d.ring_thk_mm <= d.pad_thk_mm);
+                } else {
+                    assert!(d.bottom_width_mm > d.width_mm);
+                    assert!((d.taper_angle_deg - 20.0).abs() < 1e-6);
+                }
             }
         }
         for m in MATERIALS {

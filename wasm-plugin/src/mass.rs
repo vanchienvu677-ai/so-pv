@@ -594,8 +594,28 @@ pub fn attachment_mass_kg(att: &Attachment) -> f64 {
                 .and_then(|v| v.as_f64())
                 .unwrap_or(5.0);
             let dims = catalog::lifting_lug_dims_for(style, load_t);
-            let vol = dims.width_mm * dims.height_mm * dims.thickness_mm
-                + dims.pad_width_mm * dims.pad_width_mm * 0.5 * dims.pad_thk_mm;
+            let hole_area = PI * (dims.hole_dia_mm * 0.5).powi(2);
+            let lug_area = if style.eq_ignore_ascii_case("SP") {
+                let rect_h = dims.hole_center_mm;
+                let top_semi = 0.5 * PI * (dims.width_mm * 0.5).powi(2);
+                let slot_area = dims.slot_width_mm * dims.slot_height_mm;
+                (dims.width_mm * rect_h + top_semi - slot_area - hole_area).max(0.0)
+            } else {
+                let avg_w = 0.5 * (dims.width_mm + dims.bottom_width_mm);
+                let top_semi = 0.5 * PI * (dims.width_mm * 0.5).powi(2);
+                (avg_w * dims.hole_center_mm + top_semi - hole_area).max(0.0)
+            };
+            let ring_vol = if dims.ring_od_mm > dims.hole_dia_mm && dims.ring_thk_mm > 0.0 {
+                let ring_a = PI
+                    * ((dims.ring_od_mm * 0.5).powi(2) - (dims.hole_dia_mm * 0.5).powi(2))
+                        .max(0.0);
+                2.0 * ring_a * dims.ring_thk_mm
+            } else {
+                0.0
+            };
+            let pad_w = dims.pad_width_mm.max(dims.bottom_width_mm + 24.0);
+            let pad_vol = pad_w * dims.pad_height_mm * dims.pad_thk_mm;
+            let vol = lug_area * dims.thickness_mm + ring_vol + pad_vol;
             vol * 1e-9 * rho
         }
         "vessel_flange" => {

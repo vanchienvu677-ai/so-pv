@@ -9,7 +9,8 @@ use crate::core::cad_ops::create_component;
 use crate::store::cmd;
 use serde_json::{json, Map, Value};
 
-/// TPB 顶部板式吊耳（封头）：水平顶板贴在封头顶点，立板沿轴线伸出，销孔沿 Z 向贯穿。
+/// TPB 顶部板式吊耳（封头，HG/T 21574-2018 图 7.0.1）：
+/// 矩形垫板贴在封头顶点（含 Ø10 通气孔），立板按 β=20° 外扩正梯形切顶圆沿轴线伸出，销孔沿 Z 向贯穿。
 fn create_tpb_head_lug(
     comp_id: u64,
     bname: &str,
@@ -18,15 +19,23 @@ fn create_tpb_head_lug(
     dims: &catalog::LiftingLugDims,
     preview: bool,
 ) -> Result<(), PluginError> {
-    let pad_w = dims.pad_width_mm.max(dims.width_mm);
-    let pad_h = dims.pad_height_mm.max(dims.width_mm);
+    let x_h = x_surf + sign * dims.hole_center_mm;
+    let r_top = dims.width_mm * 0.5;
+    let beta = dims.taper_angle_deg.clamp(0.0, 35.0).to_radians();
+    let dx_t = r_top * beta.sin();
+    let dy_t = r_top * beta.cos();
+    let dy = dims.hole_center_mm + dx_t;
+    let bottom_half = dy_t + dy * beta.tan();
+
+    let pad_w = dims.pad_width_mm.max(bottom_half * 2.0 + 24.0);
+    let pad_h = dims.pad_height_mm.max(dims.thickness_mm + 40.0);
     let pad_b = format!("{bname}_pad");
     let x_pad = if sign >= 0.0 {
         x_surf
     } else {
         x_surf - dims.pad_thk_mm
     };
-    // 顶部水平垫板：YZ 平面矩形，沿封头轴线方向贴住顶点。
+    // 顶部贴壁垫板：YZ 平面矩形，沿封头轴线方向贴住顶点。
     cmd(
         "sketch.create",
         json!({ "plane": "YZ", "name": format!("Sk_TpbPad_{comp_id}") }),
@@ -55,13 +64,10 @@ fn create_tpb_head_lug(
         }),
     )?;
 
-    // 立板：XY 平面内按“底宽—孔心宽—顶部半圆”轮廓，沿 Z 向拉伸厚度。
-    let x_h = x_surf + sign * dims.hole_center_mm;
-    let half_w = dims.width_mm / 2.0;
-    let bottom_half = dims.bottom_width_mm / 2.0;
+    // 立板：XY 平面按 β=20° 相切外扩正梯形 + 顶部圆弧轮廓，沿 Z 向对称拉伸。
     let bl = [x_surf, -bottom_half];
-    let tl = [x_h, -half_w];
-    let tr = [x_h, half_w];
+    let tl = [x_h + sign * dx_t, -dy_t];
+    let tr = [x_h + sign * dx_t, dy_t];
     let br = [x_surf, bottom_half];
     cmd(
         "sketch.create",
@@ -101,6 +107,21 @@ fn create_tpb_head_lug(
     )?;
 
     if !preview {
+        // 垫板侧边 Ø10 通气孔（距边 15 mm，避开立板厚度区间）
+        let z_vent = pad_h * 0.5 - 15.0;
+        if z_vent > dims.thickness_mm * 0.5 + 8.0 {
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": 5.0,
+                    "height": dims.pad_thk_mm + 10.0,
+                    "base": [x_pad - 5.0, 0.0, z_vent],
+                    "axis": [1.0, 0.0, 0.0],
+                    "operation": "cut",
+                    "targets": [bname],
+                }),
+            )?;
+        }
         // 销孔沿 Z 向贯穿立板。
         cmd(
             "solid.cylinder",
@@ -111,6 +132,218 @@ fn create_tpb_head_lug(
                 "axis": [0.0, 0.0, 1.0],
                 "operation": "cut",
                 "targets": [bname],
+            }),
+        )?;
+    }
+    Ok(())
+}
+
+/// SP 侧壁板式吊耳（HG/T 21574-2018 图 9.0.1）：
+/// 1—弧形贴壁垫板（H_SP × L_SP × S1，下端开 Ø10 通气孔）；
+/// 2—等宽长条吊耳板（宽 H × 厚 S，平行贴焊于垫板外表面并沿轴向 +X 探出，底端开宽 F × 深 L1 倒 U 焊缝槽）；
+/// 4—双面系绳环板（外径 ØD1 × 单片厚 S2，同心贴焊在销孔内外两面）；
+/// 销孔 ØD 沿径向贯穿。先在 0°（+Y 径向）建模，再绕 +X 旋转至目标方位角。
+#[allow(clippy::too_many_arguments)]
+fn build_sp_side_lug(
+    comp_id: u64,
+    bname: &str,
+    x_abs: f64,
+    r_out: f64,
+    angle_deg: f64,
+    dims: &catalog::LiftingLugDims,
+    preview: bool,
+) -> Result<(), PluginError> {
+    let r_pad_out = r_out + dims.pad_thk_mm;
+    let x_pad_start = x_abs - dims.pad_width_mm * 0.5;
+    let x_lug_bot = x_pad_start + dims.pad_bottom_margin_mm;
+    let x_hole = x_lug_bot + dims.hole_center_mm;
+    let half_h = dims.width_mm * 0.5;
+    let r_chord = arc_chord_r(r_pad_out, half_h);
+    let y_lug_start = if preview {
+        arc_chord_r(r_out, half_h) - 1.5
+    } else {
+        (r_chord - 1.5).max(r_out + 1.0)
+    };
+    let y_lug_outer = r_pad_out + dims.thickness_mm;
+    let lug_dist = (y_lug_outer - y_lug_start).max(dims.thickness_mm);
+
+    // 显式平面：x_dir=+X（轴向向上），y_dir=-Z（切向），法向 x_dir × y_dir = +Y（径向向外）
+    let sk_lug = format!("Sk_SpLug_{comp_id}");
+    cmd(
+        "sketch.create",
+        json!({
+            "plane": {
+                "origin": [0.0, y_lug_start, 0.0],
+                "x_dir": [1.0, 0.0, 0.0],
+                "y_dir": [0.0, 0.0, -1.0],
+            },
+            "name": sk_lug,
+        }),
+    )?;
+    cmd(
+        "sketch.line",
+        json!({ "points": [[x_lug_bot, -half_h], [x_hole, -half_h]] }),
+    )?;
+    cmd(
+        "sketch.arc.center_point",
+        json!({
+            "center": [x_hole, 0.0],
+            "start": [x_hole, -half_h],
+            "end": [x_hole, half_h],
+            "clockwise": false,
+        }),
+    )?;
+    cmd(
+        "sketch.line",
+        json!({ "points": [[x_hole, half_h], [x_lug_bot, half_h]] }),
+    )?;
+    cmd(
+        "sketch.line",
+        json!({ "points": [[x_lug_bot, half_h], [x_lug_bot, -half_h]] }),
+    )?;
+    cmd(
+        "solid.extrude",
+        json!({
+            "sketch": sk_lug,
+            "distance": lug_dist,
+            "direction": "positive",
+            "operation": "new",
+            "body_name": bname,
+        }),
+    )?;
+
+    if !preview {
+        // 1) 吊耳板底部倒 U 形焊缝槽（宽 F × 高 L1，先于垫板切出避免切伤垫板）
+        let slot_half = dims.slot_width_mm * 0.5;
+        if slot_half >= 10.0 && dims.slot_height_mm > slot_half + 5.0 {
+            let slot_arc_x = x_lug_bot + dims.slot_height_mm - slot_half;
+            let sk_slot = format!("Sk_SpSlot_{comp_id}");
+            cmd(
+                "sketch.create",
+                json!({
+                    "plane": {
+                        "origin": [0.0, y_lug_start - 2.0, 0.0],
+                        "x_dir": [1.0, 0.0, 0.0],
+                        "y_dir": [0.0, 0.0, -1.0],
+                    },
+                    "name": sk_slot,
+                }),
+            )?;
+            cmd(
+                "sketch.line",
+                json!({ "points": [[x_lug_bot - 2.0, -slot_half], [slot_arc_x, -slot_half]] }),
+            )?;
+            cmd(
+                "sketch.arc.center_point",
+                json!({
+                    "center": [slot_arc_x, 0.0],
+                    "start": [slot_arc_x, -slot_half],
+                    "end": [slot_arc_x, slot_half],
+                    "clockwise": false,
+                }),
+            )?;
+            cmd(
+                "sketch.line",
+                json!({ "points": [[slot_arc_x, slot_half], [x_lug_bot - 2.0, slot_half]] }),
+            )?;
+            cmd(
+                "sketch.line",
+                json!({ "points": [[x_lug_bot - 2.0, slot_half], [x_lug_bot - 2.0, -slot_half]] }),
+            )?;
+            cmd(
+                "solid.extrude",
+                json!({
+                    "sketch": sk_slot,
+                    "distance": lug_dist + 4.0,
+                    "direction": "positive",
+                    "operation": "cut",
+                    "targets": [bname],
+                }),
+            )?;
+        }
+
+        // 2) 双面系绳环板（图号 4：外径 ØD1，单片厚 S2，同心贴焊在吊耳板径向内外两面）
+        if dims.ring_od_mm > dims.hole_dia_mm + 4.0 && dims.ring_thk_mm > 0.0 {
+            let ring_r = dims.ring_od_mm * 0.5;
+            // 外侧环板
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": ring_r,
+                    "height": dims.ring_thk_mm + 1.0,
+                    "base": [x_hole, y_lug_outer - 1.0, 0.0],
+                    "axis": [0.0, 1.0, 0.0],
+                    "operation": "join",
+                    "targets": [bname],
+                }),
+            )?;
+            // 内侧环板（限位在筒体外壁 r_out + 0.5 之外，防止内侵筒壁）
+            let inner_ring_y = (y_lug_start - dims.ring_thk_mm).max(r_out + 0.5);
+            let inner_ring_h = (y_lug_start + 1.0 - inner_ring_y).max(2.0);
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": ring_r,
+                    "height": inner_ring_h,
+                    "base": [x_hole, inner_ring_y, 0.0],
+                    "axis": [0.0, 1.0, 0.0],
+                    "operation": "join",
+                    "targets": [bname],
+                }),
+            )?;
+        }
+
+        // 3) 径向贯穿销孔（ØD）
+        let hole_y0 = y_lug_start - dims.ring_thk_mm - 10.0;
+        let hole_h = (y_lug_outer + dims.ring_thk_mm + 10.0) - hole_y0;
+        cmd(
+            "solid.cylinder",
+            json!({
+                "radius": dims.hole_dia_mm * 0.5,
+                "height": hole_h,
+                "base": [x_hole, hole_y0, 0.0],
+                "axis": [0.0, 1.0, 0.0],
+                "operation": "cut",
+                "targets": [bname],
+            }),
+        )?;
+
+        // 4) 弧形贴壁垫板（图号 1：周向弧宽 H_SP × 轴向长 L_SP × 厚 S1）
+        extrude_curved_pad(
+            &format!("Sk_SpPad_{comp_id}"),
+            r_out - 1.5,
+            r_pad_out,
+            dims.pad_height_mm * 0.5,
+            0.0,
+            x_pad_start,
+            dims.pad_width_mm,
+            bname,
+        )?;
+
+        // 5) 垫板底部 Ø10 通气孔（位于倒 U 槽底端下方，仅贯通垫板不伤吊耳板）
+        let vent_x = x_pad_start + (dims.pad_bottom_margin_mm * 0.5).max(7.5);
+        cmd(
+            "solid.cylinder",
+            json!({
+                "radius": 5.0,
+                "height": dims.pad_thk_mm + 8.0,
+                "base": [vent_x, r_out - 3.0, 0.0],
+                "axis": [0.0, 1.0, 0.0],
+                "operation": "cut",
+                "targets": [bname],
+            }),
+        )?;
+    }
+
+    let rot_x = (-angle_deg).rem_euclid(360.0);
+    if rot_x > 1e-6 && (360.0 - rot_x) > 1e-6 {
+        cmd(
+            "solid.move",
+            json!({
+                "bodies": [bname],
+                "origin": [0.0, 0.0, 0.0],
+                "axis": [1.0, 0.0, 0.0],
+                "angle": -angle_deg,
             }),
         )?;
     }
@@ -218,8 +451,10 @@ pub(super) fn build_lifting_lug(
         control::progress(0.2, &format!("创建吊耳 {id}：{style}-{load_t:.1}t"));
         let (comp_id, cname, bname) = create_component(&format!("LUG_{style}_{load_t:.0}T"))?;
 
-        // 耳板主体：封头顶点 TPB 沿轴线伸出；筒体 SP / HP / TPB 先在 0°（XY 平面）按轴向-径向立置，
-        // 使吊装板内受力，销孔沿切向贯穿，贴壁垫板紧贴壳体外壁，再整体旋转至目标方位角。
+        // 耳板主体：
+        // - SP（图 9.0.1）：平贴筒壁垫板、沿轴向探出，含倒 U 焊缝槽 + 双面系绳环板 + 径向销孔；
+        // - 封头顶 TPB（图 7.0.1）：贴封头顶点矩形垫板 + β=20° 外扩正梯形立板；
+        // - 筒体 HP / TPB（图 8.0.1）：轴向-径向立置 β=20° 外扩正梯形 + 贴壁弧形垫板 + 切向销孔。
         if ctx.is_head && style == "TPB" {
             let sign = if ctx.parent.direction.eq_ignore_ascii_case("-X") {
                 -1.0
@@ -227,6 +462,8 @@ pub(super) fn build_lifting_lug(
                 1.0
             };
             create_tpb_head_lug(comp_id, &bname, x_abs, sign, &dims, preview)?;
+        } else if style == "SP" {
+            build_sp_side_lug(comp_id, &bname, x_abs, r_out, input.angle_deg, &dims, preview)?;
         } else {
             let pad_thk = dims.pad_thk_mm;
             let r_pad_out = r_out + pad_thk;
@@ -236,20 +473,20 @@ pub(super) fn build_lifting_lug(
                 (arc_chord_r(r_pad_out, dims.thickness_mm * 0.5) - 2.0).max(r_out + 1.0)
             };
             let y_hole = r_out + dims.hole_center_mm;
-            extrude_axial_lug_profile(
+            let actual_bottom_w = extrude_axial_lug_profile(
                 &format!("Sk_Lug_{comp_id}"),
                 x_abs,
                 y_base,
                 y_hole,
                 dims.width_mm / 2.0,
-                dims.bottom_width_mm / 2.0,
+                dims.taper_angle_deg,
                 dims.thickness_mm,
                 &bname,
             )?;
 
             if !preview {
-                // 统一使用贴壁弧形垫板，贴合在壳体外壁 r_out 处。
-                let pad_x_len = dims.pad_width_mm.max(dims.bottom_width_mm + 20.0);
+                // 弧形贴壁垫板：确保完整包住 β=20° 展开的耳板底边（每侧留足 12 mm 焊脚裕量）
+                let pad_x_len = dims.pad_width_mm.max(actual_bottom_w + 24.0);
                 let pad_arc_w = dims.pad_height_mm.max(dims.thickness_mm * 3.0);
                 extrude_curved_pad(
                     &format!("Sk_LugPad_{comp_id}"),
@@ -261,6 +498,21 @@ pub(super) fn build_lifting_lug(
                     pad_x_len,
                     &bname,
                 )?;
+                // 垫板侧边 Ø10 通气孔（距边 15 mm，避开耳板厚度区间）
+                let z_vent = pad_arc_w * 0.5 - 15.0;
+                if z_vent > dims.thickness_mm * 0.5 + 8.0 {
+                    cmd(
+                        "solid.cylinder",
+                        json!({
+                            "radius": 5.0,
+                            "height": pad_thk + 8.0,
+                            "base": [x_abs, r_out - 3.0, z_vent],
+                            "axis": [0.0, 1.0, 0.0],
+                            "operation": "cut",
+                            "targets": [bname],
+                        }),
+                    )?;
+                }
                 // 切吊装销孔：沿切向 +Z 贯穿耳板。
                 cmd(
                     "solid.cylinder",
