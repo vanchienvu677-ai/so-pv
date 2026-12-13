@@ -228,9 +228,14 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                         .and_then(|v| v.as_str())
                         .unwrap_or("HG/T 21518-2014");
                     let dn = att.params.get("dn").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                    let is_handhole = std_no.contains("21529")
+                    let is_handhole = std_no.contains("21528")
+                        || std_no.contains("21529")
                         || std_no.contains("21530")
                         || std_no.contains("21531")
+                        || std_no.contains("21532")
+                        || std_no.contains("21533")
+                        || std_no.contains("21534")
+                        || std_no.contains("21535")
                         || dn <= 260.0;
                     let part_cn = if is_handhole { "手孔" } else { "人孔" };
                     let neck_cn = if is_handhole { "短节" } else { "筒节" };
@@ -275,12 +280,26 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                         .get("flange_type")
                         .and_then(|v| v.as_str())
                         .unwrap_or_else(|| {
-                            if std_no.contains("21516")
+                            if std_no.contains("21515")
+                                || std_no.contains("21516")
+                                || std_no.contains("21519")
+                                || std_no.contains("21522")
+                                || std_no.contains("21525")
+                                || std_no.contains("21526")
+                                || std_no.contains("21527")
+                                || std_no.contains("21528")
                                 || std_no.contains("21529")
+                                || std_no.contains("21533")
+                                || std_no.contains("21534")
+                                || std_no.contains("21535")
                                 || std_no.contains("47021")
                             {
                                 "PL"
-                            } else if std_no.contains("21523") || std_no.contains("21530") {
+                            } else if std_no.contains("21517")
+                                || std_no.contains("21520")
+                                || std_no.contains("21523")
+                                || std_no.contains("21530")
+                            {
                                 "SO"
                             } else {
                                 "WN"
@@ -309,7 +328,7 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                         .get("bolt_count")
                         .and_then(|v| v.as_f64())
                         .unwrap_or(md.bolt_count as f64)
-                        .max(1.0) as u32;
+                        .max(0.0) as u32;
                     let bolt_dia = att
                         .params
                         .get("bolt_dia_mm")
@@ -395,27 +414,45 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                         });
                         next_no += 1;
 
-                        let bd_m = bolt_dia * 1e-3;
-                        let bl_m = bolt_len * 1e-3;
-                        let stud_kg = PI * (bd_m * 0.5).powi(2) * bl_m * 7850.0;
-                        let per_set_kg = round2(stud_kg + 2.0 * hex_nut_mass_kg(bolt_dia));
-                        let bolts_kg = round2(per_set_kg * bolt_count as f64);
-                        rows.push(BomRow {
-                            item_no: next_no,
-                            id: format!("{}_bolts", att.id),
-                            category: "紧固件".into(),
-                            name: format!("{part_cn} {tag} 紧固件"),
-                            spec: format!(
-                                "{bolt_count}×M{bolt_dia:.0}×{bolt_len:.0}（双头螺柱配螺母）"
-                            ),
-                            standard: format!("{std_no} 配套"),
-                            material: "35CrMoA / 30CrMoA".into(),
-                            qty: bolt_count,
-                            unit_mass_kg: per_set_kg,
-                            total_mass_kg: bolts_kg,
-                            blank_note: String::new(),
-                        });
-                        next_no += 1;
+                        if bolt_count > 0 && bolt_dia > 0.0 {
+                            let bd_m = bolt_dia * 1e-3;
+                            let bl_m = bolt_len * 1e-3;
+                            let stud_kg = PI * (bd_m * 0.5).powi(2) * bl_m * 7850.0;
+                            let per_set_kg = round2(stud_kg + 2.0 * hex_nut_mass_kg(bolt_dia));
+                            let bolts_kg = round2(per_set_kg * bolt_count as f64);
+                            rows.push(BomRow {
+                                item_no: next_no,
+                                id: format!("{}_bolts", att.id),
+                                category: "紧固件".into(),
+                                name: format!("{part_cn} {tag} 紧固件"),
+                                spec: format!(
+                                    "{bolt_count}×M{bolt_dia:.0}×{bolt_len:.0}（双头螺柱/活节螺栓配螺母）"
+                                ),
+                                standard: format!("{std_no} 配套"),
+                                material: "35CrMoA / 30CrMoA".into(),
+                                qty: bolt_count,
+                                unit_mass_kg: per_set_kg,
+                                total_mass_kg: bolts_kg,
+                                blank_note: String::new(),
+                            });
+                            next_no += 1;
+                        } else {
+                            let clamp_kg = if is_handhole { 3.5 } else { 8.5 };
+                            rows.push(BomRow {
+                                item_no: next_no,
+                                id: format!("{}_clamp", att.id),
+                                category: "紧固件".into(),
+                                name: format!("{part_cn} {tag} 旋柄快开压紧机构"),
+                                spec: format!("DN{dn:.0} 横梁+压紧丝杠+旋柄"),
+                                standard: format!("{std_no} 配套"),
+                                material: "Q235B / 45# 钢".into(),
+                                qty: 1,
+                                unit_mass_kg: clamp_kg,
+                                total_mass_kg: clamp_kg,
+                                blank_note: String::new(),
+                            });
+                            next_no += 1;
+                        }
                     }
                 }
                 "nozzle_manhole" => {
@@ -587,7 +624,9 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                                     )
                                 }
                             } else if !is_class && pn_num >= 100 {
-                                if let Some(kp) = catalog::hgt20611_kammprofile_gasket(dn) {
+                                if let Some(kp) =
+                                    catalog::hgt20611_kammprofile_gasket_for_pn(dn, pn_num)
+                                {
                                     (
                                         format!("{tag} 金属齿形组合垫"),
                                         format!(
@@ -1396,6 +1435,18 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                                 att.params.get("pn_bar").and_then(|v| v.as_i64()).unwrap_or(16)
                             ),
                         ),
+                        "rupture_disc" => (
+                            "爆破片安全装置".to_string(),
+                            format!(
+                                "DN{:.0} PN{} H={:.0}",
+                                att.params.get("dn").and_then(|v| v.as_f64()).unwrap_or(80.0),
+                                att.params.get("pn_bar").and_then(|v| v.as_i64()).unwrap_or(16),
+                                att.params
+                                    .get("holder_height_mm")
+                                    .and_then(|v| v.as_f64())
+                                    .unwrap_or(54.0)
+                            ),
+                        ),
                         "breather_valve" => (
                             "呼吸阀".to_string(),
                             format!(
@@ -1408,6 +1459,29 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                             format!(
                                 "DN{:.0}",
                                 att.params.get("dn").and_then(|v| v.as_f64()).unwrap_or(100.0)
+                            ),
+                        ),
+                        "elbow" => (
+                            "90°对焊弯头".to_string(),
+                            format!(
+                                "90°E({}) DN{:.0} Φ{:.1}×{:.1} R={:.0}",
+                                att.params
+                                    .get("elbow_radius_kind")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("LR"),
+                                att.params.get("dn").and_then(|v| v.as_f64()).unwrap_or(100.0),
+                                att.params
+                                    .get("pipe_od_mm")
+                                    .and_then(|v| v.as_f64())
+                                    .unwrap_or(114.3),
+                                att.params
+                                    .get("wall_thickness_mm")
+                                    .and_then(|v| v.as_f64())
+                                    .unwrap_or(6.0),
+                                att.params
+                                    .get("bend_radius_mm")
+                                    .and_then(|v| v.as_f64())
+                                    .unwrap_or(152.0)
                             ),
                         ),
                         "platform" => (

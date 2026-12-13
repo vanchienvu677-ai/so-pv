@@ -38,12 +38,15 @@ pub(super) fn kind_label(kind: &str) -> &'static str {
         "tray_support_ring" => "塔板支承圈",
         "liquid_distributor" => "液体分布器",
         "liquid_collector" => "受液盘",
+        "lining" => "防腐衬里",
         "lifting_lug" => "吊耳",
         "nameplate" => "铭牌支架",
         "earthing_lug" => "接地板",
         "safety_valve" => "弹簧安全阀",
+        "rupture_disc" => "爆破片安全装置",
         "breather_valve" => "呼吸阀",
         "flame_arrestor" => "阻火器",
+        "elbow" => "90°对焊弯头",
         "platform" => "操作平台",
         "ladder" => "钢直梯",
         _ => "构件",
@@ -249,7 +252,18 @@ pub(super) fn spec_of(kind: &str, params: &serde_json::Map<String, serde_json::V
                 .unwrap_or("NB/T 47023-2012"),
             g("dn").unwrap_or(0.0)
         ),
-        "sight_glass" => format!("HG/T 21620-1986 DN{:.0}", g("dn").unwrap_or(80.0)),
+        "lining" => format!(
+            "{} δ{:.1} mm",
+            params
+                .get("lining_material")
+                .or_else(|| params.get("material"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("防腐衬里"),
+            g("lining_thickness_mm")
+                .or_else(|| g("thickness_mm"))
+                .unwrap_or(4.0)
+        ),
+        "sight_glass" => format!("NB/T 47017-2011 DN{:.0}", g("dn").unwrap_or(80.0)),
         "level_gauge" => format!(
             "L={:.0} DN{:.0}",
             g("center_distance_mm").unwrap_or(800.0),
@@ -261,8 +275,22 @@ pub(super) fn spec_of(kind: &str, params: &serde_json::Map<String, serde_json::V
             g("dn").unwrap_or(50.0),
             g("outlet_dn_mm").unwrap_or(80.0)
         ),
+        "rupture_disc" => format!(
+            "GB/T 567.1-2012 DN{:.0} PN{}",
+            g("dn").unwrap_or(80.0),
+            params.get("pn_bar").and_then(|v| v.as_i64()).unwrap_or(16)
+        ),
         "breather_valve" => format!("SY/T 0511.1-2010 DN{:.0}", g("dn").unwrap_or(100.0)),
         "flame_arrestor" => format!("GB/T 13347-2010 DN{:.0}", g("dn").unwrap_or(100.0)),
+        "elbow" => format!(
+            "GB/T 12459-2025 {} DN{:.0} R={:.0}",
+            params
+                .get("elbow_radius_kind")
+                .and_then(|v| v.as_str())
+                .unwrap_or("LR"),
+            g("dn").unwrap_or(100.0),
+            g("bend_radius_mm").unwrap_or(152.0)
+        ),
         "platform" => format!(
             "GB 4053.3-2025 W={:.0} {:.0}° ({:.2}m²)",
             g("platform_width_mm").unwrap_or(800.0),
@@ -354,6 +382,9 @@ pub(super) fn main_status(c: &MainComponent, live: Option<&HashSet<String>>) -> 
             return "模型已删";
         }
     }
+    if c.params.get("dirty").and_then(|v| v.as_bool()) == Some(true) {
+        return "待同步";
+    }
     "主构件"
 }
 
@@ -368,6 +399,12 @@ pub(super) fn attach_status(
                 return "模型已删";
             }
         }
+    }
+    if t.params.get("opening").and_then(|v| v.as_str()) == Some("pending") {
+        return "开孔待补";
+    }
+    if t.params.get("dirty").and_then(|v| v.as_bool()) == Some(true) {
+        return "待同步";
     }
     match t.parent_id.as_deref() {
         None => "整机级",
@@ -514,6 +551,7 @@ pub(super) fn project(
                 .unwrap_or(0.0);
                 let open = match t.params.get("opening").and_then(|v| v.as_str()) {
                     Some("cut") => "已开孔",
+                    Some("pending") => "开孔待补",
                     _ => "贴合未开孔",
                 };
                 data.push(text(format!("/nozzles/{nozzle_row}/id"), t.id.clone()));
@@ -598,13 +636,13 @@ pub(super) fn project(
         )
     };
 
-    push_receipts(doc, issue_count, live.is_some(), &metrics, &mut data);
+    let receipt_badge = push_receipts(doc, issue_count, live.is_some(), &metrics, &mut data);
 
     let next_hint = next_step_hint(doc);
     data.push(text(
         "/status/message".into(),
         format!(
-            "{} · {}{cat_note} · 总长 {:.0}mm · {:.2}m³ · {:.1}kg{measure_note} · {issue_note}{unmanaged_note} · {next_hint}",
+            "{receipt_badge} · {} · {}{cat_note} · 总长 {:.0}mm · {:.2}m³ · {:.1}kg{measure_note} · {issue_note}{unmanaged_note} · {next_hint}",
             doc.tech_spec.vessel_name,
             doc.tech_spec.design_code,
             metrics.total_length_mm,
@@ -615,14 +653,14 @@ pub(super) fn project(
     data
 }
 
-/// 借鉴 vcad Fail-Closed Receipt 机制：每次面板投影自动实时重验 4 项工程校核凭证。
+/// 借鉴 vcad Fail-Closed Receipt 机制：每次面板投影自动实时重验 5 项工程校核凭证。
 fn push_receipts(
     doc: &Document,
     issue_count: usize,
     geometry_checked: bool,
     metrics: &EngineeringMetrics,
     data: &mut Vec<Datum>,
-) {
+) -> String {
     let mut rows: Vec<(&str, &str, String, String)> = Vec::with_capacity(4);
 
     // 1) 几何与串联拓扑
@@ -830,11 +868,26 @@ fn push_receipts(
         }
     }
 
+    let total = rows.len();
+    let mut err_n = 0usize;
+    let mut warn_n = 0usize;
     for (idx, (rid, item, status, detail)) in rows.into_iter().enumerate() {
+        if status.starts_with('❌') {
+            err_n += 1;
+        } else if status.starts_with('⚠') {
+            warn_n += 1;
+        }
         data.push(text(format!("/receipts/{idx}/id"), rid));
         data.push(text(format!("/receipts/{idx}/item"), item));
         data.push(text(format!("/receipts/{idx}/status"), status));
         data.push(text(format!("/receipts/{idx}/detail"), detail));
+    }
+    if err_n > 0 {
+        format!("校核 ❌{err_n}违背/{warn_n}告警")
+    } else if warn_n > 0 {
+        format!("校核 ⚠️{warn_n}项待核")
+    } else {
+        format!("校核 ✅{total}/{total}")
     }
 }
 

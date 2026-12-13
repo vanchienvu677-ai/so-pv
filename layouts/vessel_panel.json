@@ -24,9 +24,14 @@
             "icon": "icons/pv-tech-spec.svg"
           },
           {
-            "label": "编辑选中",
+            "label": "编辑",
             "entry": "pv-inspect",
             "icon": "icons/pv-edit.svg"
+          },
+          {
+            "label": "删除",
+            "entry": "pv-delete",
+            "icon": "icons/pv-delete.svg"
           },
           {
             "label": "重排",
@@ -47,6 +52,11 @@
             "label": "干涉",
             "entry": "pv-check-interference",
             "icon": "icons/pv-interference.svg"
+          },
+          {
+            "label": "导出",
+            "entry": "pv-export",
+            "icon": "icons/pv-export.svg"
           }
         ]
       }
@@ -215,7 +225,7 @@
             },
             {
               "key": "axial",
-              "label": "X 坐标",
+              "label": "轴向坐标 (X/Z)",
               "unit": "length"
             },
             {
@@ -386,7 +396,7 @@
     },
     {
       "widget": {
-        "text": "校核凭证（Fail-Closed Receipt · 每次建模自动重验）"
+        "text": "校核凭证（Fail-Closed Receipt · 点击行直达对应检查或特性表）"
       }
     },
     {
@@ -411,8 +421,8 @@
               "unit": null
             }
           ],
-          "select": "none",
-          "on_select": null,
+          "select": "single",
+          "on_select": "pv-inspect",
           "on_edit": null
         }
       }

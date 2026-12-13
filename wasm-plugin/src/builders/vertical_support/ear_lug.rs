@@ -1,7 +1,7 @@
 //! 耳式支座建造器（NB/T 47065.3-2018 A1~A8 / B1~B8 / C1~C8）。
 
 use super::helpers::{
-    cut_pad_vent_hole, extrude_arc_pad, extrude_radial_trapezoid_web, radial_box_yz,
+    arc_chord_r, cut_pad_vent_hole, extrude_arc_pad, extrude_radial_trapezoid_web, radial_box_yz,
 };
 use super::VerticalSupportCtx;
 use crate::catalog;
@@ -45,7 +45,12 @@ pub(super) fn build_ear_lug(
     let r_pad_out = r_out + dims.pad_thk_mm;
     // l2（web_depth_mm）为垫板外表面起算总外伸长；底板（b1=base_depth_mm）靠外端布置，自动保留 B/C 型保温隔热悬臂间隙 (l2 - b1)。
     let r_tip = r_pad_out + dims.web_depth_mm.max(dims.base_depth_mm);
-    let r_base_in = (r_tip - dims.base_depth_mm).max(r_pad_out - 2.0);
+    let r_base_chord_in = arc_chord_r(r_pad_out, hw) - 3.0;
+    let r_base_in = if dims.web_depth_mm <= dims.base_depth_mm + 1e-6 {
+        r_base_chord_in
+    } else {
+        (r_tip - dims.base_depth_mm).max(r_base_chord_in)
+    };
     // 1) 底板（l1 × b1 × δ1）
     radial_box_yz(
         &format!("Sk_EarBase_{comp_id}_0"),
@@ -94,12 +99,13 @@ pub(super) fn build_ear_lug(
         } else {
             (r_pad_out + dims.cover_e_mm + dims.base_depth_mm * 0.45).min(r_tip - 15.0)
         };
+        let r_web_in = arc_chord_r(r_pad_out, web_offset + dims.web_thk_mm * 0.5) - 3.0;
         for (side_idx, s_center) in [-web_offset, web_offset].iter().enumerate() {
             extrude_radial_trapezoid_web(
                 &format!("Sk_EarWeb_{comp_id}_0_{side_idx}"),
                 ang,
                 *s_center,
-                r_pad_out - 2.0,
+                r_web_in,
                 r_tip,
                 r_web_top,
                 web_x_bot,

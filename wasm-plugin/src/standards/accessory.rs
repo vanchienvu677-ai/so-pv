@@ -1,4 +1,4 @@
-//! 吊耳、视镜与安全附件标准（HG/T 21574-2018 / NB/T 47017-2011 / GB 4053-2025）。
+//! 吊耳、视镜与安全附件标准（HG/T 21574-2018 / NB/T 47017-2011 / GB 4053.1/.3-2009，2025 版将于 2027-01-01 实施）。
 
 pub use crate::standards::data::fittings_safety_data::{
     elbow_bend_radius_mm, find_breather_arrestor, find_elbow, find_rupture_disc, find_safety_valve,
@@ -40,7 +40,7 @@ pub fn lifting_lug_dims_for(style: &str, load_ton: f64) -> LiftingLugDims {
             width_mm: r.4 * 2.0,
             bottom_width_mm: r.4 * 2.0,
             height_mm: r.3 + r.4,
-            hole_center_mm: r.6,
+            hole_center_mm: r.3,
             thickness_mm: r.1,
             hole_dia_mm: r.2,
             pad_width_mm: r.5,
@@ -65,7 +65,7 @@ pub fn lifting_lug_dims_for(style: &str, load_ton: f64) -> LiftingLugDims {
             width_mm: r.4 * 2.0,
             bottom_width_mm: r.4 * 2.0,
             height_mm: r.3 + r.4,
-            hole_center_mm: r.6,
+            hole_center_mm: r.3,
             thickness_mm: r.1,
             hole_dia_mm: r.2,
             pad_width_mm: r.5,
@@ -98,8 +98,8 @@ pub fn lifting_lug_dims_for(style: &str, load_ton: f64) -> LiftingLugDims {
     LiftingLugDims {
         width_mm: r.3,
         bottom_width_mm: r.6,
-        height_mm: r.5 + r.3 * 0.5,
-        hole_center_mm: r.5,
+        height_mm: r.4 + r.3 * 0.5,
+        hole_center_mm: r.4,
         thickness_mm: r.1,
         hole_dia_mm: r.2,
         pad_width_mm: r.7,
@@ -120,15 +120,17 @@ pub struct SightGlassDims {
     pub bolt_count: u32,
 }
 
-pub fn sight_glass_dims(dn: f64) -> SightGlassDims {
+/// 按 NB/T 47017-2011 表 4 严格查表（未涵盖的 DN 返回 `None`，不静默回退）。
+pub fn sight_glass_dims_checked(dn: f64) -> Option<SightGlassDims> {
     // (dn, D, K, G_neck_od, X_total, n_bolts, h1+h2_cover)
+    // 注：DN200 按 NB/T 47017-2011 表 4 PN0.6 取 h1=20, h2=36 → 56 mm（PN1.0 为 h1=35, h2=36 → 71 mm）
     const TABLE: &[(f64, f64, f64, f64, f64, u32, f64)] = &[
         (50.0, 115.0, 85.0, 80.0, 175.0, 4, 41.0),
         (80.0, 165.0, 125.0, 110.0, 203.0, 4, 46.0),
         (100.0, 200.0, 160.0, 135.0, 259.0, 8, 50.0),
         (125.0, 220.0, 180.0, 160.0, 312.0, 8, 52.0),
         (150.0, 250.0, 210.0, 185.0, 312.0, 8, 55.0),
-        (200.0, 315.0, 270.0, 240.0, 363.0, 8, 55.0),
+        (200.0, 315.0, 270.0, 240.0, 363.0, 8, 56.0),
     ];
     TABLE
         .iter()
@@ -141,13 +143,16 @@ pub fn sight_glass_dims(dn: f64) -> SightGlassDims {
             total_height_mm: r.4,
             bolt_count: r.5,
         })
-        .unwrap_or(SightGlassDims {
-            od_mm: 165.0,
-            bolt_circle_mm: 125.0,
-            pipe_od_mm: 110.0,
-            neck_height_mm: 157.0,
-            total_height_mm: 203.0,
-            bolt_count: 4,
-        })
+}
+
+pub fn sight_glass_dims(dn: f64) -> SightGlassDims {
+    sight_glass_dims_checked(dn).unwrap_or(SightGlassDims {
+        od_mm: 165.0,
+        bolt_circle_mm: 125.0,
+        pipe_od_mm: 110.0,
+        neck_height_mm: 157.0,
+        total_height_mm: 203.0,
+        bolt_count: 4,
+    })
 }
 

@@ -678,7 +678,7 @@ pub fn attachment_mass_kg(att: &Attachment) -> f64 {
                 .unwrap_or(5.0);
             (PI * (d * 0.5).powi(2) + PI * d * h) * t_p * 1e-9 * rho
         }
-        "safety_valve" | "breather_valve" | "flame_arrestor" | "platform" | "ladder" | "lining" => {
+        "safety_valve" | "rupture_disc" | "breather_valve" | "flame_arrestor" | "elbow" | "platform" | "ladder" | "lining" => {
             att.params
                 .get("mass_kg")
                 .and_then(|v| v.as_f64())
@@ -731,5 +731,31 @@ mod tests {
             extra: Map::new(),
         };
         assert_eq!(attachment_mass_kg(&ring), 821.0);
+
+        let rd = Attachment {
+            id: "rupture_disc_1".into(),
+            kind: "rupture_disc".into(),
+            parent_id: Some("shell_1".into()),
+            component: None,
+            params: json!({ "dn": 100, "pn_bar": 16, "mass_kg": 11.2 })
+                .as_object()
+                .cloned()
+                .unwrap(),
+            extra: Map::new(),
+        };
+        assert_eq!(attachment_mass_kg(&rd), 11.2);
+
+        let eb = Attachment {
+            id: "elbow_1".into(),
+            kind: "elbow".into(),
+            parent_id: Some("shell_1".into()),
+            component: None,
+            params: json!({ "dn": 100, "elbow_radius_kind": "LR", "mass_kg": 3.83 })
+                .as_object()
+                .cloned()
+                .unwrap(),
+            extra: Map::new(),
+        };
+        assert_eq!(attachment_mass_kg(&eb), 3.83);
     }
 }

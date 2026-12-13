@@ -1,0 +1,25 @@
+{
+  "entry": "insert-accessory",
+  "description": "在夹具筒节 shell_1 上插入 DN100 长半径(LR 1.5D) 90° 对焊弯头（GB/T 12459-2017 解析圆环回转建模）",
+  "design": "base_shell.sc",
+  "params": {
+    "parent_id": "shell_1",
+    "accessory_type": "elbow",
+    "dn": 100,
+    "elbow_radius_kind": "LR",
+    "pipe_series": "A",
+    "angle_deg": 0,
+    "axial_pos_mm": 1300,
+    "if_revision": 1
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "kind": "elbow",
+        "parent_id": "shell_1",
+        "x_mm": 1300
+      }
+    }
+  }
+}

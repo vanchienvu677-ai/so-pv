@@ -1,6 +1,6 @@
 //! 腿式支座建造器（NB/T 47065.2-2018 AN/A 角钢、BN/B 钢管、CN/C H型钢）。
 
-use super::helpers::{extrude_arc_pad, extrude_radial_rib, radial_box_yz};
+use super::helpers::{arc_chord_r, extrude_arc_pad, extrude_radial_rib, radial_box_yz};
 use super::VerticalSupportCtx;
 use crate::catalog;
 use crate::craft::plugin::control;
@@ -67,7 +67,14 @@ pub(super) fn build_leg(
     // 精细化单根种子支腿（含角钢/H型钢/钢管截面 + 底板 + 顶盖 + 弧形垫板 + 4 块三角筋板 + 地脚孔）+ solid.pattern.circular 环形阵列（186次→~26次）
     let ang = start_ang.rem_euclid(360.0);
     let d = radial_dir(ang);
-    let r_leg = r_out + leg_od * 0.5 + 2.0;
+    // 接触圆半径：带弧形垫板型（A/B/C）落在垫板外圆，无垫板型（AN/BN/CN）落在筒体外圆；
+    // 角钢/H 型钢按最外侧翼缘 s = ±leg_od/2 的弦高内缩贴合，钢管内插 2 mm，消除无垫板支腿整体悬空。
+    let r_contact = if with_pad { r_out + t_shell } else { r_out };
+    let r_leg = if leg_type.starts_with('A') || leg_type.starts_with('C') {
+        arc_chord_r(r_contact, leg_od * 0.5) - 2.0 + leg_od * 0.5
+    } else {
+        r_contact + leg_od * 0.5 - 2.0
+    };
     if leg_type.starts_with('A') {
         let w = leg_od;
         let tw = std_leg.pipe_wall_mm.max(5.0);

@@ -5,8 +5,9 @@
 
 use crate::catalog;
 use crate::core::cad_ops::{
-    add_radial_gusset_ring, add_stud_hex_nuts_ring, annular_ring_op, apply_pipe_flange_facing,
-    create_component, cut_bolt_circle_pattern, hex_nut_dims_mm, washer_dims_mm,
+    add_radial_gusset_ring, add_stud_hex_nuts_ring, annular_ring_op, append_sub_bodies,
+    apply_pipe_flange_facing, clear_radius_inside_bolt_circle, create_component,
+    cut_bolt_circle_pattern, hex_nut_dims_mm, washer_dims_mm,
 };
 use crate::core::pipeline::radial_dir;
 use crate::craft::plugin::control;
@@ -399,6 +400,7 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
             }),
         )?;
     }
+    let mut fastener_bodies: Vec<String> = Vec::new();
     if !preview {
         if forged_spec.is_none() {
             cmd(
@@ -678,7 +680,7 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
                     .map(|(_, l)| l.max(min_stud_len))
                     .unwrap_or(min_stud_len);
                 let stud_z0 = neck_len - (stud_len - (bl_z0 + bl_thk - neck_len)) * 0.5;
-                add_stud_hex_nuts_ring(
+                fastener_bodies = add_stud_hex_nuts_ring(
                     &body,
                     "blst",
                     start,
@@ -698,14 +700,16 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
         }
 
         if with_gusset {
-            // 4 块径向均布直角三角形焊接加强筋板（替代旧圆柱，径向外伸避开法兰螺栓孔）
+            // 4 块径向均布直角三角形焊接加强筋板（扣除六角螺母外接圆与 12 mm 扳手操作净距，绝不碰螺母）
             let gus_h = (projection * 0.45).clamp(45.0, 120.0);
             let max_r_span = if with_flange {
-                ((flg.bolt_circle_mm - flg.bolt_hole_mm - od) * 0.42).max(20.0)
+                let est_bolt_dia = (flg.bolt_hole_mm - 2.0).max(10.0);
+                (clear_radius_inside_bolt_circle(flg.bolt_circle_mm, est_bolt_dia, 12.0) - od * 0.5)
+                    .max(16.0)
             } else {
                 projection * 0.28
             };
-            let gus_r_span = max_r_span.clamp(20.0, 75.0);
+            let gus_r_span = max_r_span.clamp(16.0, 75.0);
             let gus_t = wall.clamp(6.0, 14.0);
             add_radial_gusset_ring(
                 &body,
@@ -722,9 +726,11 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
             )?;
         }
 
+        let mut all_bodies = vec![body.clone()];
+        all_bodies.extend(fastener_bodies.iter().cloned());
         cmd(
             "material.assign",
-            json!({ "bodies": [body], "material": host_material }),
+            json!({ "bodies": all_bodies, "material": host_material }),
         )?;
     }
 
@@ -770,6 +776,7 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
     params.insert("inner_protrusion_mm".into(), json!(inner));
     params.insert("material".into(), json!(grade));
     params.insert("body".into(), json!(body));
+    append_sub_bodies(&mut params, fastener_bodies);
     params.insert("component_name".into(), json!(comp_name));
     params.insert("abs_x_mm".into(), json!(x_abs));
     let opening_state = if cut_opening && !preview && parent_body.is_some() {

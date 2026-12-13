@@ -348,6 +348,7 @@ pub fn run(params: &Value) -> Result<Value, PluginError> {
     let mut failed = 0usize;
     let mut skipped = 0usize;
     let mut budget_exhausted = false;
+    let mut inserted_comps: Vec<String> = Vec::new();
     let total_rows = parsed.len().max(1) as f32;
     let mut results = Vec::with_capacity(parsed.len());
 
@@ -413,6 +414,13 @@ pub fn run(params: &Value) -> Result<Value, PluginError> {
                 match try_with_rollback(|| insert_nozzle(&req))? {
                     Ok(reply) => {
                         inserted += 1;
+                        if let Some(cname) = reply
+                            .get("component")
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.is_empty())
+                        {
+                            inserted_comps.push(cname.to_string());
+                        }
                         results.push(json!({
                             "line": row.line,
                             "tag": row.tag,
@@ -430,6 +438,22 @@ pub fn run(params: &Value) -> Result<Value, PluginError> {
                             "error": format!("{e:?}"),
                         }));
                     }
+                }
+            }
+        }
+    }
+
+    // 立式容器/塔器批量导入的管口同步绕 Y 轴旋转至 +Z 轴并补写 abs_z_mm / elevation_mm 元数据。
+    if !inserted_comps.is_empty() {
+        if let Ok(mut doc) = store::open(None) {
+            let is_vert = doc
+                .assembly()
+                .map(|a| a.orientation.eq_ignore_ascii_case("vertical"))
+                .unwrap_or(false);
+            if is_vert {
+                crate::reconcile::rotate_components_to_vertical(&inserted_comps, None)?;
+                if crate::reconcile::sync_vertical_z_metadata(&mut doc) {
+                    store::save(&mut doc)?;
                 }
             }
         }
@@ -471,8 +495,10 @@ N2,150,90°,2000,300,PN25
 BAD,9999,0,1500,200,PN16
 N3,50,180,3000,,
 ";
-        let mut d = BatchDefaults::default();
-        d.parent_id = "shell_1".into();
+        let d = BatchDefaults {
+            parent_id: "shell_1".into(),
+            ..Default::default()
+        };
         let rows = parse_csv_nozzles(csv, &d);
         assert_eq!(rows.len(), 4);
         assert!(rows[0].is_ok());

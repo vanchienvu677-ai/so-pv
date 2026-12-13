@@ -1,7 +1,7 @@
 //! 通用必配标准附件 —— `insert-accessory`（Phase 3 拆分子模块）：
 //! - `lifting_lug`：吊耳（HG/T 21574-2018 SP/HP/TPB/AX）
 //! - `instrument`：铭牌及支架（TSG 21-2016）、带颈视镜（NB/T 47017-2011）、液位计（HG/T 21588~21590/21584）、接地板（HG/T 20675-1990）
-//! - `safety`：弹簧安全阀（GB/T 12243-2021）、呼吸阀（SY/T 0511.1-2010）、阻火器（GB/T 13347-2010）
+//! - `safety`：弹簧安全阀（GB/T 12243-2021）、爆破片安全装置（GB/T 567.1-2012）、呼吸阀（SY/T 0511.1-2010）、阻火器（GB/T 13347-2010）、钢制 90° 对焊弯头（GB/T 12459-2025）
 //! - `platform_ladder`：操作平台（GB 4053.3-2025）、钢直梯（GB 4053.1-2025）
 
 mod helpers;
@@ -45,6 +45,12 @@ pub(super) struct AccessoryInput {
     #[serde(default)]
     pub pn_bar: Option<u32>,
     #[serde(default)]
+    pub elbow_radius_kind: Option<String>,
+    #[serde(default)]
+    pub pipe_series: Option<String>,
+    #[serde(default)]
+    pub wall_thickness_mm: Option<f64>,
+    #[serde(default)]
     pub platform_width_mm: Option<f64>,
     #[serde(default)]
     pub platform_arc_deg: Option<f64>,
@@ -86,14 +92,16 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             | "sight_glass"
             | "level_gauge"
             | "safety_valve"
+            | "rupture_disc"
             | "breather_valve"
             | "flame_arrestor"
+            | "elbow"
             | "platform"
             | "ladder"
     ) {
         return Err(invalid(
             "accessory_type",
-            "附件类型仅支持 lifting_lug / nameplate / earthing_lug / sight_glass / level_gauge / safety_valve / breather_valve / flame_arrestor / platform / ladder",
+            "附件类型仅支持 lifting_lug / nameplate / earthing_lug / sight_glass / level_gauge / safety_valve / rupture_disc / breather_valve / flame_arrestor / elbow / platform / ladder",
         ));
     }
     if !(0.0..360.0).contains(&input.angle_deg) {
@@ -226,18 +234,28 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         "level_gauge" => instrument::build_level_gauge(&ctx, &mut params)?,
         "earthing_lug" => instrument::build_earthing_lug(&ctx, &mut params)?,
         "safety_valve" => safety::build_safety_valve(&ctx, &mut params)?,
+        "rupture_disc" => safety::build_rupture_disc(&ctx, &mut params)?,
         "breather_valve" | "flame_arrestor" => {
             safety::build_breather_or_arrestor(&ctx, &mut params)?
         }
+        "elbow" => safety::build_elbow(&ctx, &mut params)?,
         "platform" => platform_ladder::build_platform(&ctx, &mut params)?,
         "ladder" => platform_ladder::build_ladder(&ctx, &mut params)?,
         _ => unreachable!(),
     };
 
     if !preview {
+        let mut all_bodies = vec![body.clone()];
+        if let Some(arr) = params.get("sub_bodies").and_then(Value::as_array) {
+            for s in arr.iter().filter_map(Value::as_str) {
+                if !s.is_empty() && !all_bodies.iter().any(|b| b == s) {
+                    all_bodies.push(s.to_string());
+                }
+            }
+        }
         cmd(
             "material.assign",
-            json!({ "bodies": [body], "material": host_material }),
+            json!({ "bodies": all_bodies, "material": host_material }),
         )?;
     }
 

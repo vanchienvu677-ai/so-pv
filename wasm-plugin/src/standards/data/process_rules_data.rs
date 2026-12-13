@@ -25,15 +25,37 @@ pub fn gb150_pwht_rule(material: &str) -> PwhtRule {
         || m.contains("316")
         || m.contains("321")
         || m.contains("310")
+        || m.contains("347")
         || m.contains("S304")
         || m.contains("S316")
+        || m.contains("S347")
+        || m.contains("S31254")
+        || m.contains("254SMO")
         || m.contains("06CR19NI10")
         || m.contains("022CR17NI12MO2")
         || m.contains("2205")
         || m.contains("S22053")
+        || m.contains("2507")
         || m.contains("S25073")
+        || m.contains("N08904")
         || m.contains("904L")
         || m.contains("C276")
+        || m.contains("C-276")
+        || m.contains("N10276")
+        || m.contains("N06625")
+        || m.contains("N08825")
+        || m.contains("N04400")
+        || m.contains("TA1")
+        || m.contains("TA2")
+        || m.contains("TA9")
+        || m.contains("TA10")
+        || m.contains("R60702")
+        || m.contains("5083")
+        || m.contains("3003")
+        || m.contains("HSN70")
+        || m == "T2"
+        || m.contains("06NI9DR")
+        || m == "9NI"
     {
         return PwhtRule::AvoidOrProhibited;
     }
@@ -44,12 +66,17 @@ pub fn gb150_pwht_rule(material: &str) -> PwhtRule {
         return PwhtRule::RequiredByThickness(25.0);
     }
     if m.contains("Q235")
+        || m.contains("Q245")
         || m.contains("Q345")
+        || m.contains("Q355")
         || m.contains("16MND")
         || m.contains("16MNR")
+        || m == "16MN"
         || m.contains("20R")
         || m.contains("20G")
         || m.contains("20#")
+        || m == "20"
+        || m == "10"
     {
         return PwhtRule::RequiredByThickness(32.0);
     }
@@ -702,9 +729,15 @@ mod tests {
     fn pwht_skirt_chair_and_gb985_groove_anchors() {
         assert_eq!(gb150_pwht_required("Q345R", 34.0), Some(true));
         assert_eq!(gb150_pwht_required("Q345R", 32.0), Some(false));
+        assert_eq!(gb150_pwht_required("Q245R", 20.0), Some(false));
+        assert_eq!(gb150_pwht_required("Q245R", 36.0), Some(true));
+        assert_eq!(gb150_pwht_required("20", 34.0), Some(true));
         assert_eq!(gb150_pwht_required("15CrMoR", 8.0), Some(true));
         assert_eq!(gb150_pwht_required("S30408", 60.0), Some(false));
-        assert_eq!(gb150_pwht_required("Q245R", 20.0), None);
+        assert_eq!(gb150_pwht_required("C-276", 20.0), Some(false));
+        assert_eq!(gb150_pwht_required("N10276", 20.0), Some(false));
+        assert_eq!(gb150_pwht_required("S34778", 20.0), Some(false));
+        assert_eq!(gb150_pwht_required("UNKNOWN_STEEL", 20.0), None);
 
         let m36 = find_skirt_chair_dim("M36").unwrap();
         assert_eq!(m36.rib_clear_span_l3_mm, 85.0);

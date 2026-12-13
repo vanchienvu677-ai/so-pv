@@ -60,7 +60,7 @@ pub fn lookup(params: &Value) -> Result<Value, PluginError> {
             Ok(json!({
                 "ok": true,
                 "kind": "elbow",
-                "standard": "GB/T 12459-2017",
+                "standard": "GB/T 12459-2025",
                 "dn": dn.round() as u32,
                 "radius_kind": if rkind.eq_ignore_ascii_case("SR") { "SR" } else { "LR" },
                 "bend_radius_mm": bend_r,
@@ -505,12 +505,12 @@ mod lookup_tests {
         assert!(crate::standards::data::vcad_saddle_data::lookup_saddle_load("BI", 168.0).is_none());
         assert!(crate::standards::data::vcad_saddle_data::lookup_saddle_load("BI", 1600.0).is_some());
 
-        // 3) HG/T 21515 常压人孔独立轻型尺寸与独立筒节表
+        // 3) HG/T 21515 常压人孔严格按表 2.0.3（DN500: b=14, b1=10, M16×50, s=6, H1=160, H2=90）
         let m21515 = manhole_dims("HG/T 21515-2014", 500.0, "常压");
         let m21516 = manhole_dims("HG/T 21516-2014", 500.0, "PN6");
-        assert_eq!((m21515.flange_thk_mm, m21515.cover_thk_mm, m21515.bolt_dia_mm), (18.0, 12.0, 16.0));
+        assert_eq!((m21515.flange_thk_mm, m21515.cover_thk_mm, m21515.bolt_dia_mm), (14.0, 10.0, 16.0));
         assert!(m21515.flange_thk_mm < m21516.flange_thk_mm);
-        assert_eq!(manhole_std_neck("HG/T 21515-2014", 500.0, "常压"), Some((6.0, 210.0, 80.0)));
+        assert_eq!(manhole_std_neck("HG/T 21515-2014", 500.0, "常压"), Some((6.0, 160.0, 90.0)));
 
         // 4) NB/T 47021-2012 按压力等级动态查容器法兰表
         let m47021_p6 = manhole_dims("NB/T 47021-2012", 500.0, "PN6");
@@ -518,16 +518,31 @@ mod lookup_tests {
         assert!(m47021_p16.flange_thk_mm >= m47021_p6.flange_thk_mm);
         assert!(m47021_p16.bolt_count >= m47021_p6.bolt_count);
 
-        // 5) 同族吊盖/回转盖区分
+        // 5) 13 项人孔标准核定：回转/垂直吊盖/水平吊盖、SO 锥颈、21526/21527 无 RF
         let m21519 = manhole_dims("HG/T 21519-2014", 500.0, "PN6");
         let m21522 = manhole_dims("HG/T 21522-2014", 500.0, "PN6");
         assert!(m21519.is_davit_hang && m21522.is_davit_hang);
-        assert!(m21519.davit_h3_mm > m21522.davit_h3_mm);
-        let m21517 = manhole_dims("HG/T 21517-2014", 500.0, "PN16");
-        let m21520 = manhole_dims("HG/T 21520-2014", 500.0, "PN16");
-        assert!(!m21517.is_davit_hang && m21520.is_davit_hang);
+        assert_eq!((m21519.hinge_a_mm, m21519.davit_h3_mm, m21519.handle_b_mm), (375.0, 493.0, 300.0));
+        assert_eq!((m21522.hinge_a_mm, m21522.davit_h3_mm, m21522.handle_b_mm), (370.0, 194.0, 0.0));
+        assert_eq!(manhole_std_neck("HG/T 21522-2014", 500.0, "PN6"), Some((6.0, 295.0, 194.0)));
+
+        let m21517_p10 = manhole_dims("HG/T 21517-2014", 500.0, "PN10");
+        let m21517_p16 = manhole_dims("HG/T 21517-2014", 500.0, "PN16");
+        assert_eq!((m21517_p10.flange_od_mm, m21517_p10.flange_thk_mm, m21517_p10.cover_thk_mm), (670.0, 28.0, 26.0));
+        assert_eq!((m21517_p16.flange_od_mm, m21517_p16.flange_thk_mm, m21517_p16.cover_thk_mm), (715.0, 44.0, 42.0));
+        assert!(manhole_hub_dims("HG/T 21517-2014", 500.0, "PN16", 530.0).is_some());
+        assert!(manhole_hub_dims("HG/T 21520-2014", 500.0, "PN16", 530.0).is_some());
+
+        let m21518_p63 = manhole_dims("HG/T 21518-2014", 400.0, "PN63");
+        assert_eq!((m21518_p63.flange_od_mm, m21518_p63.bolt_dia_mm, m21518_p63.bolt_count), (670.0, 39.0, 16));
         let m21521 = manhole_dims("HG/T 21521-2014", 500.0, "PN25");
         let m21524 = manhole_dims("HG/T 21524-2014", 500.0, "PN25");
-        assert!(m21521.davit_h3_mm > m21524.davit_h3_mm);
+        assert_eq!((m21521.hinge_a_mm, m21521.davit_h3_mm), (420.0, 535.0));
+        assert_eq!((m21524.hinge_a_mm, m21524.davit_h3_mm, m21524.handle_b_mm), (415.0, 218.0, 0.0));
+
+        assert!(manhole_rf_dims("HG/T 21526-2014", 450.0, "PN6").is_none());
+        assert!(manhole_rf_dims("HG/T 21527-2014", 500.0, "PN6").is_none());
+        let m21525 = manhole_dims("HG/T 21525-2014", 500.0, "常压");
+        assert_eq!((m21525.hinge_a_mm, m21525.hinge_span_l_mm, m21525.handle_b_mm, m21525.davit_h3_mm), (320.0, 710.0, 660.0, 354.0));
     }
 }

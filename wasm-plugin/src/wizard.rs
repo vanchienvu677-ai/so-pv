@@ -178,9 +178,19 @@ fn rotate_vertical_bodies(bodies: &[(String, String)]) -> Result<(), PluginError
     if bodies.is_empty() {
         return Ok(());
     }
-    // 全部本体同轴 -90°，合并成一次 solid.move：省去逐件 component.activate + move（满配塔器约 24 次）。
-    let names: Vec<&str> = bodies.iter().map(|(_, body)| body.as_str()).collect();
-    crate::core::cad_ops::rotate_vertical_bodies(&names)
+    // 按组件整组绕 Y 轴转 -90°，确保独立紧固件/附件子实体同步立起。
+    let mut comps: Vec<String> = Vec::with_capacity(bodies.len());
+    for (comp, _) in bodies {
+        if !comp.is_empty() && !comps.contains(comp) {
+            comps.push(comp.clone());
+        }
+    }
+    if comps.is_empty() {
+        let names: Vec<&str> = bodies.iter().map(|(_, body)| body.as_str()).collect();
+        return crate::core::cad_ops::rotate_vertical_bodies(&names);
+    }
+    crate::reconcile::rotate_components_to_vertical(&comps, None)?;
+    Ok(())
 }
 
 /// `pv-wizard-horizontal-tank` 运行时入口：一键生成卧式储罐 / 立式容器 / 填料塔器 / BEM 换热器。
@@ -201,6 +211,9 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
         }
         .into();
         store::save(&mut doc)?;
+    }
+    if is_vertical {
+        crate::core::context::with_mut(|ctx| ctx.defer_vertical_transform = true);
     }
 
     // 逐件立起，旋转特征保存在各自组件内。
@@ -256,6 +269,7 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
 
     // 实时预览模式只生成主体包络（封头 + 筒节 + 封头），立式样板同步立起沿 +Z 预览
     if preview {
+        crate::core::context::with_mut(|ctx| ctx.defer_vertical_transform = false);
         rotate_vertical_bodies(&vertical_bodies)?;
         return Ok(json!({
             "ok": true,
@@ -441,6 +455,7 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
 
     check_cancelled()?;
     control::progress(0.92, "完成姿态整理与技术特性表");
+    crate::core::context::with_mut(|ctx| ctx.defer_vertical_transform = false);
     rotate_vertical_bodies(&vertical_bodies)?;
 
     // 立式样板经 -90° Y 轴旋转后原 +X 轴坐标即为 +Z 轴标高：同步写入 start_z_mm / abs_z_mm，

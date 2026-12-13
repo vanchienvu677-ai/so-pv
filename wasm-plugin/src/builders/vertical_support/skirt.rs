@@ -1,6 +1,6 @@
 //! 裙式支座建造器（NB/T 47041-2014，含基础环板、地脚螺栓座盖板与双竖筋、检查孔 SM、排气孔 SV）。
 
-use super::helpers::radial_box_yz_feature;
+use super::helpers::{arc_chord_r, radial_box_yz_feature};
 use super::VerticalSupportCtx;
 use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
@@ -196,9 +196,10 @@ pub(super) fn build_skirt(
         let ang0 = 180.0 / n_bolts as f64;
         let half_span = chair.map(|c| c.rib_clear_span_l3_mm * 0.5).unwrap_or(35.0);
         let rib_t = chair.map(|c| c.rib_thickness_mm).unwrap_or(12.0);
+        let r_rib_in = (arc_chord_r(r_out, half_span + rib_t) - 3.0).max(r_out - sk_thk + 1.0);
         let rib_l = radial_box_yz_feature(
             &format!("Sk_SkirtRibL_{comp_id}_0"),
-            r_out - 2.0,
+            r_rib_in,
             r_br_out - 2.0,
             -(half_span + rib_t),
             -half_span,
@@ -210,7 +211,7 @@ pub(super) fn build_skirt(
         )?;
         let rib_r = radial_box_yz_feature(
             &format!("Sk_SkirtRibR_{comp_id}_0"),
-            r_out - 2.0,
+            r_rib_in,
             r_br_out - 2.0,
             half_span,
             half_span + rib_t,

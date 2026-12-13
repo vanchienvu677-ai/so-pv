@@ -1,5 +1,6 @@
 //! 操作平台与钢直梯建造器（GB 4053.3-2025 / GB 4053.1-2025 / SEI D-CV510901C-2024）。
 
+use super::helpers::arc_chord_r;
 use super::AccessoryCtx;
 use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
@@ -41,7 +42,8 @@ pub(super) fn build_platform(
     let r_in = r_out + gap;
     let r_ext = r_in + width;
     let deck_t = sei_p.edge_angle_thick_mm;
-    let rail_h = sei_p.rail_height_mm;
+    let rail_h = crate::standards::data::vcad_platform_data::gb4053_rail_height_mm(x_abs);
+    let toeboard_h = sei_p.toeboard_height_mm;
     let arc_rad = arc_deg.to_radians();
     let full_ring = arc_deg >= 355.0;
     control::progress(
@@ -162,14 +164,14 @@ pub(super) fn build_platform(
             }
         }
 
-        // 2. 顶部扶手（H=1050）与中间横杆（H=525）：1 段种子 + 环形阵列
+        // 2. 顶部扶手（标高 <20 m 为 1050 mm，≥20 m 为 1200 mm）与中间横杆（rail_h/2）：1 段种子 + 环形阵列
         let a0 = post_angles[0];
         let a1 = if full_ring {
             post_angles[1 % post_count]
         } else {
             post_angles[1]
         };
-        for &(h_off, rad, tag) in &[(rail_h, 16.0, "tr"), (525.0, 12.5, "mr")] {
+        for &(h_off, rad, tag) in &[(rail_h, 16.0, "tr"), (rail_h * 0.5, 12.5, "mr")] {
             let p0 = pt3_at(x_abs + deck_t + h_off, a0, post_r);
             let p1 = pt3_at(x_abs + deck_t + h_off, a1, post_r);
             let dv = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
@@ -214,14 +216,14 @@ pub(super) fn build_platform(
             }
         }
 
-        // 3. 踢脚板（H=100 mm，沿外缘）
+        // 3. 踢脚板（H=toeboard_h=100 mm，沿外缘）
         let kick_b = format!("{bname}_kick");
         if full_ring {
             cmd(
                 "solid.cylinder",
                 json!({
                     "radius": r_ext,
-                    "height": 100.0,
+                    "height": toeboard_h,
                     "base": [x_abs + deck_t - 1.0, 0.0, 0.0],
                     "axis": [1.0, 0.0, 0.0],
                     "operation": "new",
@@ -232,7 +234,7 @@ pub(super) fn build_platform(
                 "solid.cylinder",
                 json!({
                     "radius": r_ext - 6.0,
-                    "height": 120.0,
+                    "height": toeboard_h + 20.0,
                     "base": [x_abs + deck_t - 10.0, 0.0, 0.0],
                     "axis": [1.0, 0.0, 0.0],
                     "operation": "cut",
@@ -255,7 +257,7 @@ pub(super) fn build_platform(
             cmd("sketch.line", json!({ "points": kpts, "closed": true }))?;
             let mut ex_k = json!({
                 "sketch": sk_k,
-                "distance": 100.0,
+                "distance": toeboard_h,
                 "direction": "positive",
                 "operation": "new",
                 "body_name": kick_b,
@@ -361,6 +363,7 @@ pub(super) fn build_platform(
         json!((area_m2 * 100.0).round() / 100.0),
     );
     params.insert("rail_height_mm".into(), json!(rail_h));
+    params.insert("toeboard_height_mm".into(), json!(toeboard_h));
     params.insert("bracket_count".into(), json!(n_brackets));
     params.insert("mass_kg".into(), json!((mass_kg * 10.0).round() / 10.0));
     Ok((
@@ -534,13 +537,15 @@ pub(super) fn build_ladder(
                     tie_dxf.push_str(&dxf_rect(xt - 20.0, side - 6.0, xt + 20.0, side + 6.0));
                 }
             }
+            let r_tie_start = arc_chord_r(r_out, half_w + 6.0) - 4.0;
+            let tie_dist = (r_lad - r_tie_start) + 2.0;
             let sk_t = format!("Sk_LadTies_{cid}");
             let tb = format!("{bname}_ties");
             cmd(
                 "sketch.create",
                 json!({
                     "plane": {
-                        "origin": pt_rt(x_abs, r_out - 2.0, 0.0),
+                        "origin": pt_rt(x_abs, r_tie_start, 0.0),
                         "x_dir": [1.0, 0.0, 0.0],
                         "y_dir": tang,
                     },
@@ -555,7 +560,7 @@ pub(super) fn build_ladder(
                 "solid.extrude",
                 json!({
                     "sketch": sk_t,
-                    "distance": standoff + 4.0,
+                    "distance": tie_dist,
                     "direction": "positive",
                     "operation": "new",
                     "body_name": tb,
@@ -565,9 +570,10 @@ pub(super) fn build_ladder(
         }
 
         // 4. GB 4053.1-2025 / SEI D-CV510901C-2024 Ø700 安全护笼（立杆 + 光滑弧形扁钢护笼圈，151次→8次）
-        if with_cage && len > 2100.0 {
-            let x_c0 = x_abs + 2100.0;
-            let x_c1 = x_abs + len + sei_l.handrail_height_mm;
+        let top_handrail_h = crate::standards::data::vcad_platform_data::gb4053_rail_height_mm(x_abs + len);
+        if with_cage && len > sei_c.start_height_mm {
+            let x_c0 = x_abs + sei_c.start_height_mm;
+            let x_c1 = x_abs + len + top_handrail_h;
             let cage_h = (x_c1 - x_c0).max(600.0);
             let r_cage = sei_c.depth_mm * 0.5;
             let r_center = r_lad;
@@ -659,8 +665,9 @@ pub(super) fn build_ladder(
         )?;
     }
 
-    let cage_len_m = if with_cage && len > 2100.0 {
-        (len + 1050.0 - 2100.0).max(0.0) * 1e-3
+    let top_handrail_h = crate::standards::data::vcad_platform_data::gb4053_rail_height_mm(x_abs + len);
+    let cage_len_m = if with_cage && len > sei_c.start_height_mm {
+        (len + top_handrail_h - sei_c.start_height_mm).max(0.0) * 1e-3
     } else {
         0.0
     };

@@ -24,22 +24,36 @@ pub(crate) fn patch_nozzle(values: &Value, doc: Option<&Document>) -> Map<String
     let candidates = q.parent_choices(&allowed);
     let selected_parent_id =
         patch_parent_id(&mut out, values, &candidates, str_val(values, "parent_id"));
-    let parent_is_head = selected_parent_id
+    let selected_parent = selected_parent_id
         .as_deref()
-        .and_then(|pid| candidates.iter().find(|c| c.id == pid))
+        .and_then(|pid| candidates.iter().find(|c| c.id == pid));
+    let parent_is_head = selected_parent
         .map(|c| is_head_kind(&c.kind))
         .unwrap_or(false);
-
-    out.insert(
-        "radial_offset_mm".into(),
-        json!({ "visible": parent_is_head }),
-    );
-    out.insert("axial_pos_mm".into(), json!({ "visible": !parent_is_head }));
-    out.insert("axial_ref".into(), json!({ "visible": !parent_is_head }));
 
     let dn = num_val(values, "dn").unwrap_or(100.0);
     let series = str_val(values, "pipe_series").unwrap_or("A");
     let std_od = catalog::pipe_od(dn, series);
+
+    let mut rad_off_patch = Map::new();
+    rad_off_patch.insert("visible".into(), json!(parent_is_head));
+    if parent_is_head {
+        if let Some(p) = selected_parent {
+            let p_di = main_di_mm(p);
+            let eff_od = num_val(values, "pipe_od_mm")
+                .or(std_od)
+                .unwrap_or((dn + 14.0).max(21.3));
+            let r_max = (p_di * 0.5 - eff_od * 0.5 - 15.0).max(0.0);
+            rad_off_patch.insert("max".into(), json!(r_max.floor()));
+            rad_off_patch.insert(
+                "hint".into(),
+                json!(format!("封头偏心距上限 {r_max:.0} mm（已扣接管半径与 15 mm 边缘余量）")),
+            );
+        }
+    }
+    out.insert("radial_offset_mm".into(), Value::Object(rad_off_patch));
+    out.insert("axial_pos_mm".into(), json!({ "visible": !parent_is_head }));
+    out.insert("axial_ref".into(), json!({ "visible": !parent_is_head }));
     if let Some(od) = std_od {
         out.insert(
             "pipe_od_mm".into(),
@@ -140,7 +154,21 @@ pub(crate) fn patch_nozzle(values: &Value, doc: Option<&Document>) -> Map<String
         let od = num_val(values, "pipe_od_mm")
             .or(std_od)
             .unwrap_or((dn + 14.0).max(21.3));
-        let fdims = catalog::flange_dims_by_type(flange_std, ftype_cur, effective_rating, dn, od);
+        let lookup_ft = if matches!(
+            ftype_cur.to_ascii_uppercase().as_str(),
+            "FORGED_NECK" | "04-1484"
+        ) {
+            "WN"
+        } else {
+            ftype_cur
+        };
+        if let Err(combo_err) = catalog::validate_pipe_flange_combo(flange_std, lookup_ft, effective_rating, dn) {
+            out.insert(
+                "flange_type".into(),
+                json!({ "visible": true, "hint": format!("⚠️ {combo_err}") }),
+            );
+        }
+        let fdims = catalog::flange_dims_by_type(flange_std, lookup_ft, effective_rating, dn, od);
         out.insert(
             "with_flange".into(),
             json!({
@@ -207,18 +235,30 @@ pub(crate) fn patch_manhole(values: &Value, doc: Option<&Document>) -> Map<Strin
         out.insert("tag".into(), json!({ "default": next_m, "value": next_m }));
     }
 
+    // 按当前标准 + 当前 DN 实时过滤真实合法的压力等级组合（如 HG/T 21518 DN600 不允许 PN63，PN63 仅覆盖 DN400）。
+    let valid_ratings: Vec<&str> = rating_choices
+        .iter()
+        .copied()
+        .filter(|r| crate::standards::spec::validate_manhole_spec(std_name, dn, r).is_ok())
+        .collect();
+    let eff_rating_choices: &[&str] = if valid_ratings.is_empty() {
+        rating_choices
+    } else {
+        &valid_ratings
+    };
+
     let design_p = q.max_design_pressure_mpa();
     let raw_rec_pn = design_p
         .map(recommended_pn_rating)
-        .unwrap_or(rating_choices[0]);
-    let rec_pn = if rating_choices.contains(&raw_rec_pn) {
+        .unwrap_or(eff_rating_choices[0]);
+    let rec_pn = if eff_rating_choices.contains(&raw_rec_pn) {
         raw_rec_pn
     } else {
-        rating_choices[0]
+        eff_rating_choices[0]
     };
     let cur_rating = str_val(values, "pressure_rating");
     let rating_in_choices = cur_rating
-        .map(|r| rating_choices.iter().any(|c| c.eq_ignore_ascii_case(r)))
+        .map(|r| eff_rating_choices.iter().any(|c| c.eq_ignore_ascii_case(r)))
         .unwrap_or(false);
     let rating = if rating_in_choices {
         cur_rating.unwrap_or(rec_pn)
@@ -226,7 +266,7 @@ pub(crate) fn patch_manhole(values: &Value, doc: Option<&Document>) -> Map<Strin
         rec_pn
     };
     let mut rating_patch = Map::new();
-    rating_patch.insert("choices".into(), json!(rating_choices));
+    rating_patch.insert("choices".into(), json!(eff_rating_choices));
     rating_patch.insert("default".into(), json!(rec_pn));
     if !rating_in_choices {
         rating_patch.insert("value".into(), json!(rating));
@@ -235,13 +275,17 @@ pub(crate) fn patch_manhole(values: &Value, doc: Option<&Document>) -> Map<Strin
         rating_patch.insert(
             "hint".into(),
             json!(format!(
-                "按设计压力 {p:.2} MPa 推荐 {rec_pn}（当前标准支持 {}）",
-                rating_choices.join("/")
+                "按设计压力 {p:.2} MPa 推荐 {rec_pn}（当前标准 DN{dn:.0} 支持 {}）",
+                eff_rating_choices.join("/")
             )),
         );
     }
     out.insert("pressure_rating".into(), Value::Object(rating_patch));
-    out.insert("with_davit".into(), json!({ "visible": !is_handhole }));
+    let std_u = std_name.to_ascii_uppercase();
+    let show_davit = !is_handhole && !std_u.contains("21515");
+    let show_bolts = !std_u.contains("21525") && !std_u.contains("21534");
+    out.insert("with_davit".into(), json!({ "visible": show_davit }));
+    out.insert("with_bolt_holes".into(), json!({ "visible": show_bolts }));
 
     let mdims = catalog::manhole_dims(std_name, dn, rating);
     let std_neck = catalog::manhole_std_neck(std_name, dn, rating);
@@ -359,9 +403,15 @@ pub(crate) fn patch_repad(values: &Value, doc: Option<&Document>) -> Map<String,
     }
 
     if !nozzle_tags.is_empty() {
+        let mut tag_choices = Vec::with_capacity(nozzle_tags.len() + 1);
+        tag_choices.push(String::new());
+        tag_choices.extend(nozzle_tags.iter().cloned());
         out.insert(
             "nozzle_tag".into(),
-            json!({ "hint": format!("当前父筒节已有管口：{}（留空则按方位角/轴向坐标独立放置）", nozzle_tags.join(" / ")) }),
+            json!({
+                "choices": tag_choices,
+                "hint": format!("当前父筒节已有管口：{}（选空项则按方位角/轴向坐标独立放置）", nozzle_tags.join(" / "))
+            }),
         );
     }
 

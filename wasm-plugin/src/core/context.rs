@@ -33,6 +33,9 @@ pub(crate) struct EditBuild {
 pub(crate) struct RunContext {
     pub preview: Option<bool>,
     pub host_calls: u32,
+    /// 向导批量建模阶段暂缓单件立式旋转，由向导末尾统一绕 Y 轴转至 `+Z`；
+    /// 此期间父壳体仍在卧式 `+X` 坐标系，因此开孔圆柱不可提前转到立式。
+    pub defer_vertical_transform: bool,
     pub batch: Option<BatchState>,
     pub rollback: Option<RollbackResources>,
     pub edit_build: Option<EditBuild>,

@@ -1,0 +1,29 @@
+{
+  "entry": "insert-tube-bundle",
+  "description": "默认不传 max_rendered_tubes 时按真实满布根数全量生成 3D 换热管与管孔（GB/T 151-2026）",
+  "design": "base_shell.sc",
+  "params": {
+    "parent_id": "shell_1",
+    "tube_od_mm": 57,
+    "tube_wall_mm": 3.5,
+    "tube_pitch_mm": 240,
+    "layout_pattern": "triangular",
+    "tube_passes": 2,
+    "baffle_count": 4,
+    "baffle_cut_pct": 25,
+    "grade": "I",
+    "material": "S30408",
+    "if_revision": 1
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "kind": "tube_bundle",
+        "standard": "GB/T 151-2026",
+        "parent_id": "shell_1",
+        "baffle_count": 4
+      }
+    }
+  }
+}

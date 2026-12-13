@@ -1,7 +1,8 @@
 //! 吊耳建造器（HG/T 21574-2018：SP 侧壁板式 / HP 封头板式 / TPB 顶部板式 / AX 轴式吊耳）。
 
 use super::helpers::{
-    extrude_curved_pad, extrude_radial_gusset, extrude_radial_lug_profile, extrude_radial_plate,
+    arc_chord_r, extrude_curved_pad, extrude_radial_gusset, extrude_radial_lug_profile,
+    extrude_radial_plate,
 };
 use super::AccessoryCtx;
 use crate::catalog;
@@ -104,7 +105,9 @@ fn create_tpb_head_lug(
 
     if !preview {
         let gusset_t = (dims.thickness_mm * 0.65).clamp(6.0, 24.0);
-        let gusset_h = (dims.height_mm * 0.48).max(40.0);
+        let gusset_h = (dims.hole_center_mm - dims.hole_dia_mm * 0.5 - 8.0)
+            .min(dims.height_mm * 0.48)
+            .max(30.0);
         let gusset_base = dims.width_mm * 0.38;
         for (gi, sgn) in [-1.0_f64, 1.0_f64].iter().enumerate() {
             let z_center = sgn * (dims.thickness_mm / 2.0 + gusset_t / 2.0);
@@ -260,12 +263,27 @@ pub(super) fn build_lifting_lug(
             };
             create_tpb_head_lug(comp_id, &bname, x_abs, sign, &dims, preview)?;
         } else if style == "SP" || style == "HP" || style == "TPB" {
+            let bottom_half = dims.bottom_width_mm / 2.0;
+            // TPB 挂于筒体时无底垫板，基准必须回落到 r_out；HP/TPB（及底宽超出圆垫板的 SP）按弦高加深埋入
+            let r_base = if style == "TPB" {
+                if ctx.is_head {
+                    r_out - 2.0
+                } else {
+                    arc_chord_r(r_out, bottom_half) - 2.0
+                }
+            } else if style == "HP" && !ctx.is_head {
+                arc_chord_r(r_out + dims.pad_thk_mm, bottom_half) - 2.0
+            } else if style == "SP" && !ctx.is_head && dims.bottom_width_mm > dims.pad_dia_mm {
+                arc_chord_r(r_out, bottom_half) - 2.0
+            } else {
+                r_out + dims.pad_thk_mm - 1.5
+            };
             extrude_radial_lug_profile(
                 &format!("Sk_Lug_{comp_id}"),
-                r_out + dims.pad_thk_mm - 1.0,
+                r_base,
                 r_out + dims.hole_center_mm,
                 dims.width_mm / 2.0,
-                dims.bottom_width_mm / 2.0,
+                bottom_half,
                 input.angle_deg,
                 x_abs - dims.thickness_mm / 2.0,
                 dims.thickness_mm,
@@ -346,14 +364,22 @@ pub(super) fn build_lifting_lug(
             // HP/TPB 的三角加强筋：两侧各一块，连接耳板与垫板/顶板。
             if style == "HP" || style == "TPB" {
                 let gusset_t = (dims.thickness_mm * 0.65).clamp(6.0, 24.0);
-                let gusset_h = (dims.height_mm * 0.52).max(40.0);
+                let gusset_h = (dims.hole_center_mm - dims.hole_dia_mm * 0.5 - 8.0)
+                    .min(dims.height_mm * 0.52)
+                    .max(30.0);
+                let gusset_half_base = dims.thickness_mm * 1.05;
+                let r_gusset_base = if ctx.is_head {
+                    r_out - 1.5
+                } else {
+                    arc_chord_r(r_out, gusset_half_base) - 2.0
+                };
                 for (gi, sgn) in [-1.0_f64, 1.0_f64].iter().enumerate() {
-                    let gx = x_abs + sgn * (dims.thickness_mm * 0.5 + gusset_t * 0.5);
+                    let gx = x_abs + sgn * (dims.thickness_mm * 0.5 + gusset_t * 0.5 - 0.5);
                     extrude_radial_gusset(
                         &format!("Sk_LugGusset_{comp_id}_{gi}"),
-                        r_out - 1.0,
+                        r_gusset_base,
                         r_out + gusset_h,
-                        dims.thickness_mm * 1.05,
+                        gusset_half_base,
                         dims.thickness_mm * 0.35,
                         input.angle_deg,
                         gx - gusset_t / 2.0,

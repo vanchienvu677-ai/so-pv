@@ -33,20 +33,35 @@ pub fn handhole_combo_ok(standard: &str, dn: f64, rating: &str) -> bool {
     let std_u = standard.to_ascii_uppercase();
     let rat_u = rating.to_ascii_uppercase().replace(' ', "");
     let dn_i = dn.round() as i64;
-    if std_u.contains("21529") {
+    if std_u.contains("21528") || std_u.contains("21533") {
+        // HG/T 21528-2014 常压手孔 / HG/T 21533-2014 常压快开手孔
+        return matches!(dn_i, 150 | 250)
+            && (rat_u.is_empty() || rat_u == "常压" || rat_u == "PN0" || rat_u == "ATM");
+    }
+    if std_u.contains("21529") || std_u.contains("21535") {
+        // HG/T 21529-2014 板式平焊法兰手孔 / HG/T 21535-2014 回转盖快开手孔
         return rat_u == "PN6" && matches!(dn_i, 150 | 250);
+    }
+    if std_u.contains("21534") {
+        // HG/T 21534-2014 旋柄快开手孔（表 2.0.3 仅覆盖 PN2.5）
+        return matches!(dn_i, 150 | 250) && (rat_u == "PN2.5" || rat_u == "PN0.25");
     }
     if std_u.contains("21530") {
         return matches!(rat_u.as_str(), "PN10" | "PN16") && matches!(dn_i, 150 | 250);
     }
+    if std_u.contains("21532") {
+        // HG/T 21532-2014 回转盖带颈对焊法兰手孔（表 2.0.3 仅覆盖 DN250 × PN40/PN63）
+        return dn_i == 250 && matches!(rat_u.as_str(), "PN40" | "PN63");
+    }
     if std_u.contains("21531") {
+        // HG/T 21531-2014 带颈对焊法兰手孔
         return (rat_u == "PN25" && matches!(dn_i, 150 | 250))
             || (matches!(rat_u.as_str(), "PN40" | "PN63") && dn_i == 150);
     }
     false
 }
 
-/// HG/T 21529 / 21530 / 21531-2014 钢制手孔尺寸表。
+/// HG/T 21528~21535-2014 钢制手孔尺寸表。
 ///
 /// 标准表只覆盖 DN150 / DN250；DN200 保留旧项目兼容行并标注为非标准，
 /// 新建设计由 `manhole.rs` 的参数校验拒绝。
@@ -84,12 +99,213 @@ pub fn handhole_dims(standard: &str, dn: f64, rating: &str) -> HandholeDims {
         };
     }
 
+    if std_u.contains("21528") {
+        // HG/T 21528-2014 表 2.0.3 常压手孔（全平面 FF，8/12×M16 螺栓）
+        return match snap_dn as u32 {
+            250 => hh!(
+                "HG/T 21528-2014",
+                250.0,
+                "常压",
+                273.0,
+                6.5,
+                350.0,
+                12.0,
+                10.0,
+                320.0,
+                18.0,
+                12,
+                16.0,
+                45.0,
+                120.0,
+                74.0
+            ),
+            _ => hh!(
+                "HG/T 21528-2014",
+                150.0,
+                "常压",
+                159.0,
+                4.5,
+                235.0,
+                10.0,
+                8.0,
+                205.0,
+                18.0,
+                8,
+                16.0,
+                40.0,
+                100.0,
+                72.0
+            ),
+        };
+    }
+
+    if std_u.contains("21533") {
+        // HG/T 21533-2014 表 2.0.3 常压快开手孔（GF 槽平面，压紧横杆 + 1×M16×130 活节螺栓，无周边螺栓孔）
+        return match snap_dn as u32 {
+            250 => hh!(
+                "HG/T 21533-2014",
+                250.0,
+                "常压",
+                273.0,
+                6.5,
+                292.0,
+                12.0,
+                10.0,
+                0.0,
+                0.0,
+                0,
+                0.0,
+                0.0,
+                120.0,
+                127.0
+            ),
+            _ => hh!(
+                "HG/T 21533-2014",
+                150.0,
+                "常压",
+                159.0,
+                4.5,
+                175.0,
+                10.0,
+                8.0,
+                0.0,
+                0.0,
+                0,
+                0.0,
+                0.0,
+                100.0,
+                125.0
+            ),
+        };
+    }
+
+    if std_u.contains("21534") {
+        // HG/T 21534-2014 表 2.0.3 旋柄快开手孔（PN2.5，TG 榫槽面，中央丝杠压紧，无周边螺栓孔）
+        return match snap_dn as u32 {
+            250 => hh!(
+                "HG/T 21534-2014",
+                250.0,
+                "PN2.5",
+                278.0,
+                14.0,
+                300.0,
+                20.0,
+                24.0,
+                0.0,
+                0.0,
+                0,
+                0.0,
+                0.0,
+                130.0,
+                227.0
+            ),
+            _ => hh!(
+                "HG/T 21534-2014",
+                150.0,
+                "PN2.5",
+                170.0,
+                10.0,
+                195.0,
+                16.0,
+                20.0,
+                0.0,
+                0.0,
+                0,
+                0.0,
+                0.0,
+                110.0,
+                170.0
+            ),
+        };
+    }
+
+    if std_u.contains("21535") {
+        // HG/T 21535-2014 表 2.0.3 回转盖快开手孔（PN6，FS/TG，4×M20/M24 活节螺栓）
+        return match snap_dn as u32 {
+            250 => hh!(
+                "HG/T 21535-2014",
+                250.0,
+                "PN6",
+                273.0,
+                8.0,
+                396.0,
+                22.0,
+                26.0,
+                350.0,
+                26.0,
+                4,
+                24.0,
+                120.0,
+                145.0,
+                100.0
+            ),
+            _ => hh!(
+                "HG/T 21535-2014",
+                150.0,
+                "PN6",
+                159.0,
+                6.0,
+                270.0,
+                18.0,
+                20.0,
+                230.0,
+                22.0,
+                4,
+                20.0,
+                100.0,
+                125.0,
+                90.0
+            ),
+        };
+    }
+
+    if std_u.contains("21532") {
+        // HG/T 21532-2014 表 2.0.3 回转盖带颈对焊法兰手孔（仅覆盖 DN250 × PN40 / PN63，RF）
+        if rat_u.contains("63") {
+            return hh!(
+                "HG/T 21532-2014",
+                250.0,
+                "PN63",
+                273.0,
+                14.0,
+                470.0,
+                44.0,
+                46.0,
+                400.0,
+                36.0,
+                12,
+                33.0,
+                180.0,
+                230.0,
+                126.0
+            );
+        }
+        return hh!(
+            "HG/T 21532-2014",
+            250.0,
+            "PN40",
+            273.0,
+            10.0,
+            450.0,
+            36.0,
+            38.0,
+            385.0,
+            33.0,
+            12,
+            30.0,
+            155.0,
+            220.0,
+            118.0
+        );
+    }
+
     if std_u.contains("21531") {
         // HG/T 21531-2014 带颈对焊法兰手孔（PN25 / PN40 / PN63）。
+        let std_label = "HG/T 21531-2014";
         if rat_u.contains("63") {
-            // HG/T 21531-2014 PN63 仅覆盖 DN150（M30 螺栓孔 Φ33）
+            // PN63 仅覆盖 DN150（M30 螺栓孔 Φ33）
             return hh!(
-                "HG/T 21531-2014",
+                std_label,
                 150.0,
                 "PN63",
                 159.0,
@@ -107,9 +323,9 @@ pub fn handhole_dims(standard: &str, dn: f64, rating: &str) -> HandholeDims {
             );
         }
         if rat_u.contains("40") {
-            // HG/T 21531-2014 PN40 仅覆盖 DN150（M24 螺栓孔 Φ26）
+            // PN40 仅覆盖 DN150（M24 螺栓孔 Φ26）
             return hh!(
-                "HG/T 21531-2014",
+                std_label,
                 150.0,
                 "PN40",
                 159.0,
@@ -128,7 +344,7 @@ pub fn handhole_dims(standard: &str, dn: f64, rating: &str) -> HandholeDims {
         }
         return match snap_dn as u32 {
             250 => hh!(
-                "HG/T 21531-2014",
+                std_label,
                 250.0,
                 "PN25",
                 273.0,
@@ -145,7 +361,7 @@ pub fn handhole_dims(standard: &str, dn: f64, rating: &str) -> HandholeDims {
                 98.0
             ),
             200 => hh!(
-                "HG/T 21531-2014",
+                std_label,
                 200.0,
                 "PN25",
                 219.1,
@@ -162,7 +378,7 @@ pub fn handhole_dims(standard: &str, dn: f64, rating: &str) -> HandholeDims {
                 96.0
             ),
             _ => hh!(
-                "HG/T 21531-2014",
+                std_label,
                 150.0,
                 "PN25",
                 159.0,
@@ -349,14 +565,29 @@ pub fn handhole_dims(standard: &str, dn: f64, rating: &str) -> HandholeDims {
     }
 }
 
-/// GB/T 25198-2023 封头推荐直边高度 h2（mm），按公称直径 DN 分档（DN≤2000 取 25 mm，DN>2000 取 40 mm；球冠/半球封头无直边）。
+/// GB/T 25198-2023 封头推荐直边高度 h2（mm），按公称直径 DN 与名义厚度 δn 分 25 / 40 / 50 mm 三档：
+/// - 球冠形封头（SDH）与半球形封头（HHA）默认无直边（0 mm）；
+/// - 椭圆形（EHA/EHB）、碟形（THA/THB）等带直边封头：
+///   - DN ≤ 2000 且 δn ≤ 26 mm → 25 mm；
+///   - DN ≤ 2000 且 δn > 26 mm，或 DN > 2000 且 δn ≤ 40 mm → 40 mm；
+///   - DN > 2000 且 δn > 40 mm → 50 mm。
 #[cfg(test)]
-pub fn recommended_straight_flange_mm(head_type: &str, diameter_mm: f64) -> f64 {
+pub fn recommended_straight_flange_mm(
+    head_type: &str,
+    diameter_mm: f64,
+    thickness_mm: f64,
+) -> f64 {
     match head_type.trim().to_ascii_uppercase().as_str() {
-        "SDH" | "HHA" | "EHS" | "SPHERICAL" => 0.0,
+        "SDH" | "HHA" | "SPHERICAL" => 0.0,
         _ => {
             if diameter_mm <= 2000.0 {
-                25.0
+                if thickness_mm > 26.0 {
+                    40.0
+                } else {
+                    25.0
+                }
+            } else if thickness_mm > 40.0 {
+                50.0
             } else {
                 40.0
             }
@@ -533,9 +764,12 @@ mod tests {
         assert_eq!(hh.flange_od_mm, 340.0);
         assert_eq!(hh.bolt_count, 12);
 
-        assert_eq!(recommended_straight_flange_mm("EHA", 1200.0), 25.0);
-        assert_eq!(recommended_straight_flange_mm("EHA", 2400.0), 40.0);
-        assert_eq!(recommended_straight_flange_mm("HHA", 2400.0), 0.0);
+        assert_eq!(recommended_straight_flange_mm("EHA", 1200.0, 12.0), 25.0);
+        assert_eq!(recommended_straight_flange_mm("EHA", 1200.0, 30.0), 40.0);
+        assert_eq!(recommended_straight_flange_mm("EHA", 2400.0, 24.0), 40.0);
+        assert_eq!(recommended_straight_flange_mm("EHA", 2400.0, 46.0), 50.0);
+        assert_eq!(recommended_straight_flange_mm("SDH", 1600.0, 16.0), 0.0);
+        assert_eq!(recommended_straight_flange_mm("HHA", 2400.0, 20.0), 0.0);
         let eha = eha_ref_row(2400.0).unwrap();
         assert_eq!(eha.hi_mm, 600.0);
         assert!(eha.inner_volume_m3 > 1.9);

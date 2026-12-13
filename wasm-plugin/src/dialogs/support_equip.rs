@@ -95,7 +95,38 @@ pub(crate) fn patch_tube_bundle(values: &Value, doc: Option<&Document>) -> Map<S
         );
     }
 
+    let ts_style = str_val(values, "tubesheet_style").unwrap_or("non_flanged");
+    let is_flanged = ts_style.eq_ignore_ascii_case("flanged");
+    out.insert("flange_pn_mpa".into(), json!({ "visible": is_flanged }));
+    let default_proj = crate::builders::tube_bundle::gb151_default_tube_projection_mm(tube_od);
+    out.insert(
+        "tube_projection_mm".into(),
+        json!({
+            "default": default_proj,
+            "hint": format!(
+                "GB/T 151-2026 表 7-27：Φ{tube_od:.0} 默认伸出 {default_proj:.0} mm（平齐焊填 0，上限 5 mm）"
+            )
+        }),
+    );
+
     if let Some(di) = shell_di {
+        if is_flanged {
+            let pn = num_val(values, "flange_pn_mpa").unwrap_or(1.6);
+            let shell_t = parent
+                .and_then(|c| c.params.get("nominal_thickness_mm").and_then(|v| v.as_f64()))
+                .unwrap_or(10.0);
+            let (od, bc, bh, bn) =
+                crate::builders::tube_bundle::flanged_tubesheet_spec(di, shell_t, pn);
+            out.insert(
+                "flange_pn_mpa".into(),
+                json!({
+                    "visible": true,
+                    "hint": format!(
+                        "GB/T 151-2026 图 L-1 兼作法兰管板（DN{di:.0} PN{pn}）：外径 Ø{od:.0} · 螺栓圆 Ø{bc:.0} · {bn}×Ø{bh:.0}"
+                    )
+                }),
+            );
+        }
         let span = match (num_val(values, "baffle_count"), shell_len) {
             (Some(n), Some(l)) if n >= 1.0 => l / (n + 1.0),
             _ => (di * 0.5).clamp(200.0, 1200.0),
@@ -235,13 +266,20 @@ pub(crate) fn patch_accessory(values: &Value, doc: Option<&Document>) -> Map<Str
     let atype = str_val(values, "accessory_type").unwrap_or("lifting_lug");
     let uses_dn = matches!(
         atype,
-        "sight_glass" | "level_gauge" | "safety_valve" | "breather_valve" | "flame_arrestor"
+        "sight_glass"
+            | "level_gauge"
+            | "safety_valve"
+            | "rupture_disc"
+            | "breather_valve"
+            | "flame_arrestor"
+            | "elbow"
     );
     let uses_standoff = matches!(atype, "nameplate" | "platform" | "ladder");
     let mut dn_patch = Map::new();
     dn_patch.insert("visible".into(), json!(uses_dn));
     if atype == "sight_glass" {
         let sg_dns = crate::standards::spec::SIGHT_GLASS_DNS;
+        dn_patch.insert("choices".into(), json!(sg_dns));
         dn_patch.insert("default".into(), json!(80.0));
         let cur_dn = num_val(values, "dn").unwrap_or(80.0);
         if !sg_dns.iter().any(|&d| (d - cur_dn).abs() < 1.0) {
@@ -249,7 +287,7 @@ pub(crate) fn patch_accessory(values: &Value, doc: Option<&Document>) -> Map<Str
         }
         dn_patch.insert(
             "hint".into(),
-            json!("NB/T 47017-2011 压力容器视镜标准规格：DN50 / DN80 / DN100 / DN125 / DN150 / DN200"),
+            json!("NB/T 47017-2011 压力容器视镜标准规格：DN50 / DN65 / DN80 / DN100 / DN125 / DN150 / DN200"),
         );
     }
     out.insert("dn".into(), Value::Object(dn_patch));
@@ -259,7 +297,22 @@ pub(crate) fn patch_accessory(values: &Value, doc: Option<&Document>) -> Map<Str
         "center_distance_mm".into(),
         json!({ "visible": atype == "level_gauge" }),
     );
-    out.insert("pn_bar".into(), json!({ "visible": atype == "safety_valve" }));
+    out.insert(
+        "pn_bar".into(),
+        json!({ "visible": matches!(atype, "safety_valve" | "rupture_disc") }),
+    );
+    out.insert(
+        "elbow_radius_kind".into(),
+        json!({ "visible": atype == "elbow" }),
+    );
+    out.insert(
+        "pipe_series".into(),
+        json!({ "visible": atype == "elbow" }),
+    );
+    out.insert(
+        "wall_thickness_mm".into(),
+        json!({ "visible": atype == "elbow" }),
+    );
     out.insert(
         "platform_width_mm".into(),
         json!({ "visible": atype == "platform" }),
@@ -311,7 +364,8 @@ pub(crate) fn patch_accessory(values: &Value, doc: Option<&Document>) -> Map<Str
         "ladder" => {
             let len = num_val(values, "ladder_length_mm").unwrap_or(3600.0);
             let rungs = (len / 300.0).floor().max(2.0) as usize;
-            let cage_note = if len > 3000.0 {
+            let need_cage = len > 3000.0;
+            let cage_note = if need_cage {
                 "梯高 > 3 m，GB 4053.1-2025 强制要求配 Ø700 安全护笼"
             } else {
                 "梯高 ≤ 3 m，可不设护笼"
@@ -320,6 +374,13 @@ pub(crate) fn patch_accessory(values: &Value, doc: Option<&Document>) -> Map<Str
                 "ladder_length_mm".into(),
                 json!({ "hint": format!("梯宽 450 mm · 踏棍 {rungs} 根（步距 300 mm）· {cage_note}") }),
             );
+            let mut cage_patch = Map::new();
+            cage_patch.insert("visible".into(), json!(true));
+            cage_patch.insert("default".into(), json!(need_cage));
+            if bool_val(values, "with_cage").is_none() {
+                cage_patch.insert("value".into(), json!(need_cage));
+            }
+            out.insert("with_cage".into(), Value::Object(cage_patch));
         }
         "safety_valve" => {
             let dn = num_val(values, "dn").unwrap_or(50.0).round() as u32;
@@ -332,6 +393,43 @@ pub(crate) fn patch_accessory(values: &Value, doc: Option<&Document>) -> Map<Str
                         "hint": format!(
                             "{}：入口 DN{} × 出口 DN{} · 约 {:.1} kg",
                             sv.standard, sv.inlet_dn_mm, sv.outlet_dn_mm, sv.unit_weight_kg
+                        )
+                    }),
+                );
+            }
+        }
+        "rupture_disc" => {
+            let dn = num_val(values, "dn").unwrap_or(80.0).round() as u32;
+            let pn = values.get("pn_bar").and_then(|v| v.as_u64()).unwrap_or(16) as u32;
+            if let Some(rd) = crate::standards::data::fittings_safety_data::find_rupture_disc(dn, pn) {
+                out.insert(
+                    "dn".into(),
+                    json!({
+                        "visible": true,
+                        "hint": format!(
+                            "{}：DN{} PN{} · 夹持器高 {:.0} mm · 约 {:.1} kg",
+                            rd.standard, rd.dn_mm, rd.pn_bar, rd.holder_height_mm, rd.assembly_weight_kg
+                        )
+                    }),
+                );
+            }
+        }
+        "elbow" => {
+            let dn = num_val(values, "dn").unwrap_or(100.0).round() as u32;
+            let rk = str_val(values, "elbow_radius_kind").unwrap_or("LR");
+            if let Some(eb) = crate::standards::data::fittings_safety_data::find_elbow(dn) {
+                let sr_note = if eb.short_radius_a_mm > 0.0 {
+                    format!("SR(1.0D) R={:.0} mm", eb.short_radius_a_mm)
+                } else {
+                    "无 SR 规格".to_string()
+                };
+                out.insert(
+                    "dn".into(),
+                    json!({
+                        "visible": true,
+                        "hint": format!(
+                            "GB/T 12459-2025 DN{}：A系列 Ø{:.1} · LR(1.5D) R={:.0} mm · {}（当前 {}）",
+                            eb.dn_mm, eb.od_series_i_mm, eb.long_radius_a_mm, sr_note, rk
                         )
                     }),
                 );
@@ -395,6 +493,12 @@ pub(crate) fn patch_internal(values: &Value, doc: Option<&Document>) -> Map<Stri
                     )
                 }),
             );
+            if !ls.vent_hole_allowed {
+                out.insert(
+                    "with_vent_hole".into(),
+                    json!({ "visible": false, "value": false, "hint": vent_note }),
+                );
+            }
         }
     }
 

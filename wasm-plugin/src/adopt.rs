@@ -777,7 +777,15 @@ struct ConfirmInput {
     if_revision: Option<u64>,
     #[serde(default)]
     orientation: Option<String>,
-    items: Vec<ConfirmItem>,
+    #[serde(default)]
+    items: Option<Vec<ConfirmItem>>,
+    /// 桌面端标量确认模式：`"all"`（一键收编全部候选）或 `"by_names_csv"`（按逗号分隔组件名收编）。
+    #[serde(default)]
+    confirm_mode: Option<String>,
+    #[serde(default)]
+    selected_components: Option<String>,
+    #[serde(default)]
+    default_material: Option<String>,
 }
 
 const SUPPORTED_KINDS: &[&str] = &[
@@ -791,10 +799,74 @@ const SUPPORTED_KINDS: &[&str] = &[
 pub fn confirm(raw: &Value) -> Result<Value, crate::craft::plugin::types::PluginError> {
     let input: ConfirmInput = serde_json::from_value(raw.clone())
         .map_err(|e| invalid("items", format!("确认清单格式错误：{e}")))?;
-    if input.items.is_empty() {
-        return Err(invalid("items", "确认清单为空：请先跑 pv-adopt 获取候选"));
-    }
-    for item in &input.items {
+
+    let items: Vec<ConfirmItem> = match input.items {
+        Some(list) if !list.is_empty() => list,
+        _ => {
+            let mode = input
+                .confirm_mode
+                .as_deref()
+                .unwrap_or("all")
+                .trim()
+                .to_ascii_lowercase();
+            let filter_names: HashSet<String> = input
+                .selected_components
+                .as_deref()
+                .unwrap_or("")
+                .split([',', '，', ';', '；', '\n'])
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect();
+            if mode == "by_names_csv" && filter_names.is_empty() {
+                return Err(invalid(
+                    "selected_components",
+                    "按组件名收编时请填写逗号分隔的组件名（可先运行「收编扫描」查看候选名）",
+                ));
+            }
+            let scan_reply = scan()?;
+            let default_mat = input
+                .default_material
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Q345R")
+                .to_string();
+            let mut auto_items = Vec::new();
+            if let Some(cands) = scan_reply.get("candidates").and_then(Value::as_array) {
+                for cand in cands {
+                    let Some(comp) = cand.get("component").and_then(Value::as_str) else {
+                        continue;
+                    };
+                    let Some(kind) = cand.get("kind").and_then(Value::as_str) else {
+                        continue;
+                    };
+                    if !SUPPORTED_KINDS.contains(&kind) {
+                        continue;
+                    }
+                    if mode == "by_names_csv" && !filter_names.contains(comp) {
+                        continue;
+                    }
+                    let mut overrides = Map::new();
+                    overrides.insert("material".into(), json!(default_mat));
+                    auto_items.push(ConfirmItem {
+                        component: comp.to_string(),
+                        kind: kind.to_string(),
+                        params: Some(overrides),
+                    });
+                }
+            }
+            if auto_items.is_empty() {
+                return Err(invalid(
+                    "items",
+                    "未找到可收编的候选构件；请先在设计中建好实体或核对所选组件名",
+                ));
+            }
+            auto_items
+        }
+    };
+
+    for item in &items {
         if !SUPPORTED_KINDS.contains(&item.kind.as_str()) {
             return Err(invalid(
                 "items.kind",
@@ -834,8 +906,8 @@ pub fn confirm(raw: &Value) -> Result<Value, crate::craft::plugin::types::Plugin
     let mut already: Vec<Value> = Vec::new();
     let mut errors: Vec<Value> = Vec::new();
 
-    let total_items = input.items.len().max(1) as f32;
-    for (idx, item) in input.items.iter().enumerate() {
+    let total_items = items.len().max(1) as f32;
+    for (idx, item) in items.iter().enumerate() {
         check_cancelled()?;
         control::progress(
             0.5 * (idx as f32) / total_items,

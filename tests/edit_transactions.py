@@ -123,9 +123,12 @@ def check_transactions(cli, package):
         assert edited["id"] == first["id"] and edited["opening"] == "cut"
         features = body_features(resized["body"])
         assert len(features) == 4 and sibling_cut in features and first_cut not in features, features
-        before = snapshot()
-        run("insert-shell", **shell, edit_id=old_shell["id"], error="带有真实开孔")
-        assert snapshot() == before, "refused shell edit changed one of its existing openings"
+        # Editing a shell with cut openings must succeed and automatically re-apply both openings.
+        rebuilt = run("insert-shell", **shell, edit_id=old_shell["id"])
+        assert rebuilt["id"] == old_shell["id"] and rebuilt["edited"]
+        assert len(rebuilt.get("reapplied_openings", [])) == 2, rebuilt
+        rebuilt_features = body_features(rebuilt["body"])
+        assert len(rebuilt_features) >= 4, rebuilt_features
 
 
 def check_vertical_transactions(cli, package):

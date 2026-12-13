@@ -5,10 +5,10 @@
 //! - 单腹板偏置：距底板一侧边缘 10 mm（DN≥4100 为 15 mm），厚 δ2；
 //!   DN≥1000 时底端距底板左右边各内缩 10/15 mm，斜向上至包角下方 50 mm（120°）/ 80 mm（150°）处；
 //! - 筋板全部焊在单腹板同一侧：底部轴宽 b2（贴底板）、顶部轴宽 b3（向上外扩贴垫板）；
-//!   DN1000~2000 为 4 块（外 2 斜 + 内 2 竖），DN2100~6000 为 6 块（外 2 斜 + 内 4 竖，同侧净距 l3）；
+//!   DN1000~2000 为 4 块（外 2 斜 + 内 2 竖），DN2100~6000 为 6 块（外 2 斜 + 内 4 竖，同侧净距 l3，中心线无竖筋）；
 //!   小径 DN168~950 为 1 块或 2 块竖直筋板；BV 弯制支座无筋板；
 //! - 垫板（耐磨板）：绕 X 轴旋转生成解析圆柱弧板，轴向以 e = (b4 - δ2 - b3)/2 居中包覆腹板+筋板顶宽，
-//!   包角取 wrap + 10°（符合表 8~12 垫板弧长）；
+//!   包角取 wrap + 12°（120° 对应 132°、150° 对应 162°，符合 NB/T 47065.1-2018 表 8~12 垫板弧长）；
 //! - 左右成对安装（left_tl / right_tl）时自动按图 12 镜像朝向，两支座螺栓孔中线（b1/2）对齐 A 定位。
 
 use crate::catalog;
@@ -188,8 +188,9 @@ fn sloped_rib_length(y_bot: f64, z_bot: f64, tilt_rad: f64, r_target: f64) -> Op
     }
 }
 
-/// 按 NB/T 47065.1-2018 图 1~图 11 计算内侧竖直筋板的横向中心坐标（+Y 半侧，含对称 -Y）。
-/// - `rib_count >= 4`：最外侧 2 块为斜筋，其余 `rib_count - 2` 块按净距 `l3` 向内对称排布；
+/// 按 NB/T 47065.1-2018 图 1~图 11 计算内侧竖直筋板的横向中心坐标（+Y / -Y 对称）。
+/// - `rib_count >= 4`（DN1000~2000 为 4 块、DN2100~6000 为 6 块）：最外侧 2 块为斜筋，
+///   其余 `rib_count - 2` 块按净距 `l3` 向内对称排布，中心线 `y = 0` 不设竖筋；
 /// - `rib_count == 2`（图 5）：2 块竖直筋板按中心距 `l3 + δ3` 对称排布；
 /// - `rib_count == 1`（图 4）：居中 1 块竖直筋板（`y = 0`）。
 fn vertical_rib_y_centers(
@@ -211,7 +212,7 @@ fn vertical_rib_y_centers(
             }
         }
         n => {
-            let inner_per_side = (n.saturating_sub(2)) / 2;
+            let inner_per_side = n.saturating_sub(2) / 2;
             let outer_inner_face = bottom_half - outer_edge_inset - rib_t;
             let mut ys = Vec::with_capacity(inner_per_side * 2);
             for j in 1..=inner_per_side {
@@ -578,15 +579,11 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         sketch_polygon(&sk_web, &web_pts)?;
         extrude(&sk_web, web_t, web_x0, "join", &body)?;
 
-        // 3) 本体弧板：无垫板时按腹板厚度建；有垫板时由垫板兼作弧板，避免双层叠料。
-        if arc_t > 0.5 {
-            let sk_arc = format!("Sk_SaddleArc_{comp_id}");
-            revolve_band(&body, &sk_arc, 0.0, width, r_arc_in, r_arc_out, half)?;
-        }
-
         // 4) 筋板（NB/T 47065.1-2018 图 1~11：全部焊在单腹板同一侧，底部轴宽 b2、顶部轴宽 b3；
         //    DN≥1000 时最外侧 2 块为平行腹板斜边的斜筋板，内侧 2 或 4 块为按净距 l3 排布的竖直筋板）
         if !preview && !is_bent && rib_count > 0 {
+            let r_trim = r_od + 0.2;
+            let mut needs_rib_trim = false;
             let r_contact = if with_wear {
                 r_od + wear_t
             } else {
@@ -621,12 +618,18 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 outer_edge_inset,
             );
             for (i, &y_c) in v_ys.iter().enumerate() {
-                if y_c.abs() >= r_contact - 5.0 {
+                let y_outer = y_c.abs() + rib_t * 0.5;
+                if y_outer >= r_contact - 5.0 {
                     continue;
                 }
-                let z_top = -(r_contact * r_contact - y_c * y_c).max(0.0).sqrt() + 2.0;
+                // 按竖筋外侧面 y_outer 计算顶高，消除厚筋板外缘相对垫板弧面的脱空缝
+                let z_top = -(r_contact * r_contact - y_outer * y_outer).max(0.0).sqrt() + 2.0;
                 if z_top <= z_bot + 15.0 {
                     continue;
+                }
+                let y_inner = (y_c.abs() - rib_t * 0.5).max(0.0);
+                if y_inner.hypot(z_top) < r_trim + 0.5 {
+                    needs_rib_trim = true;
                 }
                 let sk_rib = format!("Sk_SaddleRibV_{comp_id}_{i}");
                 cmd("sketch.create", json!({ "plane": "XZ", "name": sk_rib }))?;
@@ -655,9 +658,19 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     .clamp(0.0, 0.65);
                 let tilt_deg = tilt_rad.to_degrees();
                 let y_bot_c = bottom_half - outer_edge_inset - rib_t * 0.5;
+                // 按斜筋外侧面起算接触长度，消除外尖角脱空缝
+                let y_bot_o = y_bot_c + (rib_t * 0.5) * tilt_rad.cos();
+                let z_bot_o = bottom_y - (rib_t * 0.5) * tilt_rad.sin();
                 if let Some(rib_len) =
-                    sloped_rib_length(y_bot_c, bottom_y, tilt_rad, r_contact - 2.0)
+                    sloped_rib_length(y_bot_o, z_bot_o, tilt_rad, r_contact - 2.0)
                 {
+                    let y_top_i =
+                        y_bot_c + rib_len * tilt_rad.sin() - (rib_t * 0.5) * tilt_rad.cos();
+                    let z_top_i =
+                        bottom_y + rib_len * tilt_rad.cos() + (rib_t * 0.5) * tilt_rad.sin();
+                    if y_top_i.hypot(z_top_i) < r_trim + 0.5 {
+                        needs_rib_trim = true;
+                    }
                     let z_top_local = bottom_y + rib_len;
                     let mut sloped_tools: Vec<String> = Vec::with_capacity(2);
                     for (side_idx, sign) in [(-1.0_f64), 1.0_f64].into_iter().enumerate() {
@@ -704,6 +717,23 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 }
             }
 
+            // 若筋板按外缘埋入后内尖角越过 r_od + 0.2，先用同轴圆柱修齐内缘再装弧板/垫板，防止与筒体干涉
+            if needs_rib_trim && r_contact > r_trim + 1.0 {
+                let x_trim0 = xb0.min(xt0) - 2.0;
+                let x_trim_len = (xb1.max(xt1) + 2.0 - x_trim0).max(10.0);
+                let _ = cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": r_trim,
+                        "height": x_trim_len,
+                        "base": [x_trim0, 0.0, 0.0],
+                        "axis": [1.0, 0.0, 0.0],
+                        "operation": "cut",
+                        "targets": [body],
+                    }),
+                );
+            }
+
             // 5) 底板地脚螺栓孔（2 孔或 4 孔，滑动端长圆孔）：
             //    NB/T 47065.1-2018 图 7：2 孔在 y = ±l2/2；4 孔每侧两孔分别在 l2/2 与 l2/2 - l4，均位于 x = b1/2。
             let bolt_r = std_dims.bolt_hole_mm / 2.0;
@@ -748,7 +778,13 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             extrude(&sk_bolt, base_t + 20.0, -center_h - 10.0, "cut", &body)?;
         }
 
-        // 6) 垫板（耐磨板）：同轴旋转解析弧板，内径 = 筒体外径，宽 b4、包角 wrap + 10°；
+        // 3) 本体弧板：无垫板时按腹板厚度建（置于筋板内缘修齐之后，避免误切弧板内壁）；有垫板时由垫板兼作弧板。
+        if arc_t > 0.5 {
+            let sk_arc = format!("Sk_SaddleArc_{comp_id}");
+            revolve_band(&body, &sk_arc, 0.0, width, r_arc_in, r_arc_out, half)?;
+        }
+
+        // 6) 垫板（耐磨板）：同轴旋转解析弧板，内径 = 筒体外径，宽 b4、包角 wrap + 12°（132°/162°）；
         //    轴向以 e = (b4 - δ2 - b3)/2 居中包覆腹板与筋板顶宽（与表 8~12 的 e 完全一致）。
         let wear_w_actual = if with_wear {
             if use_std {
@@ -775,7 +811,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 wear_x0 + wear_w,
                 r_od,
                 r_od + wear_t,
-                half + 5.0,
+                half + 6.0,
             )?;
         }
 
@@ -821,7 +857,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         params.insert("wear_width_mm".into(), json!(wear_w_actual));
         params.insert(
             "wear_plate_angle_deg".into(),
-            json!(if with_wear { wrap + 10.0 } else { wrap }),
+            json!(if with_wear { wrap + 12.0 } else { wrap }),
         );
         params.insert("shell_od_mm".into(), json!(2.0 * r_od));
         params.insert("material".into(), json!(grade));
@@ -977,7 +1013,7 @@ mod tests {
     #[test]
     fn dn2400_bi_rib_layout_matches_nbt47065_fig7() {
         // DN2400 BI-120：l1=1720 -> bottom_half=850，δ3=16，l3=266，外筋底外缘内缩 15 mm
-        // 内侧 4 块竖直筋板中心应精确落在 ±263 mm 与 ±545 mm（相邻净距 266 mm）
+        // 按 NB/T 47065.1-2018 表 1/图 7 共 6 块筋板（外 2 斜 + 内 4 竖），中心应落在 ±545、±263 mm
         let ys = vertical_rib_y_centers(6, 850.0, 16.0, 266.0, 15.0);
         assert_eq!(ys.len(), 4);
         assert!((ys[0] + 545.0).abs() < 1e-6);

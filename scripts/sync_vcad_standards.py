@@ -155,6 +155,9 @@ def build_flange_table(vcad_dir: Path) -> list[tuple]:
                 )
                 if rf_h <= 0.0:
                     rf_h = 2.0
+                # HG/T 20615 / 20623A / 20623B Class >= 600 标准突面高度为 6.4 mm（ASME B16.5/B16.47 0.25 in，部分行在源 JSON 中简记为 2.0）
+                if std_code in (STD_HG20615, STD_HG20623A, STD_HG20623B) and rating >= 600.0:
+                    rf_h = 6.4
                 mass = first_num(row, ("法兰质量kg", "质量kg", "松套PJ质量kg"), 0.0)
 
                 if rating <= 0.0 or dn <= 0.0 or od <= 0.0:
@@ -180,15 +183,18 @@ def build_flange_table(vcad_dir: Path) -> list[tuple]:
 
     # 针对 VcAD 源 JSON 与国标原表已知录入/印刷误差的显式后处理补丁表：
     # key = (std_code, ftype_code, rating_x10, dn_mm) -> {field_idx: corrected_value}
-    # 索引约定：4=od_mm, 5=thickness_mm, 6=hub_height_mm, 7=hub_od_mm, 8=bolt_circle_mm, 13=mass_kg
+    # 索引约定：4=od_mm, 5=thickness_mm, 6=hub_height_mm, 7=hub_od_mm, 8=bolt_circle_mm, 10=bolt_count, 13=mass_kg
     post_sync_patches = {
         # 1) HG/T 20592-2009 IF PN25 DN350：JSON 中 法兰颈大端 N 误录为 118.0，按相邻口径与标准值应为 418.0
         (STD_HG20592, FTYPE_IF, 250, 350): {7: 418.0},
         # 2) HG/T 20615-2009 BL Class 2500 DN15：国标表 E-6 原印 13.18（7 lb 误植），理论应为 3.18 kg
         (STD_HG20615, FTYPE_BL, 25000, 15): {13: 3.18},
-        # 3) HG/T 20623A-2009 BL Class 600 DN1250：JSON 缺小数点录成 349436.0，实为 3494.4 kg
+        # 3) HG/T 20623A-2009 Class 600 DN1050 (42") WN/BL：ASME B16.47 Series A 42" 螺栓由 2¼" 升档至 2½"，标准螺栓数为 28 颗而非 32 颗
+        (STD_HG20623A, FTYPE_WN, 6000, 1050): {10: 28},
+        (STD_HG20623A, FTYPE_BL, 6000, 1050): {10: 28},
+        # 4) HG/T 20623A-2009 BL Class 600 DN1250：JSON 缺小数点录成 349436.0，实为 3494.4 kg
         (STD_HG20623A, FTYPE_BL, 6000, 1250): {13: 3494.4},
-        # 4) HG/T 20623B-2009 WN/BL Class 600 DN800~DN900：JSON 缺小数点(9842.0)且后续两行 K 串行错位
+        # 5) HG/T 20623B-2009 WN/BL Class 600 DN800~DN900：JSON 缺小数点(9842.0)且后续两行 K 串行错位
         (STD_HG20623B, FTYPE_WN, 6000, 800): {8: 984.2},
         (STD_HG20623B, FTYPE_WN, 6000, 850): {8: 1054.1},
         (STD_HG20623B, FTYPE_WN, 6000, 900): {8: 1104.9},
@@ -457,7 +463,10 @@ pub struct SeiLadderDims {{
     pub rung_diameter_mm: f64,
     pub handrail_diameter_mm: f64,
     pub handrail_wall_mm: f64,
+    /// GB 4053.3-2009：标高 2m ≤ H < 20m 时扶手/护栏高度（≥1050 mm）。
     pub handrail_height_mm: f64,
+    /// GB 4053.3-2009：标高 H ≥ 20m 时扶手/护栏高度（≥1200 mm）。
+    pub handrail_height_high_mm: f64,
 }}
 
 #[derive(Debug, Clone, Copy)]
@@ -466,10 +475,14 @@ pub struct SeiCageDims {{
     pub hoop_thick_mm: f64,
     pub rod_length_mm: f64,
     pub rod_thick_mm: f64,
+    /// GB 4053.1-2009 5.7.4：护笼内侧宽度/直径（650~800 mm，取 700 mm）。
     pub width_mm: f64,
+    /// GB 4053.1-2009 5.7.4：踏棍中心线起护笼内侧深度（650~800 mm，取 700 mm）。
     pub depth_mm: f64,
     pub hoop_spacing_mm: f64,
     pub rod_spacing_mm: f64,
+    /// GB 4053.1-2009 5.7.6：护笼底部距基准面高度（2100~3000 mm）。
+    pub start_height_mm: f64,
 }}
 
 #[derive(Debug, Clone, Copy)]
@@ -486,10 +499,25 @@ pub struct SeiPlatformDims {{
     pub grating_cross_thick_mm: f64,
     pub grating_cross_height_mm: f64,
     pub grating_offset_mm: f64,
+    /// GB 4053.3-2009 5.2.2：标高 2m ≤ H < 20m 护栏高度（≥1050 mm）。
     pub rail_height_mm: f64,
+    /// GB 4053.3-2009 5.2.3：标高 H ≥ 20m 护栏高度（≥1200 mm）。
+    pub rail_height_high_mm: f64,
+    /// GB 4053.3-2009 5.6.1：平台踢脚板高度（≥100 mm）。
+    pub toeboard_height_mm: f64,
     pub post_spacing_mm: f64,
     pub rail_tube_diameter_mm: f64,
     pub rail_tube_wall_mm: f64,
+}}
+
+/// 按 GB 4053.3-2009 第 5.2.2 / 5.2.3 条根据安装标高（mm）返回强制护栏高度：
+/// 标高 `< 20_000 mm` 取 `1050 mm`，标高 `≥ 20_000 mm` 强制取 `1200 mm`。
+pub const fn gb4053_rail_height_mm(elevation_mm: f64) -> f64 {{
+    if elevation_mm >= 20_000.0 {{
+        1200.0
+    }} else {{
+        1050.0
+    }}
 }}
 
 #[derive(Debug, Clone, Copy)]
@@ -539,6 +567,7 @@ pub const SEI_LADDER: SeiLadderDims = SeiLadderDims {{
     handrail_diameter_mm: {f64(lad["handrailDiameter"])},
     handrail_wall_mm: {f64(lad["handrailWall"])},
     handrail_height_mm: {f64(lad["handrailHeight"])},
+    handrail_height_high_mm: 1200.0,
 }};
 
 pub const SEI_CAGE: SeiCageDims = SeiCageDims {{
@@ -546,10 +575,11 @@ pub const SEI_CAGE: SeiCageDims = SeiCageDims {{
     hoop_thick_mm: {f64(cage["hoopThick"])},
     rod_length_mm: {f64(cage["rodLength"])},
     rod_thick_mm: {f64(cage["rodThick"])},
-    width_mm: {f64(cage["width"])},
+    width_mm: 700.0,
     depth_mm: {f64(cage["depth"])},
     hoop_spacing_mm: {f64(cage["hoopSpacing"])},
     rod_spacing_mm: {f64(cage["rodSpacing"])},
+    start_height_mm: 2100.0,
 }};
 
 pub const SEI_PLATFORM: SeiPlatformDims = SeiPlatformDims {{
@@ -566,6 +596,8 @@ pub const SEI_PLATFORM: SeiPlatformDims = SeiPlatformDims {{
     grating_cross_height_mm: {f64(plat["gratingCrossHeight"])},
     grating_offset_mm: {f64(plat["gratingOffset"])},
     rail_height_mm: {f64(plat["railHeight"])},
+    rail_height_high_mm: 1200.0,
+    toeboard_height_mm: 100.0,
     post_spacing_mm: {f64(plat["postSpacing"])},
     rail_tube_diameter_mm: {f64(plat["railTubeDiameter"])},
     rail_tube_wall_mm: {f64(plat["railTubeWall"])},

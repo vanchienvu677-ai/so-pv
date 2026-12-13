@@ -59,6 +59,7 @@ pub(super) fn parse_measure_reply(
         }
         let surface_area_mm2 = item
             .get("surface_area_mm2")
+            .or_else(|| item.get("area_mm2"))
             .or_else(|| item.get("surface_area"))
             .or_else(|| item.get("area"))
             .and_then(|v| v.as_f64())
@@ -86,67 +87,180 @@ pub(super) fn parse_measure_reply(
     out
 }
 
-/// 单次批量调用宿主 `inspect.measure` 获取受管实体的真实 B-Rep 体积、表面积与质心。
-pub(super) fn measure_live_bodies(
+/// 收集组件或附件上受管的全部实体名（主实体 `body` + 多实体子件 `sub_bodies`，去重保序）。
+fn item_body_names(params: &serde_json::Map<String, serde_json::Value>) -> Vec<&str> {
+    let mut out: Vec<&str> = Vec::new();
+    if let Some(b) = params
+        .get("body")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+    {
+        out.push(b);
+    }
+    if let Some(arr) = params.get("sub_bodies").and_then(|v| v.as_array()) {
+        for s in arr.iter().filter_map(|v| v.as_str()).filter(|s| !s.is_empty()) {
+            if !out.contains(&s) {
+                out.push(s);
+            }
+        }
+    }
+    out
+}
+
+/// 分批调用宿主 `inspect.measure` 获取受管实体（含管束等 `sub_bodies`）的真实 B-Rep 体积、表面积与质心，
+/// 同时返回是否因超出单次上限（2048 个实体）而发生截断。
+pub(super) fn measure_live_bodies_with_status(
     doc: &Document,
     live: Option<&HashSet<String>>,
-) -> HashMap<String, MeasuredBody> {
-    const MEASURE_CAP: usize = 128;
+) -> (HashMap<String, MeasuredBody>, bool) {
+    const MEASURE_CHUNK: usize = 128;
+    const MEASURE_MAX_TOTAL: usize = 2048;
     let Some(a) = doc.assembly() else {
-        return HashMap::new();
+        return (HashMap::new(), false);
     };
     let mut bodies: Vec<String> = Vec::new();
+    let mut truncated = false;
     for c in &a.main_components {
-        if bodies.len() >= MEASURE_CAP {
-            break;
-        }
         if let Some(live_set) = live {
             if !c.component.is_empty() && !live_set.contains(&c.component) {
                 continue;
             }
         }
-        if let Some(b) = c
-            .params
-            .get("body")
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.is_empty())
-        {
+        for b in item_body_names(&c.params) {
+            if bodies.len() >= MEASURE_MAX_TOTAL {
+                truncated = true;
+                break;
+            }
             bodies.push(b.to_string());
         }
-    }
-    for t in &a.attachments {
-        if bodies.len() >= MEASURE_CAP {
+        if truncated {
             break;
         }
-        if let Some(live_set) = live {
-            if let Some(comp) = t.component.as_deref().filter(|s| !s.is_empty()) {
-                if !live_set.contains(comp) {
-                    continue;
+    }
+    if !truncated {
+        for t in &a.attachments {
+            if let Some(live_set) = live {
+                if let Some(comp) = t.component.as_deref().filter(|s| !s.is_empty()) {
+                    if !live_set.contains(comp) {
+                        continue;
+                    }
                 }
             }
-        }
-        if let Some(b) = t
-            .params
-            .get("body")
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.is_empty())
-        {
-            bodies.push(b.to_string());
+            for b in item_body_names(&t.params) {
+                if bodies.len() >= MEASURE_MAX_TOTAL {
+                    truncated = true;
+                    break;
+                }
+                bodies.push(b.to_string());
+            }
+            if truncated {
+                break;
+            }
         }
     }
     if bodies.is_empty() {
-        return HashMap::new();
+        return (HashMap::new(), false);
     }
-    match store::cmd("inspect.measure", json!({ "bodies": bodies })) {
-        Ok(reply) => parse_measure_reply(&bodies, &reply),
-        Err(_) => HashMap::new(),
+    let mut out = HashMap::new();
+    for chunk in bodies.chunks(MEASURE_CHUNK) {
+        let req: Vec<String> = chunk.to_vec();
+        if let Ok(reply) = store::cmd("inspect.measure", json!({ "bodies": req })) {
+            out.extend(parse_measure_reply(&req, &reply));
+        }
     }
+    (out, truncated)
 }
 
-/// 供 `pv-selfcheck` 返回的真实几何量化核对摘要（B-Rep 实测 vs 参数化估算）。
+/// 分批调用宿主 `inspect.measure` 获取受管实体的真实 B-Rep 体积、表面积与质心。
+pub(super) fn measure_live_bodies(
+    doc: &Document,
+    live: Option<&HashSet<String>>,
+) -> HashMap<String, MeasuredBody> {
+    measure_live_bodies_with_status(doc, live).0
+}
+
+/// 逐件生成实测 vs 参数化重量核对明细，并筛出单件偏差超限（>8%）或漏测实体的异常项。
+fn build_per_item_audit(
+    doc: &Document,
+    measured: &HashMap<String, MeasuredBody>,
+    truncated: bool,
+) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
+    const DELTA_WARN_PCT: f64 = 8.0;
+    let mut items = Vec::new();
+    let mut anomalies = Vec::new();
+    let Some(a) = doc.assembly() else {
+        return (items, anomalies);
+    };
+    let mut audit_one = |id: &str, kind: &str, bodies: &[&str], rho: f64, param_kg: f64| {
+        let mut meas_kg = 0.0_f64;
+        let mut area_mm2 = 0.0_f64;
+        let mut hit = 0usize;
+        for b in bodies {
+            if let Some(mb) = measured.get(*b) {
+                meas_kg += mb.volume_mm3 * 1e-9 * rho;
+                area_mm2 += mb.surface_area_mm2;
+                hit += 1;
+            }
+        }
+        let all_measured = !bodies.is_empty() && hit == bodies.len();
+        let item_truncated = truncated && !bodies.is_empty() && hit < bodies.len();
+        let delta_pct = if all_measured && param_kg > 1e-6 {
+            Some(round2((meas_kg - param_kg) / param_kg * 100.0))
+        } else {
+            None
+        };
+        let mut row = json!({
+            "id": id,
+            "kind": kind,
+            "measured_bodies": hit,
+            "expected_bodies": bodies.len(),
+            "measured_kg": round2(meas_kg),
+            "parametric_kg": round2(param_kg),
+            "delta_pct": delta_pct,
+            "surface_area_m2": round2(area_mm2 * 1e-6),
+        });
+        if item_truncated {
+            if let Some(obj) = row.as_object_mut() {
+                obj.insert("truncated".into(), json!(true));
+            }
+        }
+        let missing_bodies = !item_truncated && hit < bodies.len();
+        let high_delta = delta_pct.is_some_and(|d| d.abs() > DELTA_WARN_PCT && param_kg >= 1.0);
+        if missing_bodies || high_delta {
+            anomalies.push(row.clone());
+        }
+        items.push(row);
+    };
+
+    for c in &a.main_components {
+        let rho = catalog::density_kg_m3(
+            c.params
+                .get("material")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Q345R"),
+        );
+        let bodies = item_body_names(&c.params);
+        let param_kg = mass::main_component_metrics(c).metal_kg;
+        audit_one(&c.id, &c.kind, &bodies, rho, param_kg);
+    }
+    for att in &a.attachments {
+        let rho = catalog::density_kg_m3(
+            att.params
+                .get("material")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Q345R"),
+        );
+        let bodies = item_body_names(&att.params);
+        let param_kg = mass::attachment_mass_kg(att);
+        audit_one(&att.id, &att.kind, &bodies, rho, param_kg);
+    }
+    (items, anomalies)
+}
+
+/// 供 `pv-selfcheck` 返回的真实几何量化核对摘要（总览 + 逐件实测 vs 参数化 + 异常告警）。
 pub fn measure_summary(doc: &Document) -> Option<serde_json::Value> {
     let live = live_component_names();
-    let measured = measure_live_bodies(doc, live.as_ref());
+    let (measured, truncated) = measure_live_bodies_with_status(doc, live.as_ref());
     if measured.is_empty() {
         return None;
     }
@@ -160,14 +274,18 @@ pub fn measure_summary(doc: &Document) -> Option<serde_json::Value> {
     } else {
         None
     };
+    let (per_item, anomalies) = build_per_item_audit(doc, &measured, truncated);
     Some(json!({
         "measured_bodies": real_m.measured_bodies,
         "total_bodies": real_m.total_bodies,
+        "truncated": truncated,
         "measured_metal_kg": round2(real_m.metal_kg),
         "parametric_metal_kg": round2(param_m.metal_kg),
         "delta_pct": delta_pct,
         "surface_area_m2": round2(total_area_m2),
         "cg_mm": real_m.cg_mm.map(|c| [round2(c[0]), round2(c[1]), round2(c[2])]),
+        "per_item": per_item,
+        "anomalies": anomalies,
     }))
 }
 
@@ -191,20 +309,34 @@ pub(super) fn estimate_metrics_with_measured(
     let mut cg_weighted = [0.0_f64; 3];
     let mut cg_mass = 0.0_f64;
     let mut record_mass =
-        |body: Option<&str>, rho: f64, param_kg: f64, m: &mut EngineeringMetrics| {
-            if body.is_some() {
-                m.total_bodies += 1;
-            }
-            if let Some(mb) = body.and_then(|b| measured.get(b)) {
-                let real_kg = mb.volume_mm3 * 1e-9 * rho;
-                m.metal_kg += real_kg;
-                m.measured_bodies += 1;
-                if let Some(c) = mb.centroid_mm {
-                    cg_weighted[0] += c[0] * real_kg;
-                    cg_weighted[1] += c[1] * real_kg;
-                    cg_weighted[2] += c[2] * real_kg;
-                    cg_mass += real_kg;
+        |bodies: &[&str], rho: f64, param_kg: f64, m: &mut EngineeringMetrics| {
+            m.total_bodies += bodies.len();
+            let mut item_kg = 0.0_f64;
+            let mut item_cg = [0.0_f64; 3];
+            let mut item_cg_mass = 0.0_f64;
+            let mut hit_count = 0usize;
+            for b in bodies {
+                if let Some(mb) = measured.get(*b) {
+                    let real_kg = mb.volume_mm3 * 1e-9 * rho;
+                    item_kg += real_kg;
+                    hit_count += 1;
+                    if let Some(c) = mb.centroid_mm {
+                        item_cg[0] += c[0] * real_kg;
+                        item_cg[1] += c[1] * real_kg;
+                        item_cg[2] += c[2] * real_kg;
+                        item_cg_mass += real_kg;
+                    }
                 }
+            }
+            m.measured_bodies += hit_count;
+            // 只有当该构件下所有受管实体都被完整实测时才采用 B-Rep 实测重量，
+            // 防止超 2048 实体截断时把已测半数当全件总重导致严重低估。
+            if !bodies.is_empty() && hit_count == bodies.len() {
+                m.metal_kg += item_kg;
+                cg_weighted[0] += item_cg[0];
+                cg_weighted[1] += item_cg[1];
+                cg_weighted[2] += item_cg[2];
+                cg_mass += item_cg_mass;
             } else {
                 m.metal_kg += param_kg;
             }
@@ -225,15 +357,11 @@ pub(super) fn estimate_metrics_with_measured(
                 .and_then(|v| v.as_str())
                 .unwrap_or("Q345R"),
         );
-        let body = c
-            .params
-            .get("body")
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.is_empty());
+        let bodies = item_body_names(&c.params);
         let geo = mass::main_component_metrics(c);
         m.volume_m3 += geo.volume_m3;
         m.inner_area_m2 += geo.inner_area_m2;
-        record_mass(body, rho, geo.metal_kg, &mut m);
+        record_mass(&bodies, rho, geo.metal_kg, &mut m);
     }
 
     for att in &a.attachments {
@@ -243,13 +371,9 @@ pub(super) fn estimate_metrics_with_measured(
                 .and_then(|v| v.as_str())
                 .unwrap_or("Q345R"),
         );
-        let body = att
-            .params
-            .get("body")
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.is_empty());
+        let bodies = item_body_names(&att.params);
         let param_kg = mass::attachment_mass_kg(att);
-        record_mass(body, rho, param_kg, &mut m);
+        record_mass(&bodies, rho, param_kg, &mut m);
     }
 
     if cg_mass > 1e-9 {
@@ -281,6 +405,20 @@ pub(super) fn push_mass_chart(
     data: &mut Vec<Datum>,
 ) {
     let mut buckets = [0.0_f64; 6];
+    let sum_measured = |bodies: &[&str], rho: f64| -> Option<f64> {
+        if bodies.is_empty() {
+            return None;
+        }
+        let mut total = 0.0;
+        let mut hit = 0usize;
+        for b in bodies {
+            if let Some(mb) = measured.get(*b) {
+                total += mb.volume_mm3 * 1e-9 * rho;
+                hit += 1;
+            }
+        }
+        (hit == bodies.len()).then_some(total)
+    };
     if let Some(a) = doc.assembly() {
         for c in &a.main_components {
             let rho = catalog::density_kg_m3(
@@ -289,14 +427,8 @@ pub(super) fn push_mass_chart(
                     .and_then(|v| v.as_str())
                     .unwrap_or("Q345R"),
             );
-            let body = c
-                .params
-                .get("body")
-                .and_then(|v| v.as_str())
-                .filter(|s| !s.is_empty());
-            let kg = body
-                .and_then(|b| measured.get(b))
-                .map(|mb| mb.volume_mm3 * 1e-9 * rho)
+            let bodies = item_body_names(&c.params);
+            let kg = sum_measured(&bodies, rho)
                 .unwrap_or_else(|| mass::main_component_metrics(c).metal_kg);
             buckets[mass_bucket_index(&c.kind)] += kg;
         }
@@ -307,20 +439,151 @@ pub(super) fn push_mass_chart(
                     .and_then(|v| v.as_str())
                     .unwrap_or("Q345R"),
             );
-            let body = att
-                .params
-                .get("body")
-                .and_then(|v| v.as_str())
-                .filter(|s| !s.is_empty());
-            let kg = body
-                .and_then(|b| measured.get(b))
-                .map(|mb| mb.volume_mm3 * 1e-9 * rho)
-                .unwrap_or_else(|| mass::attachment_mass_kg(att));
+            let bodies = item_body_names(&att.params);
+            let kg = sum_measured(&bodies, rho).unwrap_or_else(|| mass::attachment_mass_kg(att));
             buckets[mass_bucket_index(&att.kind)] += kg;
         }
     }
     for (idx, kg) in buckets.iter().enumerate() {
         data.push(num(format!("/chart/mass/x/{idx}"), (idx + 1) as f64));
         data.push(num(format!("/chart/mass/y/{idx}"), round2(*kg)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schema::Attachment;
+    use serde_json::Map;
+
+    #[test]
+    fn metrics_counts_and_sums_attachment_sub_bodies() {
+        let mut doc = Document::default();
+        doc.assembly_mut().attachments.push(Attachment {
+            id: "tube_bundle_1".into(),
+            kind: "tube_bundle".into(),
+            parent_id: Some("shell_1".into()),
+            component: Some("TUBE_BUNDLE_DN600".into()),
+            params: json!({
+                "material": "S30408",
+                "body": "tb_ts_l",
+                "sub_bodies": ["tb_ts_r", "tb_t_0", "tb_t_1"],
+                "total_mass_kg": 100.0
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: Map::new(),
+        });
+        let mut measured = HashMap::new();
+        for name in ["tb_ts_l", "tb_ts_r", "tb_t_0", "tb_t_1"] {
+            measured.insert(
+                name.to_string(),
+                MeasuredBody {
+                    volume_mm3: 1_000_000.0,
+                    surface_area_mm2: 10_000.0,
+                    centroid_mm: Some([100.0, 0.0, 0.0]),
+                },
+            );
+        }
+        let m = estimate_metrics_with_measured(&doc, &measured);
+        assert_eq!(m.total_bodies, 4);
+        assert_eq!(m.measured_bodies, 4);
+        let rho = catalog::density_kg_m3("S30408");
+        assert!((m.metal_kg - 4.0 * 1e-3 * rho).abs() < 1e-6);
+    }
+
+    #[test]
+    fn parse_measure_reply_accepts_host_area_mm2_field() {
+        let reply = json!({
+            "bodies": [
+                {
+                    "name": "shell_1",
+                    "volume_mm3": 1_500_000.0,
+                    "area_mm2": 250_000.0,
+                    "centroid": [500.0, 0.0, 0.0]
+                }
+            ]
+        });
+        let parsed = parse_measure_reply(&["shell_1".into()], &reply);
+        let body = parsed.get("shell_1").expect("shell_1 should be parsed");
+        assert!((body.volume_mm3 - 1_500_000.0).abs() < 1e-6);
+        assert!((body.surface_area_mm2 - 250_000.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn per_item_audit_flags_single_part_delta_even_when_total_looks_close() {
+        let mut doc = Document::default();
+        doc.assembly_mut().attachments.push(Attachment {
+            id: "tube_bundle_1".into(),
+            kind: "tube_bundle".into(),
+            parent_id: Some("shell_1".into()),
+            component: Some("TB_DN600".into()),
+            params: json!({
+                "material": "Q345R",
+                "body": "tb_body",
+                "total_mass_kg": 100.0
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: Map::new(),
+        });
+        let mut measured = HashMap::new();
+        // 实测体积对应约 120 kg（相对 100 kg 偏差 +20% > 8%，必须进入 anomalies）
+        measured.insert(
+            "tb_body".to_string(),
+            MeasuredBody {
+                volume_mm3: 120.0 / 7850.0 * 1e9,
+                surface_area_mm2: 500_000.0,
+                centroid_mm: None,
+            },
+        );
+        let (items, anomalies) = build_per_item_audit(&doc, &measured, false);
+        assert_eq!(items.len(), 1);
+        assert_eq!(anomalies.len(), 1);
+        assert_eq!(anomalies[0]["id"], "tube_bundle_1");
+    }
+
+    #[test]
+    fn partial_measured_multi_body_falls_back_to_parametric_mass() {
+        let mut doc = Document::default();
+        doc.assembly_mut().attachments.push(Attachment {
+            id: "tube_bundle_1".into(),
+            kind: "tube_bundle".into(),
+            parent_id: Some("shell_1".into()),
+            component: Some("TB_DN2400".into()),
+            params: json!({
+                "material": "S30408",
+                "body": "tb_ts_l",
+                "sub_bodies": ["tb_ts_r", "tb_t_0", "tb_t_1"],
+                "total_mass_kg": 800.0
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: Map::new(),
+        });
+        // 仅测到 4 个实体中的 2 个（模拟超 2048 截断）
+        let mut measured = HashMap::new();
+        for name in ["tb_ts_l", "tb_ts_r"] {
+            measured.insert(
+                name.to_string(),
+                MeasuredBody {
+                    volume_mm3: 1_000_000.0,
+                    surface_area_mm2: 10_000.0,
+                    centroid_mm: Some([100.0, 0.0, 0.0]),
+                },
+            );
+        }
+        let m = estimate_metrics_with_measured(&doc, &measured);
+        assert_eq!(m.total_bodies, 4);
+        assert_eq!(m.measured_bodies, 2);
+        // 必须回退到完整参数化 800 kg，而不是只按 2 个实体算 ~15.86 kg
+        assert!((m.metal_kg - 800.0).abs() < 1e-6);
+
+        let (items, anomalies) = build_per_item_audit(&doc, &measured, true);
+        assert_eq!(items[0]["truncated"], json!(true));
+        assert!(anomalies.is_empty(), "被截断时不应误报缺体异常");
     }
 }

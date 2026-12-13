@@ -10,8 +10,8 @@ use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
 use crate::error::invalid;
 use crate::core::cad_ops::{
-    add_stud_hex_nuts_ring, annular_ring_op, create_component, cut_bolt_circle_pattern,
-    hex_nut_dims_mm, washer_dims_mm,
+    add_stud_hex_nuts_ring, annular_ring_op, append_sub_bodies, create_component,
+    cut_bolt_circle_pattern, hex_nut_dims_mm, washer_dims_mm,
 };
 use crate::parent_resolve::{resolve_axial_x, resolve_parent};
 use crate::schema::Attachment;
@@ -131,6 +131,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         }),
     )?;
 
+    let mut fastener_bodies: Vec<String> = Vec::new();
     if !preview {
         // 颈部：NB/T 47023 按 δ1/δ2 锥颈 + 直段建实体；47022 短颈保持圆柱过渡。
         let neck_total = (dims.total_height_mm - dims.thickness_mm).max(0.0);
@@ -284,7 +285,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 .map(|s| s.length_mm.max(min_stud_len))
                 .unwrap_or(min_stud_len);
             let stud_overhang = (stud_len - dims.thickness_mm) * 0.5;
-            add_stud_hex_nuts_ring(
+            fastener_bodies = add_stud_hex_nuts_ring(
                 &body,
                 "vfst",
                 [x_ring, 0.0, 0.0],
@@ -410,9 +411,11 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             );
         }
 
+        let mut all_bodies = vec![body.clone()];
+        all_bodies.extend(fastener_bodies.iter().cloned());
         cmd(
             "material.assign",
-            json!({ "bodies": [body], "material": host_material }),
+            json!({ "bodies": all_bodies, "material": host_material }),
         )?;
     }
 
@@ -454,6 +457,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     params.insert("abs_x_mm".into(), json!(x_abs));
     params.insert("material".into(), json!(grade));
     params.insert("body".into(), json!(body));
+    append_sub_bodies(&mut params, fastener_bodies);
     params.insert("component_name".into(), json!(comp_name));
 
     doc.assembly_mut().attachments.push(Attachment {

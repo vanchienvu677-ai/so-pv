@@ -72,6 +72,7 @@ pub(crate) fn patch_parent_id(
 
     let picked = picked_parent_id(values, candidates);
     let mut patch = Map::new();
+    patch.insert("choices".into(), json!(ids));
     patch.insert("default".into(), json!(default_id));
     if let Some(ref pid) = picked {
         patch.insert("value".into(), json!(pid));

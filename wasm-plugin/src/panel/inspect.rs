@@ -15,14 +15,24 @@ pub fn form_target_for_row(
 ) -> Option<(&'static str, serde_json::Value)> {
     let a = doc.assembly()?;
     if row_id == a.id {
-        return Some((
-            "pv-tech-spec",
-            json!({
-                "vessel_tag": doc.tech_spec.vessel_tag,
-                "vessel_name": doc.tech_spec.vessel_name,
-                "design_code": doc.tech_spec.design_code,
-            }),
-        ));
+        let mut prefill = json!({
+            "vessel_tag": doc.tech_spec.vessel_tag,
+            "vessel_name": doc.tech_spec.vessel_name,
+            "design_code": doc.tech_spec.design_code,
+        });
+        if let Some(ch) = doc.tech_spec.chambers.first() {
+            if let Some(obj) = prefill.as_object_mut() {
+                obj.insert("chamber_id".into(), json!(ch.id));
+                obj.insert("chamber_name".into(), json!(ch.name));
+                if let Some(p) = ch.design_pressure_mpa {
+                    obj.insert("design_pressure_mpa".into(), json!(p));
+                }
+                if let Some(t) = ch.design_temp_c {
+                    obj.insert("design_temp_c".into(), json!(t));
+                }
+            }
+        }
+        return Some(("pv-tech-spec", prefill));
     }
     if let Some(c) = a.main_components.iter().find(|c| c.id == row_id) {
         let entry = match c.kind.as_str() {
@@ -57,11 +67,10 @@ pub fn form_target_for_row(
             "vessel_flange" => "insert-vessel-flange",
             "demister" | "impingement_plate" | "vortex_breaker" | "packing_support"
             | "insulation_ring" | "tray_support_ring" | "liquid_distributor"
-            | "liquid_collector" => "insert-internal",
+            | "liquid_collector" | "lining" => "insert-internal",
             "lifting_lug" | "nameplate" | "earthing_lug" | "sight_glass" | "level_gauge"
-            | "safety_valve" | "breather_valve" | "flame_arrestor" | "platform" | "ladder" => {
-                "insert-accessory"
-            }
+            | "safety_valve" | "rupture_disc" | "breather_valve" | "flame_arrestor" | "elbow"
+            | "platform" | "ladder" => "insert-accessory",
             _ => return None,
         };
         let mut p = t.params.clone();
@@ -81,6 +90,29 @@ pub fn form_target_for_row(
 }
 
 /// 结构树选中一行后，把该构件的只读详情写进面板；`open_form=true` 时同步通过 `forms@0.1` 打开预填表单。
+/// 将校核凭证行 ID 或未纳管行 ID 映射为对应动作表单入口。
+fn form_target_for_receipt(doc: &Document, row_id: &str) -> Option<(&'static str, serde_json::Value)> {
+    if let Some(comp_name) = row_id.strip_prefix("unmanaged:") {
+        return Some((
+            "pv-adopt-confirm",
+            json!({
+                "confirm_mode": "by_names_csv",
+                "selected_components": comp_name,
+            }),
+        ));
+    }
+    match row_id {
+        "r_topo" => Some(("pv-selfcheck", json!({}))),
+        "r_interf" => Some(("pv-check-interference", json!({}))),
+        "r_tsg21" | "r_strength" => doc
+            .assembly()
+            .and_then(|a| form_target_for_row(doc, &a.id))
+            .or_else(|| Some(("pv-tech-spec", json!({})))),
+        "r_mass" => Some(("pv-refresh", json!({}))),
+        _ => None,
+    }
+}
+
 pub fn inspect_with_options(row_id: &str, open_form: bool) -> Result<(bool, bool), PluginError> {
     let found = inspect(row_id)?;
     if !found || !open_form {
@@ -88,7 +120,9 @@ pub fn inspect_with_options(row_id: &str, open_form: bool) -> Result<(bool, bool
     }
     let snap = store::load()?;
     if let Some(doc) = snap.document.as_ref() {
-        if let Some((entry, params)) = form_target_for_row(doc, row_id) {
+        if let Some((entry, params)) = form_target_for_receipt(doc, row_id)
+            .or_else(|| form_target_for_row(doc, row_id))
+        {
             let opened = store::open_form(entry, &params)?;
             return Ok((true, opened));
         }
@@ -104,7 +138,28 @@ pub fn inspect(row_id: &str) -> Result<bool, PluginError> {
     let mut data: Vec<Datum> = Vec::with_capacity(8);
     let mut found = false;
 
-    if let Some(a) = snap.document.as_ref().and_then(|d| d.assembly()) {
+    if let Some(comp_name) = row_id.strip_prefix("unmanaged:") {
+        found = true;
+        push_detail(
+            &mut data,
+            comp_name,
+            "外来未纳管构件",
+            "—",
+            "画布外部模型",
+            "插件不移动/不删改；可在工具栏或 Ribbon 运行「识别收编 / 确认收编」一键纳管",
+            "未纳管",
+        );
+    } else if let Some((title, action_hint)) = match row_id {
+        "r_topo" => Some(("几何与拓扑校核", "点击打开「模型自检」排查孤儿或断链")),
+        "r_interf" => Some(("干涉与规范筛查", "点击打开「干涉检查」查看净距与冲突明细")),
+        "r_tsg21" => Some(("TSG 21-2016 容器划类", "点击打开「技术特性表」核定压力与类别")),
+        "r_mass" => Some(("B-Rep 实测质量核对", "点击「刷新」同步宿主实体 B-Rep 实测质量")),
+        "r_strength" => Some(("GB/T 150.3-2024 强度校核", "点击打开「技术特性表」核定设计压力与壁厚")),
+        _ => None,
+    } {
+        found = true;
+        push_detail(&mut data, title, "校核凭证", row_id, "Fail-Closed Receipt", action_hint, "可联动定位");
+    } else if let Some(a) = snap.document.as_ref().and_then(|d| d.assembly()) {
         if row_id == a.id {
             found = true;
             let name = labelled(&a.id, &a.name);
@@ -231,6 +286,10 @@ fn param_key_label(key: &str) -> &str {
         "rung_count" => "踏棍数",
         "with_cage" => "含护笼",
         "opening" => "开孔",
+        "holder_height_mm" => "夹持器高",
+        "elbow_radius_kind" => "弯头型式",
+        "bend_radius_mm" => "弯曲半径",
+        "wall_thickness_mm" => "壁厚",
         _ => key,
     }
 }

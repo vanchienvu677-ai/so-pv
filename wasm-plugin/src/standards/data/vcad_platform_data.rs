@@ -15,7 +15,10 @@ pub struct SeiLadderDims {
     pub rung_diameter_mm: f64,
     pub handrail_diameter_mm: f64,
     pub handrail_wall_mm: f64,
+    /// GB 4053.3-2009：标高 2m ≤ H < 20m 时扶手/护栏高度（≥1050 mm）。
     pub handrail_height_mm: f64,
+    /// GB 4053.3-2009：标高 H ≥ 20m 时扶手/护栏高度（≥1200 mm）。
+    pub handrail_height_high_mm: f64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -24,10 +27,14 @@ pub struct SeiCageDims {
     pub hoop_thick_mm: f64,
     pub rod_length_mm: f64,
     pub rod_thick_mm: f64,
+    /// GB 4053.1-2009 5.7.4：护笼内侧宽度/直径（650~800 mm，取 700 mm）。
     pub width_mm: f64,
+    /// GB 4053.1-2009 5.7.4：踏棍中心线起护笼内侧深度（650~800 mm，取 700 mm）。
     pub depth_mm: f64,
     pub hoop_spacing_mm: f64,
     pub rod_spacing_mm: f64,
+    /// GB 4053.1-2009 5.7.6：护笼底部距基准面高度（2100~3000 mm）。
+    pub start_height_mm: f64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -44,10 +51,25 @@ pub struct SeiPlatformDims {
     pub grating_cross_thick_mm: f64,
     pub grating_cross_height_mm: f64,
     pub grating_offset_mm: f64,
+    /// GB 4053.3-2009 5.2.2：标高 2m ≤ H < 20m 护栏高度（≥1050 mm）。
     pub rail_height_mm: f64,
+    /// GB 4053.3-2009 5.2.3：标高 H ≥ 20m 护栏高度（≥1200 mm）。
+    pub rail_height_high_mm: f64,
+    /// GB 4053.3-2009 5.6.1：平台踢脚板高度（≥100 mm）。
+    pub toeboard_height_mm: f64,
     pub post_spacing_mm: f64,
     pub rail_tube_diameter_mm: f64,
     pub rail_tube_wall_mm: f64,
+}
+
+/// 按 GB 4053.3-2009 第 5.2.2 / 5.2.3 条根据安装标高（mm）返回强制护栏高度：
+/// 标高 `< 20_000 mm` 取 `1050 mm`，标高 `≥ 20_000 mm` 强制取 `1200 mm`。
+pub const fn gb4053_rail_height_mm(elevation_mm: f64) -> f64 {
+    if elevation_mm >= 20_000.0 {
+        1200.0
+    } else {
+        1050.0
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -97,6 +119,7 @@ pub const SEI_LADDER: SeiLadderDims = SeiLadderDims {
     handrail_diameter_mm: 38.0,
     handrail_wall_mm: 2.5,
     handrail_height_mm: 1050.0,
+    handrail_height_high_mm: 1200.0,
 };
 
 pub const SEI_CAGE: SeiCageDims = SeiCageDims {
@@ -104,10 +127,11 @@ pub const SEI_CAGE: SeiCageDims = SeiCageDims {
     hoop_thick_mm: 5.0,
     rod_length_mm: 40.0,
     rod_thick_mm: 5.0,
-    width_mm: 500.0,
+    width_mm: 700.0,
     depth_mm: 700.0,
     hoop_spacing_mm: 900.0,
     rod_spacing_mm: 250.0,
+    start_height_mm: 2100.0,
 };
 
 pub const SEI_PLATFORM: SeiPlatformDims = SeiPlatformDims {
@@ -124,6 +148,8 @@ pub const SEI_PLATFORM: SeiPlatformDims = SeiPlatformDims {
     grating_cross_height_mm: 5.0,
     grating_offset_mm: 50.0,
     rail_height_mm: 1050.0,
+    rail_height_high_mm: 1200.0,
+    toeboard_height_mm: 100.0,
     post_spacing_mm: 1000.0,
     rail_tube_diameter_mm: 38.0,
     rail_tube_wall_mm: 2.5,

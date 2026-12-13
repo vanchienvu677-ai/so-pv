@@ -3,7 +3,8 @@
 use super::sgn;
 use crate::catalog;
 use crate::core::cad_ops::{
-    annular_ring_op, create_component, cut_bolt_circle_pattern, main_insertion_point,
+    annular_ring_op, clear_radius_inside_bolt_circle, create_component, cut_bolt_circle_pattern,
+    main_insertion_point,
 };
 use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
@@ -238,8 +239,13 @@ pub fn insert_flat_head(raw: &Value) -> Result<Value, PluginError> {
             let d2_r = std_vf
                 .map(|vf| vf.seal_od_mm * 0.5)
                 .unwrap_or_else(|| {
+                    let est_bolt_dia = (bolt_hole_mm - 2.0).max(10.0);
                     (shell_outer_r + (bolt_circle_mm * 0.5 - shell_outer_r) * 0.45)
-                        .min(bolt_circle_mm * 0.5 - bolt_hole_mm)
+                        .min(clear_radius_inside_bolt_circle(
+                            bolt_circle_mm,
+                            est_bolt_dia,
+                            4.0,
+                        ))
                         .max(di * 0.5 + 15.0)
                 });
             let d3_r = std_vf

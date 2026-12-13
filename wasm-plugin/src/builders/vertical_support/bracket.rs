@@ -1,7 +1,7 @@
 //! 支承式支座建造器（NB/T 47065.4-2018 A1~A6 钢板焊制 / B1~B8 钢管焊制）。
 
 use super::helpers::{
-    cut_pad_vent_hole, extrude_arc_pad, extrude_radial_trapezoid_web, radial_box_yz,
+    arc_chord_r, cut_pad_vent_hole, extrude_arc_pad, extrude_radial_trapezoid_web, radial_box_yz,
 };
 use super::VerticalSupportCtx;
 use crate::catalog;
@@ -166,9 +166,10 @@ pub(super) fn build_bracket(
             )?;
             // NB/T 47065.4-2018 表 3：B 型钢管顶部承压托盘取标准尺寸 d3（pad_w_mm）
             let cap_half = (dims.pad_w_mm * 0.5).max(dims.col_od_mm * 0.5 + 12.0);
+            let r_pad_out = r_out + dims.pad_thk_mm;
             radial_box_yz(
                 &format!("Sk_BrkCap_{comp_id}_0"),
-                (r_center - cap_half).max(r_out + dims.pad_thk_mm - 2.0),
+                (r_center - cap_half).max(arc_chord_r(r_pad_out, cap_half) - 3.0),
                 r_center + cap_half,
                 -cap_half,
                 cap_half,
@@ -197,9 +198,10 @@ pub(super) fn build_bracket(
             };
             let rib_x_bot = x_col0 - 1.0;
             let rib_x_top = x_col0 + col_h + 1.0;
-            let r_rib_in = r_out + dims.pad_thk_mm - 2.0;
+            let r_pad_out = r_out + dims.pad_thk_mm;
+            let r_rib_in = arc_chord_r(r_pad_out, side_s + dims.web_thk_mm * 0.5) - 3.0;
             let r_rib_bot = r_center + hl * 0.88;
-            let r_rib_top = (r_rib_in + dims.base_l_mm * 0.65).min(r_rib_bot - 12.0);
+            let r_rib_top = (r_pad_out - 2.0 + dims.base_l_mm * 0.65).min(r_rib_bot - 12.0);
             for (s_idx, s_pos) in [-side_s, side_s].iter().enumerate() {
                 extrude_radial_trapezoid_web(
                     &format!("Sk_BrkRib_{comp_id}_0_{s_idx}"),

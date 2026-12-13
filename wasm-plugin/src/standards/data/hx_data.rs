@@ -36,7 +36,7 @@ pub const GB151_TUBE_PITCH_STANDARDS: &[TubePitchStandardRecord] = &[
         tube_od_mm: 14.0,
         min_pitch_mm: 19.0,
         partition_adjacent_pitch_mm: 32.0,
-        u_bend_min_radius_mm: 28.0,
+        u_bend_min_radius_mm: 30.0,
     },
     TubePitchStandardRecord {
         standard: "GB/T 151-2026",
@@ -50,7 +50,7 @@ pub const GB151_TUBE_PITCH_STANDARDS: &[TubePitchStandardRecord] = &[
         tube_od_mm: 19.0,
         min_pitch_mm: 25.0,
         partition_adjacent_pitch_mm: 38.0,
-        u_bend_min_radius_mm: 38.0,
+        u_bend_min_radius_mm: 40.0,
     },
     TubePitchStandardRecord {
         standard: "GB/T 151-2026",
@@ -64,7 +64,7 @@ pub const GB151_TUBE_PITCH_STANDARDS: &[TubePitchStandardRecord] = &[
         tube_od_mm: 22.0,
         min_pitch_mm: 28.0,
         partition_adjacent_pitch_mm: 42.0,
-        u_bend_min_radius_mm: 44.0,
+        u_bend_min_radius_mm: 45.0,
     },
     TubePitchStandardRecord {
         standard: "GB/T 151-2026",
@@ -85,7 +85,7 @@ pub const GB151_TUBE_PITCH_STANDARDS: &[TubePitchStandardRecord] = &[
         tube_od_mm: 32.0,
         min_pitch_mm: 40.0,
         partition_adjacent_pitch_mm: 52.0,
-        u_bend_min_radius_mm: 64.0,
+        u_bend_min_radius_mm: 65.0,
     },
     TubePitchStandardRecord {
         standard: "GB/T 151-2026",
@@ -127,7 +127,7 @@ pub const GB151_TUBE_PITCH_STANDARDS: &[TubePitchStandardRecord] = &[
         tube_od_mm: 57.0,
         min_pitch_mm: 72.0,
         partition_adjacent_pitch_mm: 80.0,
-        u_bend_min_radius_mm: 114.0,
+        u_bend_min_radius_mm: 115.0,
     },
 ];
 
@@ -140,13 +140,17 @@ pub fn find_gb151_tube_pitch(tube_od_mm: f64) -> Option<&'static TubePitchStanda
         .find(|r| (r.tube_od_mm - tube_od_mm).abs() <= 0.2)
 }
 
+/// GB/T 151-2026 表 7-29 折流板或支持板的最小名义厚度（mm）。
+/// 行：DN `<400`, `400~700`, `>700~900`, `>900~1500`, `>1500~2000`, `>2000~2600`；
+/// 列：无支撑跨距 L `≤300`, `>300~600`, `>600~900`, `>900~1200`, `>1200~1500`, `>1500`。
+/// 注：DN > 1500 且 L ≤ 300 在表 7-29 中标为“—”，此处保守取相邻档（10/12 mm）下限。
 pub const GB151_BAFFLE_MIN_THICKNESS_MM: [[f64; 6]; 6] = [
     [3.0, 4.0, 5.0, 8.0, 10.0, 10.0],
-    [4.0, 5.0, 6.0, 8.0, 10.0, 12.0],
+    [4.0, 5.0, 6.0, 10.0, 10.0, 12.0],
     [5.0, 6.0, 8.0, 10.0, 12.0, 16.0],
     [6.0, 8.0, 10.0, 12.0, 16.0, 16.0],
-    [8.0, 10.0, 12.0, 16.0, 20.0, 20.0],
-    [8.0, 12.0, 14.0, 18.0, 20.0, 22.0],
+    [10.0, 10.0, 12.0, 16.0, 20.0, 20.0],
+    [12.0, 12.0, 14.0, 18.0, 22.0, 24.0],
 ];
 
 pub fn gb151_baffle_min_thickness_mm(shell_dn_mm: f64, unsupported_span_mm: f64) -> Option<f64> {
@@ -157,11 +161,11 @@ pub fn gb151_baffle_min_thickness_mm(shell_dn_mm: f64, unsupported_span_mm: f64)
     {
         return None;
     }
-    let row = if shell_dn_mm <= 300.0 {
+    let row = if shell_dn_mm < 400.0 {
         0
     } else if shell_dn_mm <= 700.0 {
         1
-    } else if shell_dn_mm <= 1000.0 {
+    } else if shell_dn_mm <= 900.0 {
         2
     } else if shell_dn_mm <= 1500.0 {
         3
@@ -196,44 +200,41 @@ pub struct TieRodStandardRecord {
     pub end_length_lb_mm: f64,
 }
 
-pub const GB151_TIE_ROD_SHELL_DN_BANDS_MM: [f64; 9] = [
-    400.0, 700.0, 900.0, 1300.0, 1500.0, 1800.0, 2000.0, 2300.0, 2600.0,
+/// GB/T 151-2026 表 7-42 壳程公称直径上界（不含上界）：
+/// `<400`, `400~<700`, `700~<900`, `900~<1300`, `1300~<1500`, `1500~<1800`, `1800~<2000`, `2000~<2300`, `2300~<2600`, `2600~<2800`
+pub const GB151_TIE_ROD_SHELL_DN_BANDS_MM: [f64; 10] = [
+    400.0, 700.0, 900.0, 1300.0, 1500.0, 1800.0, 2000.0, 2300.0, 2600.0, 2800.0,
 ];
 
-pub const GB151_TIE_ROD_MIN_COUNTS: [[u32; 9]; 3] = [
-    [4, 6, 10, 12, 16, 18, 24, 28, 32],
-    [4, 4, 8, 10, 12, 14, 18, 20, 24],
-    [4, 4, 6, 6, 8, 10, 12, 14, 16],
+/// GB/T 151-2026 表 7-42 拉杆最少数量（行对应表 7-41 拉杆直径 d0 = 10 / 12 / 16 mm）。
+pub const GB151_TIE_ROD_MIN_COUNTS: [[u32; 10]; 3] = [
+    [4, 6, 10, 12, 16, 18, 24, 32, 40, 48],
+    [4, 4, 8, 10, 12, 14, 18, 24, 28, 32],
+    [4, 4, 6, 6, 8, 10, 12, 14, 16, 20],
 ];
 
+/// 按 GB/T 151-2026 表 7-41（拉杆直径按换热管外径 d 选取）与表 7-42（最少数量按 DN 选取）查表。
 pub fn find_gb151_tie_rod(tube_od_mm: f64, shell_dn_mm: f64) -> Option<TieRodStandardRecord> {
     if !tube_od_mm.is_finite()
         || !shell_dn_mm.is_finite()
         || !(10.0..=57.0).contains(&tube_od_mm)
         || shell_dn_mm <= 0.0
-        || shell_dn_mm > 2600.0
+        || shell_dn_mm >= 2800.0
     {
         return None;
     }
-    let (row, max_tube_od_mm) = if tube_od_mm <= 14.0 {
-        (0, 14.0)
-    } else if tube_od_mm <= 25.0 {
-        (1, 25.0)
-    } else {
-        (2, 57.0)
-    };
-    let (tie_rod_dia_mm, thread_depth_la_mm, end_length_lb_mm) = if shell_dn_mm <= 400.0 {
-        (10.0, 13.0, 40.0)
-    } else if shell_dn_mm <= 900.0 {
-        (12.0, 15.0, 50.0)
-    } else if shell_dn_mm <= 2000.0 {
-        (16.0, 20.0, 60.0)
-    } else {
-        (20.0, 25.0, 70.0)
-    };
+    // 表 7-41：10 ≤ d ≤ 14 → d0 = 10；14 < d < 25 → d0 = 12；25 ≤ d ≤ 57 → d0 = 16
+    let (row, max_tube_od_mm, tie_rod_dia_mm, thread_depth_la_mm, end_length_lb_mm) =
+        if tube_od_mm <= 14.0 {
+            (0, 14.0, 10.0, 13.0, 40.0)
+        } else if tube_od_mm < 25.0 {
+            (1, 24.0, 12.0, 15.0, 50.0)
+        } else {
+            (2, 57.0, 16.0, 20.0, 60.0)
+        };
     let col = GB151_TIE_ROD_SHELL_DN_BANDS_MM
         .iter()
-        .position(|&upper| shell_dn_mm <= upper)?;
+        .position(|&upper| shell_dn_mm < upper)?;
     Some(TieRodStandardRecord {
         standard: "GB/T 151-2026",
         max_tube_od_mm,
@@ -255,34 +256,53 @@ pub struct TubesheetHoleToleranceRecord {
     pub baffle_hole_upper_tol_mm: f64,
 }
 
-/// 按换热管外径与制造级别（`"I"` / `"II"`）查询 GB/T 151-2026 管板与折流板管孔公差。
+/// 按换热管外径与制造级别（`"I"` / `"II"`）查询 GB/T 151-2026 钢制管束管板（表 7-13/7-14）
+/// 与折流板（表 7-31/7-32，按常规跨距取 d≤32 为 d+0.40/d+0.50，d>32 为 d+0.70）管孔公差。
 pub fn find_gb151_tubesheet_hole_tolerance(
     tube_od_mm: f64,
     grade: &str,
 ) -> Option<TubesheetHoleToleranceRecord> {
     let is_i = grade.trim().eq_ignore_ascii_case("I") || grade.trim() == "1";
-    // (tube_od, ts_hole, ts_tol, bf_hole, bf_tol)
+    // (tube_od, ts_hole, ts_upper_tol, bf_hole, bf_upper_tol)
     let table: &[(f64, f64, f64, f64, f64)] = if is_i {
+        // 表 7-13（钢制 I 级管板）+ 表 7-31（钢制 I 级折流板，tol +0.30/0）
         &[
+            (10.0, 10.20, 0.05, 10.40, 0.30),
+            (12.0, 12.20, 0.05, 12.40, 0.30),
             (14.0, 14.25, 0.05, 14.40, 0.30),
             (16.0, 16.25, 0.05, 16.40, 0.30),
-            (19.0, 19.25, 0.05, 19.40, 0.30),
-            (25.0, 25.25, 0.05, 25.40, 0.30),
-            (32.0, 32.40, 0.05, 32.40, 0.30),
-            (38.0, 38.45, 0.05, 38.70, 0.30),
-            (45.0, 45.45, 0.05, 45.70, 0.30),
-            (57.0, 57.65, 0.05, 57.70, 0.30),
+            (19.0, 19.25, 0.10, 19.40, 0.30),
+            (20.0, 20.25, 0.10, 20.40, 0.30),
+            (22.0, 22.25, 0.10, 22.40, 0.30),
+            (25.0, 25.25, 0.10, 25.40, 0.30),
+            (30.0, 30.35, 0.10, 30.40, 0.30),
+            (32.0, 32.35, 0.10, 32.40, 0.30),
+            (35.0, 35.40, 0.10, 35.70, 0.30),
+            (38.0, 38.45, 0.10, 38.70, 0.30),
+            (45.0, 45.50, 0.10, 45.70, 0.30),
+            (50.0, 50.55, 0.10, 50.70, 0.30),
+            (55.0, 55.65, 0.15, 55.70, 0.30),
+            (57.0, 57.65, 0.15, 57.70, 0.30),
         ]
     } else {
+        // 表 7-14（钢制 II 级管板）+ 表 7-32（钢制 II 级折流板，tol +0.40/0）
         &[
-            (14.0, 14.40, 0.15, 14.6, 0.40),
-            (16.0, 16.40, 0.20, 16.6, 0.40),
-            (19.0, 19.40, 0.20, 19.6, 0.40),
-            (25.0, 25.40, 0.20, 25.8, 0.40),
-            (32.0, 32.50, 0.30, 32.8, 0.45),
-            (38.0, 38.50, 0.30, 38.8, 0.45),
-            (45.0, 45.50, 0.40, 45.8, 0.50),
-            (57.0, 57.70, 0.40, 58.0, 0.50),
+            (10.0, 10.25, 0.05, 10.50, 0.40),
+            (12.0, 12.25, 0.05, 12.50, 0.40),
+            (14.0, 14.30, 0.05, 14.50, 0.40),
+            (16.0, 16.30, 0.05, 16.50, 0.40),
+            (19.0, 19.30, 0.10, 19.50, 0.40),
+            (20.0, 20.30, 0.10, 20.50, 0.40),
+            (22.0, 22.30, 0.10, 22.50, 0.40),
+            (25.0, 25.30, 0.10, 25.50, 0.40),
+            (30.0, 30.40, 0.10, 30.50, 0.40),
+            (32.0, 32.45, 0.10, 32.50, 0.40),
+            (35.0, 35.45, 0.10, 35.70, 0.40),
+            (38.0, 38.50, 0.10, 38.70, 0.40),
+            (45.0, 45.55, 0.10, 45.70, 0.40),
+            (50.0, 50.60, 0.10, 50.70, 0.40),
+            (55.0, 55.70, 0.15, 55.70, 0.40),
+            (57.0, 57.70, 0.15, 57.70, 0.40),
         ]
     };
     let hit = table.iter().find(|r| (r.0 - tube_od_mm).abs() <= 0.2)?;
@@ -306,15 +326,30 @@ mod tests {
         let p25 = find_gb151_tube_pitch(25.0).unwrap();
         assert_eq!(p25.min_pitch_mm, 32.0);
         assert_eq!(p25.u_bend_min_radius_mm, 50.0);
+        assert_eq!(find_gb151_tube_pitch(19.0).unwrap().u_bend_min_radius_mm, 40.0);
+        assert_eq!(find_gb151_tube_pitch(57.0).unwrap().u_bend_min_radius_mm, 115.0);
 
         assert_eq!(gb151_baffle_min_thickness_mm(800.0, 750.0), Some(8.0));
-        assert_eq!(gb151_baffle_min_thickness_mm(2200.0, 1800.0), Some(22.0));
+        assert_eq!(gb151_baffle_min_thickness_mm(600.0, 1000.0), Some(10.0));
+        assert_eq!(gb151_baffle_min_thickness_mm(2200.0, 1800.0), Some(24.0));
 
+        // 表 7-41/7-42：Φ25 → d0=16，DN1500（1500~<1800）→ 最少 10 根；DN2200 + Φ19（d0=12）→ 24 根
         let tr = find_gb151_tie_rod(25.0, 1500.0).unwrap();
         assert_eq!(tr.tie_rod_dia_mm, 16.0);
-        assert_eq!(tr.min_count, 12);
+        assert_eq!(tr.min_count, 10);
+        let tr19 = find_gb151_tie_rod(19.0, 2200.0).unwrap();
+        assert_eq!(tr19.tie_rod_dia_mm, 12.0);
+        assert_eq!(tr19.min_count, 24);
 
         let tol = find_gb151_tubesheet_hole_tolerance(19.0, "I").unwrap();
         assert_eq!(tol.tubesheet_hole_dia_mm, 19.25);
+        assert_eq!(tol.tubesheet_hole_upper_tol_mm, 0.10);
+        let tol2 = find_gb151_tubesheet_hole_tolerance(25.0, "II").unwrap();
+        assert_eq!(tol2.tubesheet_hole_dia_mm, 25.30);
+        assert_eq!(tol2.baffle_hole_dia_mm, 25.50);
+        for &od in &[10.0, 12.0, 20.0, 22.0] {
+            assert!(find_gb151_tubesheet_hole_tolerance(od, "I").is_some());
+            assert!(find_gb151_tubesheet_hole_tolerance(od, "II").is_some());
+        }
     }
 }

@@ -35,8 +35,14 @@ struct TubeBundleInput {
     layout_pattern: String,
     #[serde(default = "default_passes")]
     tube_passes: u32,
+    #[serde(default = "default_tubesheet_style")]
+    tubesheet_style: String,
+    #[serde(default = "default_flange_pn_mpa")]
+    flange_pn_mpa: f64,
     #[serde(default)]
     tubesheet_thickness_mm: Option<f64>,
+    #[serde(default)]
+    tube_projection_mm: Option<f64>,
     #[serde(default)]
     baffle_count: Option<u32>,
     #[serde(default)]
@@ -73,14 +79,47 @@ fn default_pattern() -> String {
 fn default_passes() -> u32 {
     2
 }
+fn default_tubesheet_style() -> String {
+    "non_flanged".into()
+}
+fn default_flange_pn_mpa() -> f64 {
+    1.6
+}
 fn default_baffle_cut() -> f64 {
     25.0
+}
+
+/// GB/T 151-2026 表 7-27 机械胀接换热管管头默认伸出长度（mm）：
+/// d ≤ 25 → 3 mm，30 ~ 38 → 4 mm，45 ~ 57 → 5 mm（平齐焊传 0）。
+pub fn gb151_default_tube_projection_mm(tube_od_mm: f64) -> f64 {
+    if tube_od_mm <= 25.0 + 1e-6 {
+        3.0
+    } else if tube_od_mm <= 38.0 + 1e-6 {
+        4.0
+    } else {
+        5.0
+    }
+}
+
+/// GB/T 151-2026 附录 L.2 图 L-1 延长部分兼作法兰管板的外径与螺栓孔参数（优先查 NB/T 47022/47021）。
+/// 返回 `(flange_od_mm, bolt_circle_mm, bolt_hole_mm, bolt_count)`。
+pub fn flanged_tubesheet_spec(di_mm: f64, shell_t_mm: f64, pn_mpa: f64) -> (f64, f64, f64, u32) {
+    if let Some(vf) = catalog::vessel_flange_dims("NB/T 47022-2012", pn_mpa, di_mm)
+        .or_else(|| catalog::vessel_flange_dims("NB/T 47021-2012", pn_mpa, di_mm))
+        .or_else(|| catalog::vessel_flange_dims("NB/T 47022-2012", 1.6, di_mm))
+    {
+        return (vf.od_mm, vf.bolt_circle_mm, vf.bolt_hole_mm, vf.bolt_count);
+    }
+    let od = di_mm + 2.0 * shell_t_mm + 160.0;
+    let bc = od - 56.0;
+    let n = (((di_mm / 80.0).ceil() as u32) * 4).clamp(12, 48);
+    (od, bc, 23.0, n)
 }
 fn default_grade() -> String {
     "I".into()
 }
 fn default_max_render() -> u32 {
-    24
+    0
 }
 
 /// 按正三角形（30°）或正方形（90°）排列计算 OTL 圆内的精确布管中心坐标 `(y, z)`（mm）。
@@ -342,6 +381,55 @@ fn safe_baffle_cut(
     best.map(|(_, mid)| mid).unwrap_or(nominal)
 }
 
+/// 弓形缺口切去面积（mm²）：圆盘半径 `r`，弦切线距圆心 `y_cut`（≥0）。
+fn circular_segment_area_mm2(r: f64, y_cut: f64) -> f64 {
+    if r <= 0.0 {
+        return 0.0;
+    }
+    let d = y_cut.clamp(-r, r);
+    r * r * (d / r).acos() - d * (r * r - d * d).max(0.0).sqrt()
+}
+
+/// 单块弓形折流板精确净面积（mm²）：完整圆盘减去弓形缺口面积，再扣除实际落板管孔面积。
+fn baffle_net_area_mm2(
+    baffle_r: f64,
+    y_cut: f64,
+    centers: &[[f64; 2]],
+    hole_r: f64,
+    cut_top: bool,
+) -> f64 {
+    let gross = (PI * baffle_r * baffle_r - circular_segment_area_mm2(baffle_r, y_cut)).max(0.0);
+    let hole_count = centers
+        .iter()
+        .filter(|c| {
+            if cut_top {
+                c[0] + hole_r <= y_cut - 0.5
+            } else {
+                c[0] - hole_r >= -y_cut + 0.5
+            }
+        })
+        .count();
+    (gross - hole_count as f64 * PI * hole_r * hole_r).max(0.0)
+}
+
+/// 单根拉杆组件（拉杆 + 空心定距管 + 末端双六角锁紧螺母）的金属体积（mm³）。
+fn tie_rod_assembly_volume_mm3(
+    tie_dia: f64,
+    clear_len: f64,
+    tie_la: f64,
+    sp_ri: f64,
+    sp_ro: f64,
+    sp_len: f64,
+) -> f64 {
+    let rod_r = tie_dia * 0.5;
+    let rod_vol = PI * rod_r * rod_r * (clear_len + tie_la);
+    let spacer_vol = PI * (sp_ro * sp_ro - sp_ri * sp_ri).max(0.0) * sp_len;
+    let (nut_s, nut_h) = hex_nut_dims_mm(tie_dia);
+    let hex_area = 0.866_025_403_784_438_6 * nut_s * nut_s;
+    let nuts_vol = 2.0 * (hex_area - PI * rod_r * rod_r).max(0.0) * nut_h;
+    rod_vol + spacer_vol + nuts_vol
+}
+
 fn extrude_plate(
     sketch: &str,
     dxf: String,
@@ -480,9 +568,30 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         ));
     }
 
+    let is_flanged_ts = input.tubesheet_style.trim().eq_ignore_ascii_case("flanged");
+    if !is_flanged_ts && !input.tubesheet_style.trim().eq_ignore_ascii_case("non_flanged") {
+        return Err(invalid(
+            "tubesheet_style",
+            "管板型式仅支持 non_flanged（不兼作法兰，图 L-2）或 flanged（延长部分兼作法兰，图 L-1）",
+        ));
+    }
+    let tube_proj = input
+        .tube_projection_mm
+        .unwrap_or_else(|| gb151_default_tube_projection_mm(input.tube_od_mm));
+    if !(0.0..=5.0).contains(&tube_proj) {
+        return Err(invalid(
+            "tube_projection_mm",
+            "GB/T 151-2026 §7.6.2.9：换热管管头露出管板端面长度应在 0 ~ 5 mm 范围内",
+        ));
+    }
+
     let tie_rod = catalog::find_gb151_tie_rod(input.tube_od_mm, di);
     let tie_dia = tie_rod.map(|r| r.tie_rod_dia_mm).unwrap_or(12.0);
     let tie_count = tie_rod.map(|r| r.min_count).unwrap_or(4);
+    let tie_la = tie_rod
+        .map(|r| r.thread_depth_la_mm)
+        .unwrap_or(15.0)
+        .min(ts_thk * 0.65);
     let hole_tol = catalog::find_gb151_tubesheet_hole_tolerance(input.tube_od_mm, &input.grade);
     let ts_hole_dia = hole_tol
         .map(|h| h.tubesheet_hole_dia_mm)
@@ -499,6 +608,13 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         input.tube_passes,
     );
     let actual_tube_count = centers.len() as u32;
+    let grade = input.material.as_deref().unwrap_or("S30408");
+    let host_material = catalog::host_material(grade)?;
+    let is_vertical = doc
+        .assembly()
+        .map(|a| a.orientation.eq_ignore_ascii_case("vertical"))
+        .unwrap_or(false);
+
     let stage = input.stage.as_deref().unwrap_or("full");
     if stage == "tubes" {
         let bundle_name = input
@@ -516,41 +632,75 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         let end = (start + count).min(centers.len());
         return append_tube_chunk(&TubeChunkArgs {
             bundle_name,
-            x0: parent.slot.start_mm,
-            shell_len,
+            x0: parent.slot.start_mm - tube_proj,
+            shell_len: shell_len + 2.0 * tube_proj,
             tube_od_mm: input.tube_od_mm,
+            tube_wall_mm: input.tube_wall_mm,
             ts_hole_dia,
             chunk: &centers[start..end],
             start,
             total_tubes: actual_tube_count,
+            is_vertical,
+            host_material,
         });
     }
     let plates_only = stage == "plates";
-    let tube_len_mm = shell_len;
+    let tube_len_mm = shell_len + 2.0 * tube_proj;
     let heat_area_m2 =
         (actual_tube_count as f64 * PI * input.tube_od_mm * tube_len_mm * 1e-6 * 100.0).round()
             / 100.0;
 
-    let grade = input.material.as_deref().unwrap_or("S30408");
-    let host_material = catalog::host_material(grade)?;
     let rho = catalog::density_kg_m3(grade);
     let preview = store::is_preview();
+    if !preview && !plates_only && input.max_rendered_tubes == 0 && centers.len() > 400 {
+        return Err(invalid(
+            "stage",
+            format!(
+                "当前满布换热管共 {} 根（超过单次全量建模安全阈值 400 根），请改用两阶段分步建模：先传 stage=\"plates\" 生成管板/折流板/拉杆，再按每批 300~400 根传 stage=\"tubes\" 追加换热管；或显式指定 max_rendered_tubes 抽样渲染",
+                centers.len()
+            ),
+        ));
+    }
 
-    // 工程净重计算（换热管 + 双管板扣孔 + 弓形折流板 + 拉杆）
+    // 管板外径：不兼作法兰型取壳体内径 di/2（贴合壳体内壁，消除筒壁重叠）；
+    // 兼作法兰型按 NB/T 47022/47021 查标准法兰外径并配螺栓孔。
+    let flange_spec = is_flanged_ts.then(|| flanged_tubesheet_spec(di, shell_t, input.flange_pn_mpa));
+    let ts_r = flange_spec.map(|(od, _, _, _)| od * 0.5).unwrap_or(di * 0.5);
+    let flange_bolt_area = flange_spec
+        .map(|(_, _, bh, bn)| bn as f64 * PI * (bh * 0.5).powi(2))
+        .unwrap_or(0.0);
+
+    // 工程净重计算（换热管 + 双管板扣孔 + 弓形折流板精确弓形与落板孔 + 拉杆/空心定距管/双锁紧螺母）
     let r_to = input.tube_od_mm * 0.5;
     let r_ti = (r_to - input.tube_wall_mm).max(0.0);
+    let hole_r = ts_hole_dia * 0.5;
     let tubes_mass_kg =
         actual_tube_count as f64 * PI * (r_to * r_to - r_ti * r_ti) * tube_len_mm * 1e-9 * rho;
-    let ts_r = di * 0.5 + shell_t;
-    let ts_net_area = (PI * ts_r * ts_r - actual_tube_count as f64 * PI * r_to * r_to).max(0.0);
+    let ts_net_area = (PI * ts_r * ts_r
+        - actual_tube_count as f64 * PI * hole_r * hole_r
+        - flange_bolt_area)
+        .max(0.0);
     let tubesheets_mass_kg = 2.0 * ts_net_area * ts_thk * 1e-9 * rho;
     let baffle_r = (di * 0.5 - 2.0).max(50.0);
-    let baffle_keep_ratio = (1.0 - input.baffle_cut_pct / 100.0).clamp(0.5, 0.9);
-    let baffle_net_area = (PI * baffle_r * baffle_r * baffle_keep_ratio
-        - actual_tube_count as f64 * PI * r_to * r_to * baffle_keep_ratio)
-        .max(0.0);
-    let baffles_mass_kg = baffle_count as f64 * baffle_net_area * baffle_t * 1e-9 * rho;
-    let tie_rods_mass_kg = tie_count as f64 * PI * (tie_dia * 0.5).powi(2) * clear_len * 1e-9 * rho;
+    let frac = (input.baffle_cut_pct / 100.0).clamp(0.15, 0.45);
+    let nominal_y_cut = baffle_r * (1.0 - 2.0 * frac);
+    let calc_y_cut = safe_baffle_cut(&centers, nominal_y_cut, hole_r, baffle_r);
+    let top_baffle_cnt = baffle_count.div_ceil(2);
+    let bot_baffle_cnt = baffle_count / 2;
+    let top_baffle_area = baffle_net_area_mm2(baffle_r, calc_y_cut, &centers, hole_r, true);
+    let bot_baffle_area = baffle_net_area_mm2(baffle_r, calc_y_cut, &centers, hole_r, false);
+    let baffles_mass_kg = (top_baffle_cnt as f64 * top_baffle_area
+        + bot_baffle_cnt as f64 * bot_baffle_area)
+        * baffle_t
+        * 1e-9
+        * rho;
+    let sp_ri = tie_dia * 0.5 + 1.0;
+    let sp_ro = tie_dia * 0.5 + 4.0;
+    let sp_len = (clear_len - 40.0).max(20.0);
+    let tie_rods_mass_kg = tie_count as f64
+        * tie_rod_assembly_volume_mm3(tie_dia, clear_len, tie_la, sp_ri, sp_ro, sp_len)
+        * 1e-9
+        * rho;
     let total_mass_kg =
         ((tubes_mass_kg + tubesheets_mass_kg + baffles_mass_kg + tie_rods_mass_kg) * 100.0).round()
             / 100.0;
@@ -568,11 +718,15 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     let x0 = parent.slot.start_mm;
     let x1 = parent.slot.end_mm();
 
-    // 可视化管位数与开孔数一致：大直径换热器满布数千孔会使单次插入失去交互性，
-    // 管板孔、折流板孔与换热管严格一一对应。max_rendered_tubes 是建模规模参数，
-    // 不设固定孔数上限；设为实际管数即生成全数量管孔（0 表示全部）。
+    // 可视化管位数与开孔数严格一一对应：默认 max_rendered_tubes = 0 即按真实满布根数
+    // 全量生成管板孔、折流板孔与换热管；仅交互预览阶段（preview=true）在未显式指定
+    // 管数时抽样 24 根以保证拖拽响应流畅，正式提交不受限制。
     let requested = if input.max_rendered_tubes == 0 {
-        centers.len()
+        if preview {
+            centers.len().min(24)
+        } else {
+            centers.len()
+        }
     } else {
         input.max_rendered_tubes as usize
     };
@@ -599,10 +753,11 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         &body,
     )?;
 
-    let frac = (input.baffle_cut_pct / 100.0).clamp(0.15, 0.45);
-    let nominal_y_cut = baffle_r * (1.0 - 2.0 * frac);
-    let hole_r = ts_hole_dia * 0.5;
-    let y_cut = safe_baffle_cut(&hole_centers, nominal_y_cut, hole_r, baffle_r);
+    let y_cut = if hole_centers.len() == centers.len() {
+        calc_y_cut
+    } else {
+        safe_baffle_cut(&hole_centers, nominal_y_cut, hole_r, baffle_r)
+    };
     let common_limit = (y_cut - hole_r - 0.1).max(0.0);
     let common_holes: Vec<[f64; 2]> = hole_centers
         .iter()
@@ -683,16 +838,16 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         sub_bodies.push(master.to_string());
     }
 
-    // 3. 折流板弓形缺口边界处的管孔：母板公共孔未包含，按上下缺口分别补切。
+    // 3. 折流板非缺口侧及缺口边界处的管孔：母板公共孔未包含，按上下缺口分别补切。
     let top_band: Vec<[f64; 2]> = hole_centers
         .iter()
         .copied()
-        .filter(|c| c[0] > common_limit && c[0] + hole_r <= y_cut - 0.5)
+        .filter(|c| c[0].abs() > common_limit && c[0] + hole_r <= y_cut - 0.5)
         .collect();
     let bot_band: Vec<[f64; 2]> = hole_centers
         .iter()
         .copied()
-        .filter(|c| c[0] < -common_limit && c[0] - hole_r >= -y_cut + 0.5)
+        .filter(|c| c[0].abs() > common_limit && c[0] - hole_r >= -y_cut + 0.5)
         .collect();
     cut_plate_holes(
         &format!("Sk_BaffleTopHoles_{cid}"),
@@ -781,15 +936,35 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     )?;
 
     if !preview {
-        // 5. GB/T 151-2026 分程隔板密封槽（tube_passes >= 2 时在左管板外端面精切深 4.5 mm 隔板槽）
+        // 5a. GB/T 151-2026 附录 L.2 兼作法兰型管板：一次贯穿切除左右管板外延环全部法兰螺栓孔
+        if let Some((_, bc_dia, bh_dia, bn)) = flange_spec {
+            if bn > 0 && bh_dia > 2.0 {
+                let bc_r = bc_dia * 0.5;
+                let bolt_centers: Vec<[f64; 2]> = (0..bn)
+                    .map(|k| {
+                        let ang = 2.0 * PI * (k as f64 + 0.5) / (bn as f64);
+                        [bc_r * ang.cos(), bc_r * ang.sin()]
+                    })
+                    .collect();
+                cut_plate_holes(
+                    &format!("Sk_TSFlangeBolts_{cid}"),
+                    &bolt_centers,
+                    bh_dia,
+                    x0 - 1.0,
+                    &[body.clone(), right_ts.clone()],
+                )?;
+            }
+        }
+
+        // 5b. GB/T 151-2026 §7.5.3.2 分程隔板密封槽（槽宽 12 mm ∈ [8,14]，净深 4.5 mm ≥ 4 mm）
         if input.tube_passes >= 2 {
             let slot_half_w = 6.0;
-            let slot_half_len = (otl_radius + 8.0).min(ts_r - 12.0);
+            let slot_half_len = (otl_radius + 8.0).min(di * 0.5 - 10.0);
             if slot_half_len > 20.0 {
                 let sk_pass = format!("Sk_PassGroove_{cid}");
                 let mut g_dxf = String::new();
-                // 2/4/6 管程均含水平主隔板槽
-                g_dxf.push_str(&format!(
+                // 2/4 管程均含水平主隔板槽
+                let horiz_rect = format!(
                     "0\nLINE\n8\n0\n10\n{y0:.4}\n20\n{z0:.4}\n11\n{y1:.4}\n21\n{z0:.4}\n\
                      0\nLINE\n8\n0\n10\n{y1:.4}\n20\n{z0:.4}\n11\n{y1:.4}\n21\n{z1:.4}\n\
                      0\nLINE\n8\n0\n10\n{y1:.4}\n20\n{z1:.4}\n11\n{y0:.4}\n21\n{z1:.4}\n\
@@ -798,9 +973,10 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     y1 = slot_half_w,
                     z0 = -slot_half_len,
                     z1 = slot_half_len
-                ));
+                );
+                g_dxf.push_str(&horiz_rect);
                 if input.tube_passes >= 4 {
-                    // 4/6 管程叠加正交隔板槽（避开中心交汇区间断绘制，确保多轮廓无交叉）
+                    // 4 管程前端左管板叠加正交隔板槽（避开中心交汇区间断绘制，确保多轮廓无交叉）
                     for sgn in [-1.0_f64, 1.0_f64] {
                         let za = sgn * (slot_half_w + 1.0);
                         let zb = sgn * slot_half_len;
@@ -832,40 +1008,87 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                         "targets": [body],
                     }),
                 )?;
+
+                // 4 管程按 GB/T 151-2026 图 7-12 同步在右管板（返回端）外端面切出水平分程隔板槽
+                if input.tube_passes >= 4 {
+                    let sk_pass_r = format!("Sk_PassGrooveR_{cid}");
+                    let dxf_r = format!("0\nSECTION\n2\nENTITIES\n{horiz_rect}0\nENDSEC\n0\nEOF\n");
+                    cmd("sketch.create", json!({ "plane": "YZ", "name": sk_pass_r }))?;
+                    cmd(
+                        "sketch.insert_dxf",
+                        json!({ "sketch": sk_pass_r, "text": dxf_r, "units": "mm", "fixed": true }),
+                    )?;
+                    cmd(
+                        "solid.extrude",
+                        json!({
+                            "sketch": sk_pass_r,
+                            "distance": 5.5,
+                            "start_offset": x1 - 4.5,
+                            "direction": "positive",
+                            "operation": "cut",
+                            "targets": [right_ts],
+                        }),
+                    )?;
+                }
             }
         }
 
-        // 6. GB/T 151-2026 拉杆 + 同轴定距管 + 末端正六角锁紧双螺母（1 组种子 + solid.pattern.circular 环形阵列）
+        // 6. GB/T 151-2026 §7.5.2 图 7-16 左管板拉杆盲孔（孔径 d0+1.0，深 La）+ 拉杆/定距管/双锁紧螺母
         let rod_r = (otl_radius - tie_dia).max(50.0);
         let render_rods = tie_count.min(12);
         if render_rods > 0 {
-            let ang0 = PI / (render_rods as f64);
-            let ry0 = rod_r * ang0.cos();
-            let rz0 = rod_r * ang0.sin();
+            let rod_centers: Vec<[f64; 2]> = (0..render_rods)
+                .map(|k| {
+                    let ang = PI / (render_rods as f64) + 2.0 * PI * (k as f64) / (render_rods as f64);
+                    [rod_r * ang.cos(), rod_r * ang.sin()]
+                })
+                .collect();
+            if tie_la >= 4.0 {
+                let sk_tr_holes = format!("Sk_TieRodHoles_{cid}");
+                cmd("sketch.create", json!({ "plane": "YZ", "name": sk_tr_holes }))?;
+                cmd(
+                    "sketch.insert_dxf",
+                    json!({
+                        "sketch": sk_tr_holes,
+                        "text": dxf_holes(&rod_centers, tie_dia + 1.0),
+                        "units": "mm",
+                        "fixed": true
+                    }),
+                )?;
+                cmd(
+                    "solid.extrude",
+                    json!({
+                        "sketch": sk_tr_holes,
+                        "distance": tie_la + 1.0,
+                        "start_offset": x0 + ts_thk - tie_la,
+                        "direction": "positive",
+                        "operation": "cut",
+                        "targets": [body],
+                    }),
+                )?;
+            }
+            let ry0 = rod_centers[0][0];
+            let rz0 = rod_centers[0][1];
             let rname0 = format!("{body}_rod_0");
             cmd(
                 "solid.cylinder",
                 json!({
                     "radius": tie_dia * 0.5,
-                    "height": clear_len,
-                    "base": [x0 + ts_thk, ry0, rz0],
+                    "height": clear_len + tie_la,
+                    "base": [x0 + ts_thk - tie_la, ry0, rz0],
                     "axis": [1.0, 0.0, 0.0],
                     "operation": "new",
                     "body_name": rname0,
                 }),
             )?;
-            // 定距管（外径 = 拉杆直径 + 8 mm，包覆拉杆跨折流板段）
-            let sp_len = (clear_len - 40.0).max(20.0);
-            cmd(
-                "solid.cylinder",
-                json!({
-                    "radius": tie_dia * 0.5 + 4.0,
-                    "height": sp_len,
-                    "base": [x0 + ts_thk + 20.0, ry0, rz0],
-                    "axis": [1.0, 0.0, 0.0],
-                    "operation": "join",
-                    "targets": [rname0],
-                }),
+            // 空心定距管（内径 = 拉杆直径 + 2 mm 留 1 mm 径向间隙，外径 = 拉杆直径 + 8 mm，独立实体）
+            let sp_name0 = format!("{body}_sp_0");
+            extrude_plate(
+                &format!("Sk_Spacer_{cid}"),
+                dxf_hollow_tubes(&[[ry0, rz0]], sp_ro, sp_ri),
+                x0 + ts_thk + 20.0,
+                sp_len,
+                &sp_name0,
             )?;
             // 拉杆末端 GB/T 6170 正六角双锁紧螺母
             let (nut_s, nut_h) = hex_nut_dims_mm(tie_dia);
@@ -884,22 +1107,28 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 )?;
             }
             sub_bodies.push(rname0.clone());
+            sub_bodies.push(sp_name0.clone());
             if render_rods > 1 {
-                if let Ok(pat) = cmd(
-                    "solid.pattern.circular",
-                    json!({
-                        "bodies": [rname0],
-                        "axis": { "origin": [x0 + ts_thk, 0.0, 0.0], "dir": [1.0, 0.0, 0.0] },
-                        "count": render_rods,
-                        "angle": "360 deg",
-                        "body_name_template": format!("{body}_rod_{{i}}"),
-                        "body_name_start": 1,
-                    }),
-                ) {
-                    if let Some(arr) = pat.get("created_bodies").and_then(|v| v.as_array()) {
-                        for v in arr {
-                            if let Some(s) = v.as_str() {
-                                sub_bodies.push(s.to_string());
+                for (src_body, tmpl) in [
+                    (rname0.as_str(), format!("{body}_rod_{{i}}")),
+                    (sp_name0.as_str(), format!("{body}_sp_{{i}}")),
+                ] {
+                    if let Ok(pat) = cmd(
+                        "solid.pattern.circular",
+                        json!({
+                            "bodies": [src_body],
+                            "axis": { "origin": [x0 + ts_thk, 0.0, 0.0], "dir": [1.0, 0.0, 0.0] },
+                            "count": render_rods,
+                            "angle": "360 deg",
+                            "body_name_template": tmpl,
+                            "body_name_start": 1,
+                        }),
+                    ) {
+                        if let Some(arr) = pat.get("created_bodies").and_then(|v| v.as_array()) {
+                            for v in arr {
+                                if let Some(s) = v.as_str() {
+                                    sub_bodies.push(s.to_string());
+                                }
                             }
                         }
                     }
@@ -907,24 +1136,18 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             }
         }
 
-        // 5. 3D 换热管：全部管圆画在一张 DXF 草图上，一次拉伸生成全部管体。
-        // 逐根 solid.cylinder 会把宿主调用数推高到管数级，DN600 满布即超过 256 次；
-        // 这里按“一张草图 + 一次拉伸”批量化，孔、管仍严格一一对应。
+        // 7. 3D 空心换热管：全部管同心双圆画在一张 DXF 草图上一次拉伸，两端伸出管板端面 tube_proj
         if !hole_centers.is_empty() {
             check_cancelled()?;
-            control::progress(0.75, "批量拉伸换热管");
+            control::progress(0.75, "批量拉伸空心换热管");
             let tube_names: Vec<String> = (0..hole_centers.len())
                 .map(|idx| format!("{body}_t_{idx}"))
                 .collect();
-            let mut dxf = String::with_capacity(hole_centers.len() * 90 + 180);
-            for c in &hole_centers {
-                push_circle(&mut dxf, c[0], c[1], r_to);
-            }
             let created = extrude_tubes(
                 &format!("Sk_Tubes_{cid}"),
-                dxf_wrap(dxf),
-                x0,
-                shell_len,
+                dxf_hollow_tubes(&hole_centers, r_to, r_ti),
+                x0 - tube_proj,
+                tube_len_mm,
                 &tube_names,
             )?;
             sub_bodies.extend(created);
@@ -948,10 +1171,22 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     params.insert("layout_pattern".into(), json!(input.layout_pattern));
     params.insert("tube_passes".into(), json!(input.tube_passes));
     params.insert("actual_tube_count".into(), json!(actual_tube_count));
+    params.insert("rendered_tube_count".into(), json!(hole_centers.len()));
     params.insert("tube_length_mm".into(), json!(tube_len_mm));
+    params.insert("tube_projection_mm".into(), json!(tube_proj));
     params.insert("heat_transfer_area_m2".into(), json!(heat_area_m2));
+    params.insert(
+        "tubesheet_style".into(),
+        json!(if is_flanged_ts { "flanged" } else { "non_flanged" }),
+    );
     params.insert("tubesheet_thickness_mm".into(), json!(ts_thk));
     params.insert("tubesheet_od_mm".into(), json!(ts_r * 2.0));
+    if let Some((_, bc_dia, bh_dia, bn)) = flange_spec {
+        params.insert("flange_pn_mpa".into(), json!(input.flange_pn_mpa));
+        params.insert("flange_bolt_circle_mm".into(), json!(bc_dia));
+        params.insert("flange_bolt_hole_mm".into(), json!(bh_dia));
+        params.insert("flange_bolt_count".into(), json!(bn));
+    }
     params.insert("baffle_count".into(), json!(baffle_count));
     params.insert("baffle_thickness_mm".into(), json!(baffle_t));
     params.insert("baffle_min_thickness_mm".into(), json!(min_baffle_t));
@@ -993,6 +1228,9 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     params.insert("total_mass_kg".into(), json!(total_mass_kg));
     params.insert("material".into(), json!(grade));
     params.insert("body".into(), json!(body));
+    if !sub_bodies.is_empty() {
+        params.insert("sub_bodies".into(), json!(sub_bodies));
+    }
     params.insert("component_name".into(), json!(comp_name));
 
     doc.assembly_mut().attachments.push(Attachment {
@@ -1017,6 +1255,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         "stage": if plates_only { "plates" } else { "full" },
         "body": body,
         "actual_tube_count": actual_tube_count,
+        "rendered_tube_count": hole_centers.len(),
         "heat_transfer_area_m2": heat_area_m2,
         "baffle_count": baffle_count,
         "baffle_thickness_mm": baffle_t,
@@ -1032,13 +1271,28 @@ struct TubeChunkArgs<'a> {
     x0: f64,
     shell_len: f64,
     tube_od_mm: f64,
+    tube_wall_mm: f64,
     ts_hole_dia: f64,
     chunk: &'a [[f64; 2]],
     start: usize,
     total_tubes: u32,
+    is_vertical: bool,
+    host_material: &'a str,
 }
 
-/// 分步追加：在已有管束组件上补切一段管孔并拉伸对应换热管。
+/// 空心换热管批量 DXF：每根管同心绘制外圆 r_to 与内圆 r_ti，一次拉伸即成空心圆管。
+fn dxf_hollow_tubes(centers: &[[f64; 2]], r_to: f64, r_ti: f64) -> String {
+    let mut dxf = String::with_capacity(centers.len() * 180 + 180);
+    for c in centers {
+        push_circle(&mut dxf, c[0], c[1], r_to);
+        if r_ti > 0.1 && r_ti + 0.1 < r_to {
+            push_circle(&mut dxf, c[0], c[1], r_ti);
+        }
+    }
+    dxf_wrap(dxf)
+}
+
+/// 分步追加：在已有管束组件上补切一段管孔并拉伸对应空心换热管。
 /// 每步只处理 chunk_count 根，避免单次宿主调用/耗时超限。
 fn append_tube_chunk(args: &TubeChunkArgs<'_>) -> Result<Value, PluginError> {
     let TubeChunkArgs {
@@ -1046,10 +1300,13 @@ fn append_tube_chunk(args: &TubeChunkArgs<'_>) -> Result<Value, PluginError> {
         x0,
         shell_len,
         tube_od_mm,
+        tube_wall_mm,
         ts_hole_dia,
         chunk,
         start,
         total_tubes,
+        is_vertical,
+        host_material,
     } = *args;
     let list = cmd("component.list", json!({}))?;
     let comps = list
@@ -1081,7 +1338,7 @@ fn append_tube_chunk(args: &TubeChunkArgs<'_>) -> Result<Value, PluginError> {
         .unwrap_or_default();
     let plates: Vec<String> = bodies
         .iter()
-        .filter(|n| !n.contains("_rod_") && !n.contains("_t_"))
+        .filter(|n| !n.contains("_rod_") && !n.contains("_sp_") && !n.contains("_t_"))
         .cloned()
         .collect();
     if plates.len() < 2 {
@@ -1092,6 +1349,21 @@ fn append_tube_chunk(args: &TubeChunkArgs<'_>) -> Result<Value, PluginError> {
                 plates.len()
             ),
         ));
+    }
+
+    // 立式管束的板件在 stage=plates 末尾已绕 Y 轴旋转 -90° 至 +Z 轴；
+    // 追加批次时临时将板件转回标准 +X 卧式坐标完成精确开孔与拉管，再与新增管体一同转回 +Z 轴，
+    // 既保证与已有板件严格对孔，又避免外层对整组件做二次 -90° 旋转。
+    if is_vertical {
+        cmd(
+            "solid.move",
+            json!({
+                "bodies": plates,
+                "origin": [0.0, 0.0, 0.0],
+                "axis": [0.0, 1.0, 0.0],
+                "angle": 90.0,
+            }),
+        )?;
     }
 
     check_cancelled()?;
@@ -1111,30 +1383,78 @@ fn append_tube_chunk(args: &TubeChunkArgs<'_>) -> Result<Value, PluginError> {
     let names: Vec<String> = (0..chunk.len())
         .map(|i| format!("{bundle_name}_t_{}", start + i))
         .collect();
-    let mut dxf = String::with_capacity(chunk.len() * 90 + 180);
-    for c in chunk {
-        push_circle(&mut dxf, c[0], c[1], tube_od_mm * 0.5);
-    }
-    extrude_tubes(
+    let r_to = tube_od_mm * 0.5;
+    let r_ti = (r_to - tube_wall_mm).max(0.0);
+    let created_tubes = extrude_tubes(
         &format!("Sk_AppendTubes_{start}"),
-        dxf_wrap(dxf),
+        dxf_hollow_tubes(chunk, r_to, r_ti),
         x0,
         shell_len,
         &names,
     )?;
+
+    if is_vertical {
+        let mut to_vertical = plates;
+        to_vertical.extend(created_tubes.iter().cloned());
+        let refs: Vec<&str> = to_vertical.iter().map(String::as_str).collect();
+        crate::core::cad_ops::rotate_vertical_bodies(&refs)?;
+    }
+
+    cmd(
+        "material.assign",
+        json!({ "bodies": created_tubes, "material": host_material }),
+    )?;
     // 回到设计根，后续命令和用户操作不被留在管束组件内。
     cmd("component.activate", json!({ "component": 0 }))?;
 
-    Ok(json!({
+    // 将新增换热管实体名去重追加回 attachment.params.sub_bodies 并刷新已渲染管数。
+    let mut data_revision: Option<u64> = None;
+    if let Ok(mut doc) = store::open(None) {
+        if let Some(att) = doc
+            .assembly_mut()
+            .attachments
+            .iter_mut()
+            .find(|t| t.kind == "tube_bundle" && t.component.as_deref() == Some(bundle_name))
+        {
+            let mut sub: Vec<String> = att
+                .params
+                .get("sub_bodies")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            for tname in &created_tubes {
+                if !sub.contains(tname) {
+                    sub.push(tname.clone());
+                }
+            }
+            let rendered_cnt = sub.iter().filter(|n| n.contains("_t_")).count();
+            att.params.insert("sub_bodies".into(), json!(sub));
+            att.params
+                .insert("rendered_tube_count".into(), json!(rendered_cnt));
+            data_revision = Some(store::save(&mut doc)?);
+        }
+    }
+
+    let mut resp = json!({
         "ok": true,
         "kind": "tube_bundle",
         "stage": "tubes",
         "bundle_name": bundle_name,
-        "added": chunk.len(),
-        "next_start": start + chunk.len(),
+        "added": created_tubes.len(),
+        "next_start": start + created_tubes.len(),
         "total_tubes": total_tubes,
-        "plate_count": plates.len(),
-    }))
+        "plate_count": bodies.iter().filter(|n| !n.contains("_rod_") && !n.contains("_sp_") && !n.contains("_t_")).count(),
+        "skip_vertical_rotation": true,
+    });
+    if let Some(rev) = data_revision {
+        resp["data_revision"] = json!(rev);
+    }
+    Ok(resp)
 }
 
 #[cfg(test)]
@@ -1159,5 +1479,58 @@ mod tests {
         // 顶部切口 25% => 最大 Y 不超过 250 mm
         let max_y = pts.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max);
         assert!((max_y - 250.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn default_max_rendered_tubes_is_full_zero() {
+        assert_eq!(default_max_render(), 0);
+        let input: TubeBundleInput = serde_json::from_value(json!({
+            "parent_id": "shell_1"
+        }))
+        .expect("default TubeBundleInput should deserialize");
+        assert_eq!(input.max_rendered_tubes, 0);
+    }
+
+    #[test]
+    fn hollow_tubes_dxf_emits_concentric_outer_and_inner_circles() {
+        let dxf = dxf_hollow_tubes(&[[0.0, 0.0], [32.0, 0.0]], 12.5, 10.0);
+        assert_eq!(dxf.matches("CIRCLE").count(), 4);
+        assert!(dxf.contains("12.5000"));
+        assert!(dxf.contains("10.0000"));
+    }
+
+    #[test]
+    fn gb151_tubesheet_projection_and_flanged_spec_match_standard() {
+        assert_eq!(gb151_default_tube_projection_mm(19.0), 3.0);
+        assert_eq!(gb151_default_tube_projection_mm(25.0), 3.0);
+        assert_eq!(gb151_default_tube_projection_mm(32.0), 4.0);
+        assert_eq!(gb151_default_tube_projection_mm(57.0), 5.0);
+        let (od, bc, bh, bn) = flanged_tubesheet_spec(800.0, 12.0, 1.6);
+        assert_eq!(od, 960.0);
+        assert_eq!(bc, 915.0);
+        assert_eq!(bh, 27.0);
+        assert_eq!(bn, 24);
+    }
+
+    #[test]
+    fn baffle_segment_and_tie_rod_assembly_mass_match_geometry() {
+        // 25% 切口高度对应的弓形切除面积应约为 19.55%，而不是 25%
+        let r = 298.0;
+        let cap_ratio = circular_segment_area_mm2(r, r * 0.5) / (PI * r * r);
+        assert!((cap_ratio - 0.1955).abs() < 0.001, "cap_ratio={cap_ratio}");
+
+        // DN600, Φ25×2.5 中心距 32 双管程：验证精确折流板净面积与拉杆+空心定距管体积
+        let centers = compute_tube_centers(287.5, 25.0, 32.0, 44.0, "triangular", 2);
+        let hole_r = 25.25 * 0.5;
+        let y_cut = safe_baffle_cut(&centers, r * 0.5, hole_r, r);
+        let net_top = baffle_net_area_mm2(r, y_cut, &centers, hole_r, true);
+        let net_bot = baffle_net_area_mm2(r, y_cut, &centers, hole_r, false);
+        assert!((net_top - net_bot).abs() < 1e-6);
+        assert!(net_top > 110_000.0 && net_top < 150_000.0, "net_top={net_top}");
+
+        // Φ16 拉杆 + Φ24×3 空心定距管 + 2×M16 螺母，S30408 单套约 6.2 kg（远小于实心 Φ24 的 7.1 kg，且含定距管而非仅拉杆 3.14 kg）
+        let vol = tie_rod_assembly_volume_mm3(16.0, 1952.0, 15.0, 9.0, 12.0, 1912.0);
+        let kg = vol * 1e-9 * 7930.0;
+        assert!(kg > 6.0 && kg < 6.4, "tie_rod_assy_kg={kg}");
     }
 }

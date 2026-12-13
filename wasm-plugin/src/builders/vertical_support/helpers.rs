@@ -1,9 +1,18 @@
 //! 立式支座共享几何辅助原语（径向矩形拉伸、弧形贴壁垫板、径向三角筋板）。
 
-use crate::craft::plugin::types::PluginError;
+use crate::core::cad_ops::extract_feature_ref;
 use crate::core::pipeline::radial_dir;
+use crate::craft::plugin::types::PluginError;
 use crate::store::cmd;
 use serde_json::json;
+
+/// 计算外半径 `radius_mm` 的圆柱面在切向偏心 `s_max_mm` 处的真实弦向半径（mm）。
+/// 偏心筋板、支腿翼缘、螺栓座竖筋等内端必须小于该值并留埋入余量，防止外侧边缘在圆弧曲面上悬空脱焊。
+pub(super) fn arc_chord_r(radius_mm: f64, s_max_mm: f64) -> f64 {
+    let r = radius_mm.max(0.0);
+    let s = s_max_mm.abs().min((r - 1.0).max(0.0));
+    (r * r - s * s).max(0.0).sqrt()
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn radial_box_yz(
@@ -64,12 +73,7 @@ pub(super) fn radial_box_yz_feature(
         args["start_offset"] = json!(x_start);
     }
     let reply = cmd("solid.extrude", args)?;
-    Ok(reply
-        .get("name")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or(sk_name)
-        .to_string())
+    Ok(extract_feature_ref(&reply, sk_name))
 }
 
 /// 弧形贴壁垫板：在 YZ 平面画“外弧 + 径向边 + 内弧 + 径向边”的环扇区，沿 +X 拉伸。
@@ -262,4 +266,17 @@ pub(super) fn cut_pad_vent_hole(
         }),
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::arc_chord_r;
+
+    #[test]
+    fn arc_chord_r_matches_circle_and_clamps() {
+        assert!((arc_chord_r(1000.0, 0.0) - 1000.0).abs() < 1e-9);
+        assert!((arc_chord_r(500.0, 300.0) - 400.0).abs() < 1e-9);
+        assert!((arc_chord_r(500.0, -300.0) - 400.0).abs() < 1e-9);
+        assert!(arc_chord_r(200.0, 260.0) > 0.0);
+    }
 }

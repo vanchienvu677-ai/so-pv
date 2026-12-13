@@ -15,7 +15,7 @@ use crate::schema::Document;
 use crate::store;
 use nozzle_flange::{patch_manhole, patch_nozzle, patch_repad, patch_vessel_flange};
 use serde_json::{json, Map, Value};
-use shell_head::{patch_cone, patch_head_common, patch_tech_spec};
+use shell_head::{patch_cone, patch_delete, patch_head_common, patch_init, patch_tech_spec};
 use support_equip::{
     patch_accessory, patch_coil, patch_internal, patch_stiffener, patch_support, patch_tube_bundle,
     patch_vertical_support,
@@ -41,6 +41,8 @@ pub fn patch_fields(entry: &str, values: &Value, doc: Option<&Document>) -> Valu
         "insert-stiffener" => patch_stiffener(values, doc),
         "insert-coil" => patch_coil(values, doc),
         "pv-tech-spec" => patch_tech_spec(values, doc),
+        "pv-init" => patch_init(values, doc),
+        "pv-delete" => patch_delete(values, doc),
         _ => Map::new(),
     };
     Value::Object(map)
@@ -290,5 +292,85 @@ mod tests {
         );
         assert_eq!(vp["parent_id"]["value"], json!("head_1"));
         assert_eq!(vp["radial_offset_mm"]["visible"], json!(true));
+    }
+
+    #[test]
+    fn delete_and_init_dialogs_emit_dynamic_choices_and_safety_guards() {
+        let doc = sample_doc();
+
+        // pv-delete：选中带挂靠管口的 shell_1 时显示级联确认与下拉列表
+        let del_main = patch_fields("pv-delete", &json!({ "id": "shell_1" }), Some(&doc));
+        assert_eq!(
+            del_main["id"]["choices"],
+            json!(["shell_1", "head_1", "nozzle_1"])
+        );
+        assert_eq!(del_main["cascade_attachments"]["visible"], json!(true));
+
+        // pv-delete：选中附属件 nozzle_1 时隐藏级联确认
+        let del_att = patch_fields("pv-delete", &json!({ "id": "nozzle_1" }), Some(&doc));
+        assert_eq!(del_att["cascade_attachments"]["visible"], json!(false));
+
+        // pv-init：布置型式未变更时隐藏 confirm_rotate；切换为 vertical 时显示并附带警告提示
+        let init_same = patch_fields("pv-init", &json!({ "orientation": "horizontal" }), Some(&doc));
+        assert_eq!(init_same["confirm_rotate"]["visible"], json!(false));
+        let init_switch = patch_fields("pv-init", &json!({ "orientation": "vertical" }), Some(&doc));
+        assert_eq!(init_switch["confirm_rotate"]["visible"], json!(true));
+        assert!(init_switch["confirm_rotate"]["hint"]
+            .as_str()
+            .unwrap()
+            .contains("-90°"));
+    }
+
+    #[test]
+    fn cone_manhole_internal_and_parent_choices_follow_engineering_guards() {
+        let doc = sample_doc();
+
+        // 1) insert-cone 不覆盖用户已手动修改的 large_diameter_mm
+        let cone_manual = patch_fields(
+            "insert-cone",
+            &json!({ "large_diameter_mm": 1200.0 }),
+            Some(&doc),
+        );
+        assert!(cone_manual["large_diameter_mm"].get("value").is_none());
+        assert_eq!(cone_manual["large_diameter_mm"]["default"], json!(1600.0));
+
+        // 2) insert-manhole：HG/T 21518 DN600 过滤掉无效压力等级（PN63 仅覆盖 DN400）；HG/T 21515 隐藏吊柱
+        let mh_600 = patch_fields(
+            "insert-manhole",
+            &json!({
+                "parent_id": "shell_1",
+                "standard": "HG/T 21518-2014",
+                "dn": 600,
+                "pressure_rating": "PN63"
+            }),
+            Some(&doc),
+        );
+        let choices = mh_600["pressure_rating"]["choices"].as_array().unwrap();
+        assert!(!choices.contains(&json!("PN63")));
+        assert!(choices.contains(&json!("PN40")));
+
+        let mh_21515 = patch_fields(
+            "insert-manhole",
+            &json!({ "parent_id": "shell_1", "standard": "HG/T 21515-2014", "dn": 450 }),
+            Some(&doc),
+        );
+        assert_eq!(mh_21515["with_davit"]["visible"], json!(false));
+
+        // 3) insert-internal：搪玻璃衬里禁止开壳体通气孔，自动隐藏并置 false
+        let lining = patch_fields(
+            "insert-internal",
+            &json!({
+                "parent_id": "shell_1",
+                "internal_type": "lining",
+                "lining_material": "GLASS"
+            }),
+            Some(&doc),
+        );
+        assert_eq!(lining["with_vent_hole"]["visible"], json!(false));
+        assert_eq!(lining["with_vent_hole"]["value"], json!(false));
+
+        // 4) parent_id 自动输出下拉 choices
+        let nz = patch_fields("insert-nozzle", &json!({}), Some(&doc));
+        assert_eq!(nz["parent_id"]["choices"], json!(["shell_1", "head_1"]));
     }
 }

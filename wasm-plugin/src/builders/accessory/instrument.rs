@@ -5,11 +5,11 @@
 //! - `level_gauge`：HG/T 21588~21590-1995 / HG/T 21584-1995 液位计
 //! - `earthing_lug`：HG/T 20675-1990 接地板
 
-use super::helpers::{cut_bolt_ring, extrude_radial_plate};
+use super::helpers::{arc_chord_r, cut_bolt_ring, extrude_radial_plate};
 use super::AccessoryCtx;
 use crate::catalog;
 use crate::core::cad_ops::{
-    add_stud_hex_nuts_ring, create_component, hex_nut_dims_mm, washer_dims_mm,
+    add_stud_hex_nuts_ring, append_sub_bodies, create_component, hex_nut_dims_mm, washer_dims_mm,
 };
 use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
@@ -37,10 +37,15 @@ pub(super) fn build_nameplate(
     }
     control::progress(0.2, &format!("创建铭牌及支架 {id}"));
     let (comp_id, cname, bname) = create_component("NAMEPLATE")?;
-    // 支架腿
+    // 支架腿（按切向半宽 40 mm 弦高内缩，消除小径筒体边缘月牙缝）
+    let r_np_in = if ctx.is_head {
+        r_out - 2.0
+    } else {
+        arc_chord_r(r_out, 40.0) - 2.5
+    };
     extrude_radial_plate(
         &format!("Sk_NpLeg_{comp_id}"),
-        r_out - 2.0,
+        r_np_in,
         r_out + standoff,
         40.0,
         input.angle_deg,
@@ -325,7 +330,7 @@ pub(super) fn build_sight_glass(
         let stack_h = flg_h + 9.0 + cover_thk;
         let stud_len = stack_h + 2.0 * (washer_t + nut_h) + 10.0;
         let neck_pt = pt_at(sdims.neck_height_mm);
-        add_stud_hex_nuts_ring(
+        let fasteners = add_stud_hex_nuts_ring(
             &bname,
             "sgst",
             neck_pt,
@@ -341,6 +346,7 @@ pub(super) fn build_sight_glass(
             n_bolts,
             true,
         )?;
+        append_sub_bodies(params, fasteners);
     }
     params.insert("dn".into(), json!(dn));
     params.insert("od_mm".into(), json!(sdims.od_mm));
@@ -377,13 +383,19 @@ pub(super) fn build_level_gauge(
     let (_cid, cname, bname) = create_component(&format!("LEVEL_GAUGE_L{cdist:.0}"))?;
     let x1 = x_abs - cdist / 2.0;
     let x2 = x_abs + cdist / 2.0;
-    // 下接管（从壳体外壁伸入配对法兰内 2 mm，保证水密重叠无共面间隙）
+    let r_lg_in = if ctx.is_head {
+        r_out - 2.0
+    } else {
+        arc_chord_r(r_out, pipe_od * 0.5) - 3.0
+    };
+    let lg_nozzle_h = (r_out + 102.0) - r_lg_in;
+    // 下接管（按管外径弦高贴合筒壁并伸入配对法兰内 2 mm，保证水密重叠）
     cmd(
         "solid.cylinder",
         json!({
             "radius": pipe_od / 2.0,
-            "height": 104.0,
-            "base": [x1, d[1] * (r_out - 2.0), d[2] * (r_out - 2.0)],
+            "height": lg_nozzle_h,
+            "base": [x1, d[1] * r_lg_in, d[2] * r_lg_in],
             "axis": d,
             "operation": "new",
             "body_name": bname,
@@ -396,8 +408,8 @@ pub(super) fn build_level_gauge(
             "solid.cylinder",
             json!({
                 "radius": pipe_od / 2.0,
-                "height": 104.0,
-                "base": [x2, d[1] * (r_out - 2.0), d[2] * (r_out - 2.0)],
+                "height": lg_nozzle_h,
+                "base": [x2, d[1] * r_lg_in, d[2] * r_lg_in],
                 "axis": d,
                 "operation": "new",
                 "body_name": top_b,
@@ -570,12 +582,13 @@ pub(super) fn build_level_gauge(
         let tail_expose = 6.0;
         let stud_len = pair_total_thk + 2.0 * (washer_t + nut_h + tail_expose);
         for (idx, &xf) in [x1, x2].iter().enumerate() {
+            let r_cut_start = r_lg_in - 2.0;
             cmd(
                 "solid.cylinder",
                 json!({
                     "radius": bore_r,
-                    "height": 102.0 + pair_total_thk + 6.0,
-                    "base": [xf, d[1] * (r_out - 4.0), d[2] * (r_out - 4.0)],
+                    "height": (r_out + 100.0 + pair_total_thk + 6.0) - r_cut_start,
+                    "base": [xf, d[1] * r_cut_start, d[2] * r_cut_start],
                     "axis": d,
                     "operation": "cut",
                     "targets": [bname],
@@ -584,7 +597,7 @@ pub(super) fn build_level_gauge(
             let tag = format!("lg{}", idx + 1);
             let f_base = [xf, d[1] * r_flg, d[2] * r_flg];
             cut_bolt_ring(&bname, &tag, f_base, d, u, v, bc_r, hr_b, n_b, pair_total_thk)?;
-            add_stud_hex_nuts_ring(
+            let fasteners = add_stud_hex_nuts_ring(
                 &bname,
                 &tag,
                 f_base,
@@ -600,6 +613,7 @@ pub(super) fn build_level_gauge(
                 n_b as u32,
                 true,
             )?;
+            append_sub_bodies(params, fasteners);
         }
     }
     params.insert("dn".into(), json!(dn));

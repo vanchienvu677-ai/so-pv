@@ -1,4 +1,4 @@
-//! so-pv（湖阳 PV 压力容器）—— SolidCraft Wasm 插件入口（v0.9.0）。
+//! so-pv（湖阳 PV 压力容器）—— SolidCraft Wasm 插件入口（v0.9.4）。
 //!
 //! 已打通的全套压力容器参数化建模链路：
 //! - `storage@0.1` Schema v2 的读写、乐观锁校验与失败回滚；
@@ -116,15 +116,40 @@ fn init(params: &Value) -> Result<Value, PluginError> {
     let created = existing.is_none();
     let mut doc = store::open(if_revision)?;
     doc.schema_version = schema::SCHEMA_VERSION;
+    let mut rotated_components = 0usize;
     if let Some(orient) = params
         .get("orientation")
         .and_then(|v| v.as_str())
         .map(str::trim)
+        .filter(|s| s.eq_ignore_ascii_case("vertical") || s.eq_ignore_ascii_case("horizontal"))
     {
-        if orient.eq_ignore_ascii_case("vertical") {
-            doc.assembly_mut().orientation = "vertical".into();
-        } else if orient.eq_ignore_ascii_case("horizontal") {
-            doc.assembly_mut().orientation = "horizontal".into();
+        let target = if orient.eq_ignore_ascii_case("vertical") {
+            "vertical"
+        } else {
+            "horizontal"
+        };
+        let cur_orient = doc
+            .assembly()
+            .map(|a| a.orientation.as_str())
+            .unwrap_or("horizontal");
+        let has_geom = doc
+            .assembly()
+            .map(|a| !a.main_components.is_empty() || !a.attachments.is_empty())
+            .unwrap_or(false);
+        if !cur_orient.eq_ignore_ascii_case(target) && has_geom {
+            let confirm_rotate = params
+                .get("confirm_rotate")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if !confirm_rotate {
+                return Err(error::invalid(
+                    "orientation",
+                    "当前设备已有 3D 构件，直接修改布置型式会导致几何与元数据撕裂；请勾选「同步旋转已有模型」(confirm_rotate=true) 执行安全方位切换",
+                ));
+            }
+            rotated_components = reconcile::switch_orientation(&mut doc, target)?;
+        } else {
+            doc.assembly_mut().orientation = target.into();
         }
     }
     let orientation = doc
@@ -136,6 +161,7 @@ fn init(params: &Value) -> Result<Value, PluginError> {
         "ok": true,
         "created": created,
         "orientation": orientation,
+        "rotated_components": rotated_components,
         "schema_version": schema::SCHEMA_VERSION,
         "data_revision": revision,
     }))
@@ -156,6 +182,7 @@ impl Guest for SoPv {
                     | "pv-tech-spec"
                     | "pv-wizard-horizontal-tank"
                     | "pv-adopt-confirm"
+                    | "pv-delete"
                     | "insert-shell"
                     | "insert-head"
                     | "insert-cone"
@@ -213,12 +240,19 @@ impl Guest for SoPv {
                     .map(str::trim)
                     .filter(|s| !s.is_empty());
                 let (target_row, open_form) = match explicit_row {
-                    Some(r) => (
-                        r.to_string(),
-                        p.get("open_form")
-                            .and_then(|v| v.as_bool())
-                            .unwrap_or(false),
-                    ),
+                    Some(r) => {
+                        let auto_open = r.starts_with("unmanaged:")
+                            || matches!(
+                                r,
+                                "r_topo" | "r_interf" | "r_tsg21" | "r_mass" | "r_strength"
+                            );
+                        (
+                            r.to_string(),
+                            p.get("open_form")
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(auto_open),
+                        )
+                    }
                     None => (
                         store::pref_get_str("last_selected_row").unwrap_or_default(),
                         true,
@@ -235,6 +269,7 @@ impl Guest for SoPv {
             }
             "pv-adopt" => adopt::scan()?,
             "pv-adopt-confirm" => adopt::confirm(&p)?,
+            "pv-delete" => reconcile::delete_component(&p)?,
             "insert-shell" => {
                 reconcile::execute_insert("insert-shell", &p, builders::shell_head::insert_shell)?
             }
@@ -292,7 +327,38 @@ impl Guest for SoPv {
             "insert-accessory" => {
                 reconcile::execute_insert("insert-accessory", &p, builders::accessory::insert)?
             }
-            "pv-sync" => builders::shell_head::sync_layout(&p)?,
+            "pv-sync" => {
+                // 前置校验 if_revision 乐观锁，防止存在脏件时绕过并发冲突检测。
+                if let Some(v) = p.get("if_revision").filter(|v| !v.is_null()) {
+                    let rev = v
+                        .as_u64()
+                        .ok_or_else(|| error::invalid("if_revision", "数据修订号必须是非负整数"))?;
+                    let _ = store::open(Some(rev))?;
+                }
+                let (reconciled_dirty, reapplied_openings, reconcile_failures) =
+                    reconcile::reconcile_pending_and_dirty()?;
+                let mut sync_params = p.clone();
+                if (!reconciled_dirty.is_empty() || !reapplied_openings.is_empty())
+                    && sync_params.is_object()
+                {
+                    if let Some(obj) = sync_params.as_object_mut() {
+                        obj.remove("if_revision");
+                    }
+                }
+                let mut out = builders::shell_head::sync_layout(&sync_params)?;
+                if let Some(obj) = out.as_object_mut() {
+                    if !reconciled_dirty.is_empty() {
+                        obj.insert("reconciled_dirty".into(), json!(reconciled_dirty));
+                    }
+                    if !reapplied_openings.is_empty() {
+                        obj.insert("reapplied_openings".into(), json!(reapplied_openings));
+                    }
+                    if !reconcile_failures.is_empty() {
+                        obj.insert("reconcile_failures".into(), json!(reconcile_failures));
+                    }
+                }
+                out
+            }
             other => {
                 return Err(error::invalid("entry", format!("未知入口 {other}")));
             }
@@ -308,6 +374,7 @@ impl Guest for SoPv {
                     | "pv-wizard-horizontal-tank"
                     | "pv-batch-nozzle"
                     | "pv-adopt-confirm"
+                    | "pv-delete"
                     | "insert-shell"
                     | "insert-head"
                     | "insert-cone"

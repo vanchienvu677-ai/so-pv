@@ -22,24 +22,47 @@ pub struct ManholeSpec {
 
 pub fn manhole_spec(standard: &str) -> ManholeSpec {
     let std_u = standard.to_ascii_uppercase();
-    let is_handhole = std_u.contains("21529")
+    let is_handhole = std_u.contains("21528")
+        || std_u.contains("21529")
         || std_u.contains("21530")
-        || std_u.contains("21531");
+        || std_u.contains("21531")
+        || std_u.contains("21532")
+        || std_u.contains("21533")
+        || std_u.contains("21534")
+        || std_u.contains("21535");
     let (dn_choices, rating_choices): (&'static [f64], &'static [&'static str]) =
         if std_u.contains("21515") {
             (&[400.0, 450.0, 500.0, 600.0], &["常压"])
-        } else if std_u.contains("21516") || std_u.contains("21519") || std_u.contains("21522") {
+        } else if std_u.contains("21525") {
+            (&[400.0, 450.0, 500.0], &["常压"])
+        } else if std_u.contains("21526") {
+            (&[450.0], &["PN6"])
+        } else if std_u.contains("21527") {
+            (&[400.0, 450.0, 500.0], &["PN6"])
+        } else if std_u.contains("21516") {
             (&[400.0, 450.0, 500.0, 600.0], &["PN6"])
-        } else if std_u.contains("21517") || std_u.contains("21520") || std_u.contains("21523") {
+        } else if std_u.contains("21519") || std_u.contains("21522") {
+            (&[450.0, 500.0, 600.0], &["PN6"])
+        } else if std_u.contains("21517") {
+            (&[400.0, 450.0, 500.0, 600.0], &["PN10", "PN16"])
+        } else if std_u.contains("21520") || std_u.contains("21523") {
             (&[450.0, 500.0, 600.0], &["PN10", "PN16"])
-        } else if std_u.contains("21518") || std_u.contains("21521") || std_u.contains("21524") {
+        } else if std_u.contains("21518") {
+            (&[400.0, 450.0, 500.0, 600.0], &["PN16", "PN25", "PN40", "PN63"])
+        } else if std_u.contains("21521") || std_u.contains("21524") {
             (&[450.0, 500.0, 600.0], &["PN16", "PN25", "PN40"])
         } else if std_u.contains("47021") {
             (&[450.0, 500.0, 600.0], &["PN2.5", "PN6", "PN10", "PN16"])
-        } else if std_u.contains("21529") {
+        } else if std_u.contains("21528") || std_u.contains("21533") {
+            (&[150.0, 250.0], &["常压"])
+        } else if std_u.contains("21534") {
+            (&[150.0, 250.0], &["PN2.5"])
+        } else if std_u.contains("21529") || std_u.contains("21535") {
             (&[150.0, 250.0], &["PN6"])
         } else if std_u.contains("21530") {
             (&[150.0, 250.0], &["PN10", "PN16"])
+        } else if std_u.contains("21532") {
+            (&[250.0], &["PN40", "PN63"])
         } else if std_u.contains("21531") {
             (&[150.0, 250.0], &["PN25", "PN40", "PN63"])
         } else {
@@ -69,7 +92,7 @@ pub fn validate_manhole_spec(standard: &str, dn: f64, rating: &str) -> Result<()
     let std_u = standard.to_ascii_uppercase();
     let rat_u = rating.to_ascii_uppercase().replace(' ', "");
 
-    let dn_ok = if std_u.contains("21529") || std_u.contains("21530") || std_u.contains("21531") {
+    let dn_ok = if spec.is_handhole {
         crate::standards::data::parts_ext_data::handhole_combo_ok(standard, dn, rating)
     } else {
         spec.dn_choices.iter().any(|&c| (c - dn).abs() < 1.0)
@@ -77,15 +100,11 @@ pub fn validate_manhole_spec(standard: &str, dn: f64, rating: &str) -> Result<()
     if !dn_ok {
         return Err(invalid(
             "dn",
-            format!("{standard} 标准表不覆盖 DN{dn:.0}；请核对标准与公称直径"),
+            format!("{standard} 标准表不覆盖 DN{dn:.0}（{rating}）；请核对标准、公称直径与压力等级"),
         ));
     }
 
-    let rating_ok = if std_u.contains("21515")
-        || std_u.contains("21529")
-        || std_u.contains("21530")
-        || std_u.contains("21531")
-    {
+    let rating_ok = if std_u.contains("21515") || std_u.contains("21525") || spec.is_handhole {
         true
     } else if std_u.contains("21518") {
         matches!(
@@ -93,12 +112,15 @@ pub fn validate_manhole_spec(standard: &str, dn: f64, rating: &str) -> Result<()
             (450, "PN16")
                 | (500, "PN16")
                 | (600, "PN16")
+                | (400, "PN25")
                 | (450, "PN25")
                 | (500, "PN25")
                 | (600, "PN25")
+                | (400, "PN40")
                 | (450, "PN40")
                 | (500, "PN40")
                 | (600, "PN40")
+                | (400, "PN63")
         )
     } else {
         spec.rating_choices
@@ -265,12 +287,38 @@ mod tests {
     #[test]
     fn ssot_manhole_validation_matches_spec() {
         assert!(validate_manhole_spec("HG/T 21515-2014", 500.0, "常压").is_ok());
+        assert!(validate_manhole_spec("HG/T 21517-2014", 400.0, "PN10").is_ok());
+        assert!(validate_manhole_spec("HG/T 21517-2014", 400.0, "PN16").is_ok());
+        assert!(validate_manhole_spec("HG/T 21518-2014", 400.0, "PN16").is_err());
+        assert!(validate_manhole_spec("HG/T 21518-2014", 400.0, "PN25").is_ok());
+        assert!(validate_manhole_spec("HG/T 21518-2014", 400.0, "PN63").is_ok());
+        assert!(validate_manhole_spec("HG/T 21518-2014", 500.0, "PN63").is_err());
         assert!(validate_manhole_spec("HG/T 21518-2014", 500.0, "PN16").is_ok());
         assert!(validate_manhole_spec("HG/T 21518-2014", 450.0, "PN40").is_ok());
         assert!(validate_manhole_spec("HG/T 21518-2014", 600.0, "PN25").is_ok());
+        assert!(validate_manhole_spec("HG/T 21519-2014", 400.0, "PN6").is_err());
+        assert!(validate_manhole_spec("HG/T 21519-2014", 450.0, "PN6").is_ok());
+        assert!(validate_manhole_spec("HG/T 21522-2014", 400.0, "PN6").is_err());
+        assert!(validate_manhole_spec("HG/T 21522-2014", 450.0, "PN6").is_ok());
         assert!(validate_manhole_spec("NB/T 47021-2012", 500.0, "PN10").is_ok());
         assert!(validate_manhole_spec("NB/T 47021-2012", 500.0, "PN40").is_err());
         assert!(validate_manhole_spec("HG/T 21529-2014", 150.0, "PN6").is_ok());
+        // 新增 8 项快开/常压人孔与手孔标准校验
+        assert!(validate_manhole_spec("HG/T 21525-2014", 450.0, "常压").is_ok());
+        assert!(validate_manhole_spec("HG/T 21525-2014", 600.0, "常压").is_err());
+        assert!(validate_manhole_spec("HG/T 21526-2014", 450.0, "PN6").is_ok());
+        assert!(validate_manhole_spec("HG/T 21526-2014", 500.0, "PN6").is_err());
+        assert!(validate_manhole_spec("HG/T 21527-2014", 500.0, "PN6").is_ok());
+        assert!(validate_manhole_spec("HG/T 21527-2014", 500.0, "PN16").is_err());
+        assert!(validate_manhole_spec("HG/T 21528-2014", 150.0, "常压").is_ok());
+        assert!(validate_manhole_spec("HG/T 21532-2014", 250.0, "PN40").is_ok());
+        assert!(validate_manhole_spec("HG/T 21532-2014", 250.0, "PN63").is_ok());
+        assert!(validate_manhole_spec("HG/T 21532-2014", 250.0, "PN25").is_err());
+        assert!(validate_manhole_spec("HG/T 21532-2014", 150.0, "PN40").is_err());
+        assert!(validate_manhole_spec("HG/T 21533-2014", 150.0, "常压").is_ok());
+        assert!(validate_manhole_spec("HG/T 21534-2014", 250.0, "PN2.5").is_ok());
+        assert!(validate_manhole_spec("HG/T 21534-2014", 250.0, "PN6").is_err());
+        assert!(validate_manhole_spec("HG/T 21535-2014", 250.0, "PN6").is_ok());
     }
 
     #[test]
@@ -358,6 +406,8 @@ mod tests {
         use crate::standards::data::parts_ext_data::handhole_dims;
 
         let valid_combos = [
+            ("HG/T 21528-2014", 150.0, "常压"),
+            ("HG/T 21528-2014", 250.0, "常压"),
             ("HG/T 21529-2014", 150.0, "PN6"),
             ("HG/T 21529-2014", 250.0, "PN6"),
             ("HG/T 21530-2014", 150.0, "PN10"),
@@ -368,6 +418,10 @@ mod tests {
             ("HG/T 21531-2014", 250.0, "PN25"),
             ("HG/T 21531-2014", 150.0, "PN40"),
             ("HG/T 21531-2014", 150.0, "PN63"),
+            ("HG/T 21532-2014", 250.0, "PN40"),
+            ("HG/T 21532-2014", 250.0, "PN63"),
+            ("HG/T 21535-2014", 150.0, "PN6"),
+            ("HG/T 21535-2014", 250.0, "PN6"),
         ];
         for (std_name, dn, rating) in valid_combos {
             let hh = handhole_dims(std_name, dn, rating);
@@ -377,6 +431,7 @@ mod tests {
                 24 => 26.0,
                 27 => 30.0,
                 30 => 33.0,
+                33 => 36.0,
                 other => panic!("unexpected bolt_dia_mm M{} in {} DN{} {}", other, std_name, dn, rating),
             };
             assert_eq!(
@@ -533,5 +588,168 @@ mod tests {
         assert!(validate_lifting_lug_spec("AX", 100.0).is_err());
         assert!(validate_lifting_lug_spec("TPB", 20.0).is_err());
         assert!(validate_rigid_ring_di(9000.0).is_err());
+    }
+
+    #[test]
+    fn invariant_standards_cross_table_integrity() {
+        use crate::standards::accessory::lifting_lug_dims_for;
+        use crate::standards::data::flange_ext_data::{
+            hgt20611_kammprofile_gasket_for_pn, hgt20612_rtj_gasket, nbt47024_gasket_for_std,
+            nbt47027_stud_for_flange,
+        };
+        use crate::standards::data::hx_data::find_gb151_tubesheet_hole_tolerance;
+        use crate::standards::data::materials_data::MATERIALS;
+        use crate::standards::data::process_rules_data::{gb150_pwht_rule, PwhtRule};
+        use crate::standards::data::vcad_flange_data::{
+            lookup as vcad_lookup, FTYPE_BL, FTYPE_WN, STD_HG20592, STD_HG20615, STD_HG20623A,
+            VCAD_FLANGES,
+        };
+        use crate::standards::pipe_flange::{
+            class_gasket_dims, class_stud_dims, pn_gasket_dims, rj_facing_dims,
+        };
+        use crate::standards::saddle::saddle_standard_dims;
+        use crate::standards::vessel_flange::vessel_flange_dims;
+
+        // 1) VcAD 全表：Class >= 600 rf_height_mm >= 6.4；HG/T 20623A Class 600 DN1050 为 28 颗螺栓
+        for r in VCAD_FLANGES {
+            if matches!(r.std_code, 1..=3) && r.rating_x10 >= 6000 {
+                assert!(
+                    r.rf_height_mm >= 6.3,
+                    "Class>=600 rf_h too small: std={} ftype={} rat={} dn={} rf_h={}",
+                    r.std_code,
+                    r.ftype_code,
+                    r.rating_x10,
+                    r.dn_mm,
+                    r.rf_height_mm
+                );
+            }
+            if r.bolt_count > 0 {
+                assert_eq!(r.bolt_count % 4, 0, "bolt_count % 4 != 0: {r:?}");
+            }
+        }
+        assert_eq!(
+            vcad_lookup(STD_HG20623A, FTYPE_WN, 6000, 1050).unwrap().bolt_count,
+            28
+        );
+        assert_eq!(
+            vcad_lookup(STD_HG20623A, FTYPE_BL, 6000, 1050).unwrap().bolt_count,
+            28
+        );
+
+        // 2) PN 缠绕垫（PN6~160）与齿形垫（PN10~160）全系列零螺栓孔干涉
+        let pn_dns = [
+            15.0, 20.0, 25.0, 32.0, 40.0, 50.0, 65.0, 80.0, 100.0, 125.0, 150.0, 200.0, 250.0,
+            300.0, 350.0, 400.0, 450.0, 500.0, 600.0, 700.0, 800.0,
+        ];
+        for (pn_str, pn_num) in [
+            ("PN6", 6),
+            ("PN10", 10),
+            ("PN16", 16),
+            ("PN25", 25),
+            ("PN40", 40),
+            ("PN63", 63),
+            ("PN100", 100),
+            ("PN160", 160),
+        ] {
+            for &dn in &pn_dns {
+                let Some(fl) = vcad_lookup(STD_HG20592, FTYPE_WN, pn_num * 10, dn as u16) else {
+                    continue;
+                };
+                if let Some(g) = pn_gasket_dims(pn_str, dn) {
+                    assert!(
+                        g.d3_mm < g.d4_mm && g.d4_mm <= (fl.bolt_circle_mm - fl.bolt_hole_mm) as f64 + 0.5,
+                        "PN gasket clash {pn_str} DN{dn}: d4={} vs K-L={}",
+                        g.d4_mm,
+                        fl.bolt_circle_mm - fl.bolt_hole_mm
+                    );
+                }
+                if pn_num >= 10 {
+                    if let Some(kp) = hgt20611_kammprofile_gasket_for_pn(dn, pn_num as u32) {
+                        assert!(
+                            kp.inner_d_mm < kp.outer_ring_od_mm
+                                && kp.outer_ring_od_mm <= (fl.bolt_circle_mm - fl.bolt_hole_mm) as f64 + 0.5,
+                            "kammprofile clash {pn_str} DN{dn}: od={} vs K-L={}",
+                            kp.outer_ring_od_mm,
+                            fl.bolt_circle_mm - fl.bolt_hole_mm
+                        );
+                    }
+                }
+            }
+        }
+
+        // 3) Class 缠绕垫（150~2500）与 RJ 环槽全系列同步且无螺栓杆干涉
+        for (cls_str, cls_num) in [
+            ("Class 150", 150u32),
+            ("Class 300", 300),
+            ("Class 600", 600),
+            ("Class 900", 900),
+            ("Class 1500", 1500),
+            ("Class 2500", 2500),
+        ] {
+            for &dn in &pn_dns[..19] {
+                if cls_num == 2500 && dn > 300.0 {
+                    assert!(class_gasket_dims(cls_str, dn).is_none());
+                    assert!(hgt20612_rtj_gasket(dn, cls_num).is_none());
+                    continue;
+                }
+                let fl = vcad_lookup(STD_HG20615, FTYPE_WN, (cls_num * 10) as u16, dn as u16).unwrap();
+                let st = class_stud_dims(cls_str, dn).unwrap();
+                let g = class_gasket_dims(cls_str, dn).unwrap();
+                assert!(
+                    g.d3_mm < g.d4_mm && g.d4_mm <= fl.bolt_circle_mm as f64 - st.bolt_dia_mm + 0.5,
+                    "Class gasket clash {cls_str} DN{dn}: d4={} vs K-bd={}",
+                    g.d4_mm,
+                    fl.bolt_circle_mm as f64 - st.bolt_dia_mm
+                );
+                if let Some(rtj) = hgt20612_rtj_gasket(dn, cls_num) {
+                    let (d_min, _) = rj_facing_dims(cls_str, dn).unwrap();
+                    assert!(d_min > rtj.pitch_dia_mm + rtj.width_a_mm);
+                }
+            }
+        }
+
+        // 4) 容器法兰密封面/垫片/螺柱修复校验
+        let vf_1900 = vessel_flange_dims("NB/T 47023-2012", 1.0, 1900.0).unwrap();
+        assert_eq!(vf_1900.seal_id_mm - vf_1900.tongue_od_mm, 3.0);
+        let vf_2200 = vessel_flange_dims("NB/T 47023-2012", 2.5, 2200.0).unwrap();
+        assert_eq!(vf_2200.bolt_count, 68);
+        let vf_47022_1400 = vessel_flange_dims("NB/T 47022-2012", 1.6, 1400.0).unwrap();
+        assert_eq!(vf_47022_1400.seal_od_mm - vf_47022_1400.seal_id_mm, 20.0);
+        let g_06_2400 = nbt47024_gasket_for_std("NB/T 47023-2012", 0.6, 2400.0).unwrap();
+        assert_eq!(g_06_2400.standard, "NB/T 47024-2012");
+        assert!(nbt47024_gasket_for_std("NB/T 47023-2012", 1.0, 2800.0).is_some());
+        assert!(nbt47024_gasket_for_std("NB/T 47023-2012", 1.6, 3000.0).is_some());
+        for spec in ["M56", "M60", "M64", "M68"] {
+            assert!(nbt47027_stud_for_flange(4.0, 2000.0, spec, 40, 150.0, 4.5).is_some());
+        }
+
+        // 5) HG/T 21574 吊耳孔心距与总高、PWHT 52 牌号、鞍座 DN168、管孔公差 16 档
+        for style in ["TPB", "HP", "SP"] {
+            for &t in &[1.0, 3.5, 7.5, 10.0, 15.0, 50.0, 150.0] {
+                let d = lifting_lug_dims_for(style, t);
+                assert!(
+                    (d.hole_center_mm + d.width_mm * 0.5 - d.height_mm).abs() < 1e-6,
+                    "{style} {t}t: hole_center={} + w/2={} != height={}",
+                    d.hole_center_mm,
+                    d.width_mm * 0.5,
+                    d.height_mm
+                );
+                assert!(d.hole_center_mm > d.hole_dia_mm * 0.5 + 10.0);
+            }
+        }
+        for m in MATERIALS {
+            assert_ne!(
+                gb150_pwht_rule(m.grade),
+                PwhtRule::Unknown,
+                "PWHT rule missing for material {}",
+                m.grade
+            );
+        }
+        let s168 = saddle_standard_dims(168.0, "BI");
+        assert!(s168.rib_bottom_width_mm <= s168.wear_width_mm);
+        for &od in &[10.0, 12.0, 14.0, 16.0, 19.0, 20.0, 22.0, 25.0, 30.0, 32.0, 35.0, 38.0, 45.0, 50.0, 55.0, 57.0] {
+            assert!(find_gb151_tubesheet_hole_tolerance(od, "I").is_some());
+            assert!(find_gb151_tubesheet_hole_tolerance(od, "II").is_some());
+        }
     }
 }

@@ -2,7 +2,7 @@
 //!
 //! 单一真源对齐：`huyang-pv/crates/pv-standards/src/elbow.rs` 与 `instrumentation_safety.rs`。
 //! 覆盖：
-//! - `GB/T 12459-2017` 表 2（长半径 1.5D）与表 5（短半径 1.0D）90° 对焊弯头（DN15~DN1500，36 档）；
+//! - `GB/T 12459-2025` 表 2（长半径 1.5D）与表 5（短半径 1.0D）90° 对焊弯头（DN15~DN1500，36 档）；
 //! - `GB/T 12243-2021` 弹簧直接载荷式安全阀（DN25~DN150，PN16/PN40）；
 //! - `GB/T 567.1-2012` 爆破片安全装置（DN25~DN200，PN16/PN40）；
 //! - `HG/T 21584-1995` / `HG/T 21588-1995` 磁翻板与玻璃板液位计；
@@ -11,6 +11,9 @@
 
 use serde::Serialize;
 
+/// GB/T 12459-2025（2026-05-01 实施，替代 GB/T 12459-2017）钢制对焊弯头规格。
+/// 注意：I 系列外径沿用美洲体系 ASME B36.10M（DN65=73.0、DN125=141.3），
+/// 与欧标 HG/T 20592-2009 A 系列（DN65=76.1、DN125=139.7）存在 1.6~3.1 mm 差异，组对时不可跨体系混配。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct ElbowSpec {
     pub dn_mm: u32,

@@ -1,0 +1,31 @@
+{
+  "entry": "insert-manhole",
+  "description": "HG/T 21534 旋柄快开手孔 DN150 PN2.5",
+  "design": "base_shell.sc",
+  "params": {
+    "parent_id": "shell_1",
+    "standard": "HG/T 21534-2014",
+    "dn": 150,
+    "pressure_rating": "PN2.5",
+    "tag": "HQ2",
+    "angle_deg": 0,
+    "axial_pos_mm": 1500,
+    "with_davit": true,
+    "if_revision": 1
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "kind": "manhole",
+        "standard": "HG/T 21534-2014",
+        "dn": 150,
+        "flange_od_mm": 195,
+        "h1_mm": 110,
+        "rf_od_mm": 0,
+        "hub_od_mm": 0,
+        "bolt_count": 0
+      }
+    }
+  }
+}

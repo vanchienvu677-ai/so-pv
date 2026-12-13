@@ -1,0 +1,18 @@
+{
+  "entry": "pv-delete",
+  "description": "安全删除基线装配中的单个主构件并清理其组件",
+  "design": "base_shell.sc",
+  "params": {
+    "id": "shell_1",
+    "if_revision": 1
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "deleted_id": "shell_1",
+        "deleted_kind": "main"
+      }
+    }
+  }
+}

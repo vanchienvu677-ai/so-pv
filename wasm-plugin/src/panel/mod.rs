@@ -255,7 +255,7 @@ mod tests {
             .map(|tab| {
                 tab.groups
                     .iter()
-                    .map(|group| group.entries.iter().cloned().collect())
+                    .map(|group| group.entries.to_vec())
                     .collect()
             })
             .collect();

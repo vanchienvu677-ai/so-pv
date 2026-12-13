@@ -9,6 +9,13 @@ use crate::core::pipeline::radial_dir;
 use crate::store::cmd;
 use serde_json::json;
 
+/// 计算外半径 `radius_mm` 的圆柱面在切向偏心 `s_max_mm` 处的真实弦向半径（mm）。
+pub(super) fn arc_chord_r(radius_mm: f64, s_max_mm: f64) -> f64 {
+    let r = radius_mm.max(0.0);
+    let s = s_max_mm.abs().min((r - 1.0).max(0.0));
+    (r * r - s * s).max(0.0).sqrt()
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn cut_bolt_ring(
     body: &str,
@@ -53,7 +60,7 @@ pub(super) fn add_flange_fasteners_and_gasket(
     hole_r: f64,
     count: usize,
     flange_thk: f64,
-) -> Result<(), PluginError> {
+) -> Result<Vec<String>, PluginError> {
     let n = count.max(4) as u32;
     let gsk_thk = 4.5;
     let gsk_base = [

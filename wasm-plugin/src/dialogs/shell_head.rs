@@ -59,6 +59,7 @@ pub(crate) fn patch_tech_spec(values: &Value, doc: Option<&Document>) -> Map<Str
         .map(str::to_string)
         .unwrap_or_else(|| default_cid.clone());
     let mut cid_patch = Map::new();
+    cid_patch.insert("choices".into(), json!(chamber_choices));
     cid_patch.insert("default".into(), json!(default_cid));
     if str_val(values, "chamber_id").is_none() {
         cid_patch.insert("value".into(), json!(default_cid));
@@ -66,7 +67,7 @@ pub(crate) fn patch_tech_spec(values: &Value, doc: Option<&Document>) -> Map<Str
     cid_patch.insert(
         "hint".into(),
         json!(format!(
-            "已有腔体：{}（填 new 新增腔体）",
+            "已有腔体：{}（选 new 新增腔体）",
             chamber_choices.join(" / ")
         )),
     );
@@ -96,54 +97,70 @@ pub(crate) fn patch_tech_spec(values: &Value, doc: Option<&Document>) -> Map<Str
     ];
 
     let saved_ch = ts.and_then(|t| t.chambers.iter().find(|c| c.id == cur_cid));
+    // 检测是否刚从另一腔体切换过来（当前 chamber_name 仍属于其他已存腔体），此时强制刷新新腔体参数，防止串写。
+    let cur_ch_name = str_val(values, "chamber_name");
+    let switched_chamber = saved_ch
+        .map(|ch| {
+            cur_ch_name
+                .map(|nm| {
+                    nm != ch.name
+                        && ts
+                            .map(|t| t.chambers.iter().any(|other| other.id != ch.id && other.name == nm))
+                            .unwrap_or(false)
+                })
+                .unwrap_or(false)
+        })
+        .unwrap_or(false);
+    let empty_vals = Value::Object(Map::new());
+    let fill_vals = if switched_chamber { &empty_vals } else { values };
     if !is_delete {
         if let Some(ch) = saved_ch {
-            prefill_str(&mut out, values, "chamber_name", &ch.name);
+            prefill_str(&mut out, fill_vals, "chamber_name", &ch.name);
             prefill_f64(
                 &mut out,
-                values,
+                fill_vals,
                 "design_pressure_mpa",
                 ch.design_pressure_mpa,
             );
-            prefill_f64(&mut out, values, "work_pressure_mpa", ch.work_pressure_mpa);
-            prefill_f64(&mut out, values, "design_temp_c", ch.design_temp_c);
+            prefill_f64(&mut out, fill_vals, "work_pressure_mpa", ch.work_pressure_mpa);
+            prefill_f64(&mut out, fill_vals, "design_temp_c", ch.design_temp_c);
             if let Some(ref m) = ch.medium {
-                prefill_str(&mut out, values, "medium", m);
+                prefill_str(&mut out, fill_vals, "medium", m);
             }
             if let Some(ref mg) = ch.medium_group {
-                prefill_str(&mut out, values, "medium_group", mg);
+                prefill_str(&mut out, fill_vals, "medium_group", mg);
             }
             if let Some(ref tox) = ch.toxicity_hazard {
-                prefill_str(&mut out, values, "toxicity_hazard", tox);
+                prefill_str(&mut out, fill_vals, "toxicity_hazard", tox);
             }
             prefill_f64(
                 &mut out,
-                values,
+                fill_vals,
                 "chamber_volume_m3",
                 ch.extra.get("volume_m3").and_then(|v| v.as_f64()),
             );
             prefill_f64(
                 &mut out,
-                values,
+                fill_vals,
                 "corrosion_allowance_mm",
                 ch.corrosion_allowance_mm,
             );
-            prefill_f64(&mut out, values, "weld_efficiency", ch.weld_efficiency);
+            prefill_f64(&mut out, fill_vals, "weld_efficiency", ch.weld_efficiency);
             if let Some(ref ndt) = ch.ndt_method {
-                prefill_str(&mut out, values, "ndt_method", ndt);
+                prefill_str(&mut out, fill_vals, "ndt_method", ndt);
             }
-            prefill_f64(&mut out, values, "ndt_ratio_pct", ch.ndt_ratio_pct);
+            prefill_f64(&mut out, fill_vals, "ndt_ratio_pct", ch.ndt_ratio_pct);
             if let Some(ref g) = ch.ndt_grade {
-                prefill_str(&mut out, values, "ndt_grade", g);
+                prefill_str(&mut out, fill_vals, "ndt_grade", g);
             }
-            prefill_bool(&mut out, values, "pwht", ch.pwht);
+            prefill_bool(&mut out, fill_vals, "pwht", ch.pwht);
             if let Some(ref tm) = ch.test_medium {
-                prefill_str(&mut out, values, "test_medium", tm);
+                prefill_str(&mut out, fill_vals, "test_medium", tm);
             }
             if let Some(ref tp) = ch.test_position {
-                prefill_str(&mut out, values, "test_position", tp);
+                prefill_str(&mut out, fill_vals, "test_position", tp);
             }
-            prefill_f64(&mut out, values, "test_pressure_mpa", ch.test_pressure_mpa);
+            prefill_f64(&mut out, fill_vals, "test_pressure_mpa", ch.test_pressure_mpa);
         }
     }
     for key in chamber_fields {
@@ -364,10 +381,16 @@ pub(crate) fn patch_cone(values: &Value, doc: Option<&Document>) -> Map<String, 
     prefill_f64(&mut out, values, "nominal_thickness_mm", thk);
     prefill_str(&mut out, values, "material", mat);
     if let Some(d) = dia {
-        out.insert(
-            "large_diameter_mm".into(),
-            json!({ "default": d, "value": d, "hint": format!("自动继承 {} 大端直径 DN{d:.0}", sh.id) }),
-        );
+        let entry = out
+            .entry("large_diameter_mm".to_string())
+            .or_insert_with(|| Value::Object(Map::new()));
+        if let Some(obj) = entry.as_object_mut() {
+            obj.insert("default".into(), json!(d));
+            obj.insert(
+                "hint".into(),
+                json!(format!("自动继承 {} 大端直径 DN{d:.0}（可手动修改）", sh.id)),
+            );
+        }
     }
     out.insert(
         "knuckle_radius_large_mm".into(),
@@ -377,5 +400,128 @@ pub(crate) fn patch_cone(values: &Value, doc: Option<&Document>) -> Map<String, 
         "knuckle_radius_small_mm".into(),
         json!({ "hint": "GB/T 25198-2023 折边锥壳小端过渡圆弧半径（0 为无折边）" }),
     );
+    out
+}
+
+pub(crate) fn patch_init(values: &Value, doc: Option<&Document>) -> Map<String, Value> {
+    let mut out = Map::new();
+    let Some(a) = doc.and_then(|d| d.assembly()) else {
+        out.insert("confirm_rotate".into(), json!({ "visible": false }));
+        return out;
+    };
+    let existing_count = a.main_components.len() + a.attachments.len();
+    let cur_orient = if a.orientation.eq_ignore_ascii_case("vertical") {
+        "vertical"
+    } else {
+        "horizontal"
+    };
+    let target_orient = str_val(values, "orientation").unwrap_or(cur_orient);
+    if str_val(values, "orientation").is_none() {
+        out.insert(
+            "orientation".into(),
+            json!({ "default": cur_orient, "value": cur_orient }),
+        );
+    }
+    let switching = existing_count > 0 && !target_orient.eq_ignore_ascii_case(cur_orient);
+    let mut rot_patch = Map::new();
+    rot_patch.insert("visible".into(), json!(switching));
+    if switching {
+        let dir_cn = if target_orient.eq_ignore_ascii_case("vertical") {
+            "卧式 → 立式（绕 Y 轴 -90°）"
+        } else {
+            "立式 → 卧式（绕 Y 轴 +90°）"
+        };
+        rot_patch.insert(
+            "hint".into(),
+            json!(format!(
+                "当前装配已有 {existing_count} 件受管构件；勾选此项将整体旋转全部受管几何体：{dir_cn}"
+            )),
+        );
+    }
+    out.insert("confirm_rotate".into(), Value::Object(rot_patch));
+    out
+}
+
+pub(crate) fn patch_delete(values: &Value, doc: Option<&Document>) -> Map<String, Value> {
+    let mut out = Map::new();
+    let Some(a) = doc.and_then(|d| d.assembly()) else {
+        out.insert(
+            "id".into(),
+            json!({ "hint": "当前尚无已纳管构件，无需删除" }),
+        );
+        out.insert("cascade_attachments".into(), json!({ "visible": false }));
+        return out;
+    };
+
+    let mut ids: Vec<String> = Vec::with_capacity(a.main_components.len() + a.attachments.len());
+    for c in &a.main_components {
+        ids.push(c.id.clone());
+    }
+    for t in &a.attachments {
+        ids.push(t.id.clone());
+    }
+    if ids.is_empty() {
+        out.insert("id".into(), json!({ "hint": "当前装配暂无可删除构件" }));
+        out.insert("cascade_attachments".into(), json!({ "visible": false }));
+        return out;
+    }
+
+    let pref_row = store::pref_get_str("last_selected_row")
+        .filter(|r| ids.iter().any(|id| id == r));
+    let default_id = pref_row
+        .or_else(|| ids.last().cloned())
+        .unwrap_or_else(|| ids[0].clone());
+    let cur_id = str_val(values, "id")
+        .map(str::to_string)
+        .unwrap_or_else(|| default_id.clone());
+
+    let mut id_patch = Map::new();
+    id_patch.insert("choices".into(), json!(ids));
+    id_patch.insert("default".into(), json!(default_id));
+    if str_val(values, "id").is_none() {
+        id_patch.insert("value".into(), json!(default_id));
+    }
+
+    let is_main = a.main_components.iter().any(|c| c.id == cur_id);
+    let children: Vec<String> = if is_main {
+        a.attachments
+            .iter()
+            .filter(|t| t.parent_id.as_deref() == Some(cur_id.as_str()))
+            .map(|t| t.id.clone())
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    if is_main && !children.is_empty() {
+        id_patch.insert(
+            "hint".into(),
+            json!(format!(
+                "主构件 {cur_id} 挂靠有 {} 件附属件（{}），需勾选下方「级联删除」才会一并移除",
+                children.len(),
+                children.join("、")
+            )),
+        );
+        out.insert(
+            "cascade_attachments".into(),
+            json!({
+                "visible": true,
+                "hint": format!("勾选后将连同 {} 等 {} 件附属件一并安全删除", children[0], children.len())
+            }),
+        );
+    } else if is_main {
+        id_patch.insert(
+            "hint".into(),
+            json!(format!("主构件 {cur_id} 无挂靠附属件，删除后将自动重排剩余串联布局")),
+        );
+        out.insert("cascade_attachments".into(), json!({ "visible": false }));
+    } else {
+        id_patch.insert(
+            "hint".into(),
+            json!(format!("附属件 {cur_id}：删除时同步清理 CAD 组件、开孔特征与焊缝")),
+        );
+        out.insert("cascade_attachments".into(), json!({ "visible": false }));
+    }
+    out.insert("id".into(), Value::Object(id_patch));
     out
 }
