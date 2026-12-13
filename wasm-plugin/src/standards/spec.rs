@@ -262,7 +262,7 @@ pub fn validate_lifting_lug_spec(style: &str, load_ton: f64) -> Result<(), Plugi
     }
     let max_ton = match s.as_str() {
         "TPB" | "TPA" | "HP" => 15.0,
-        "AX" => 80.0,
+        "AX" => 300.0,
         "SP" => 200.0,
         _ => {
             return Err(invalid(
@@ -585,7 +585,7 @@ mod tests {
         assert!(find_safety_valve(500, 16).is_none());
         assert!(find_rupture_disc(500, 16).is_none());
         assert!(find_breather_arrestor("ARRESTOR", 400).is_none());
-        assert!(validate_lifting_lug_spec("AX", 100.0).is_err());
+        assert!(validate_lifting_lug_spec("AX", 350.0).is_err());
         assert!(validate_lifting_lug_spec("TPB", 20.0).is_err());
         assert!(validate_rigid_ring_di(9000.0).is_err());
     }

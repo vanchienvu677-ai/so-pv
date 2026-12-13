@@ -70,6 +70,7 @@ pub(super) struct AccessoryCtx<'a> {
     pub id: &'a str,
     pub parent: &'a ResolvedParent,
     pub is_head: bool,
+    pub is_vertical: bool,
     pub x_abs: f64,
     pub r_out: f64,
     pub d: [f64; 3],
@@ -212,12 +213,17 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     params.insert("abs_x_mm".into(), json!(x_abs));
     params.insert("material".into(), json!(grade));
 
+    let is_vertical = doc
+        .assembly()
+        .map(|a| a.orientation.eq_ignore_ascii_case("vertical"))
+        .unwrap_or(false);
     let ctx = AccessoryCtx {
         input: &input,
         atype: &atype,
         id: &id,
         parent: &parent,
         is_head,
+        is_vertical,
         x_abs,
         r_out,
         d,

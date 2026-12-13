@@ -599,10 +599,28 @@ pub fn attachment_mass_kg(att: &Attachment) -> f64 {
                 let r_pi = (r_po - ax.pipe_thk_mm).max(6.0);
                 let r_end = ax.end_plate_od_mm * 0.5;
                 let r_pad = ax.pad_od_mm * 0.5;
-                let pipe_v = PI * (r_po * r_po - r_pi * r_pi).max(0.0) * ax.length_l_mm;
-                let end_v = PI * (r_end * r_end - r_po * r_po).max(0.0) * ax.end_plate_thk_mm;
-                let pad_v = PI * (r_pad * r_pad - r_po * r_po).max(0.0) * ax.pad_thk_mm;
-                (pipe_v + end_v + pad_v) * 1e-9 * rho
+                let pipe_len = if ax.series == "AXA" {
+                    ax.length_l_mm
+                } else {
+                    ax.length_l_mm + 2.0 * ax.end_plate_thk_mm
+                };
+                let pipe_v = PI * (r_po * r_po - r_pi * r_pi).max(0.0) * pipe_len;
+                let end_v = if ax.series == "AXA" {
+                    // AXA 实心封端圆盘挡板
+                    PI * r_end * r_end * ax.end_plate_thk_mm
+                } else {
+                    // AXB/AXC 环形套焊挡板
+                    PI * (r_end * r_end - r_po * r_po).max(0.0) * ax.end_plate_thk_mm
+                };
+                let pad_v = PI * (r_pad * r_pad - r_pi * r_pi).max(0.0) * ax.pad_thk_mm;
+                let rib_v = if ax.series == "AXB" {
+                    2.0 * (2.0 * r_pi) * ax.pipe_thk_mm * pipe_len
+                } else if ax.series == "AXC" {
+                    4.0 * (2.0 * r_pi * 0.85) * ax.pipe_thk_mm * pipe_len
+                } else {
+                    0.0
+                };
+                (pipe_v + end_v + pad_v + rib_v) * 1e-9 * rho
             } else {
                 let dims = catalog::lifting_lug_dims_for(style, load_t);
                 let hole_area = PI * (dims.hole_dia_mm * 0.5).powi(2);

@@ -182,9 +182,14 @@ pub(super) fn build_safety_valve(
             valve_base[2] + d[2] * dist,
         ]
     };
-    let mid_z = sv.inlet_to_center_mm + out_r + 10.0;
-    let mid_flg_t = 20.0;
-    // 入口颈 + 下阀体延伸至中法兰处
+    // GB/T 12243-2021 / JB/T 2203：铸造膨大阀体腔（腔径 > 出口管径，避免粗出口管鼓穿细入口管）
+    let body_r = (out_r * 1.18).max(in_r * 1.55);
+    let neck_up_r = (in_r * 1.38).max(out_r * 0.85);
+    let body_bot_z = (sv.inlet_to_center_mm - out_r * 0.72).max(flg_in_std.thickness_mm + 24.0);
+    let body_top_z = sv.inlet_to_center_mm + out_r * 1.05;
+    let mid_z = body_top_z + 24.0;
+    let mid_flg_t = 22.0;
+    // 入口颈 + 铸造下阀体主轴芯（延伸至中法兰，保证全件连续骨架）
     cmd(
         "solid.cylinder",
         json!({
@@ -217,7 +222,7 @@ pub(super) fn build_safety_valve(
                 json!({
                     "radius": flg_in_std.hub_od_mm * 0.5,
                     "top_radius": in_r,
-                    "height": flg_in_std.hub_height_mm.min(sv.inlet_to_center_mm * 0.65),
+                    "height": flg_in_std.hub_height_mm.min(sv.inlet_to_center_mm * 0.55),
                     "base": pt(flg_in_t - 0.5),
                     "axis": d,
                     "operation": "join",
@@ -225,8 +230,48 @@ pub(super) fn build_safety_valve(
                 }),
             )?;
         }
-        // GB/T 12243-2021 下阀体与上弹簧阀盖标准中法兰（含紧固螺栓阵列）
-        let mid_flg_r = (in_r * 1.72).max(in_r + 24.0);
+        // 铸造膨大阀体腔（下锥扩 + 主阀腔圆柱 + 上锥收颈至中法兰下表面）
+        let lower_cone_h = (body_bot_z - (flg_in_t + 10.0)).clamp(14.0, 28.0);
+        let body_cone_b = format!("{bname}_bcbot");
+        cmd(
+            "solid.cone",
+            json!({
+                "radius": in_r,
+                "top_radius": body_r,
+                "height": lower_cone_h + 2.0,
+                "base": pt(body_bot_z - lower_cone_h),
+                "axis": d,
+                "operation": "new",
+                "body_name": body_cone_b,
+            }),
+        )?;
+        let valve_body = format!("{bname}_vbody");
+        cmd(
+            "solid.cylinder",
+            json!({
+                "radius": body_r,
+                "height": (body_top_z - body_bot_z).max(40.0) + 2.0,
+                "base": pt(body_bot_z - 1.0),
+                "axis": d,
+                "operation": "new",
+                "body_name": valve_body,
+            }),
+        )?;
+        let body_cone_t = format!("{bname}_bctop");
+        cmd(
+            "solid.cone",
+            json!({
+                "radius": body_r,
+                "top_radius": neck_up_r,
+                "height": (mid_z - body_top_z) + 4.0,
+                "base": pt(body_top_z - 1.0),
+                "axis": d,
+                "operation": "new",
+                "body_name": body_cone_t,
+            }),
+        )?;
+        // GB/T 12243-2021 下阀体与上弹簧阀盖标准中法兰（留足下方螺母扳手净距）
+        let mid_flg_r = (neck_up_r * 1.56).max(neck_up_r + 24.0);
         let mid_flg = format!("{bname}_mflg");
         cmd(
             "solid.cylinder",
@@ -239,14 +284,28 @@ pub(super) fn build_safety_valve(
                 "body_name": mid_flg,
             }),
         )?;
-        // 上阀盖弹簧筒 + 顶部六角调节防护罩帽（从中法兰上表面起拔）
-        let bonnet = format!("{bname}_bonnet");
+        // 上弹簧阀盖（底锥颈过渡 + 封闭式弹簧罩筒 + 顶锥肩 + 六角调节锁紧螺母 + 阶梯铅封保护帽，无穿心铁棒）
+        let bonnet_r = (in_r * 1.30).max(36.0);
         let bonnet_base_z = mid_z + mid_flg_t - 2.0;
-        let bonnet_h = (sv.inlet_to_center_mm * 1.35).max(145.0);
+        let bonnet_h = (sv.inlet_to_center_mm * 1.32).max(145.0);
+        let bonnet_neck = format!("{bname}_bneck");
+        cmd(
+            "solid.cone",
+            json!({
+                "radius": neck_up_r,
+                "top_radius": bonnet_r,
+                "height": 26.0,
+                "base": pt(bonnet_base_z),
+                "axis": d,
+                "operation": "new",
+                "body_name": bonnet_neck,
+            }),
+        )?;
+        let bonnet = format!("{bname}_bonnet");
         cmd(
             "solid.cylinder",
             json!({
-                "radius": in_r * 1.25,
+                "radius": bonnet_r,
                 "height": bonnet_h,
                 "base": pt(bonnet_base_z),
                 "axis": d,
@@ -254,23 +313,11 @@ pub(super) fn build_safety_valve(
                 "body_name": bonnet,
             }),
         )?;
-        let cap_b = format!("{bname}_cap");
+        // 阀盖内腔（弹簧室），保留顶部 20 mm 壁厚，底部下延 2 mm 与阀腔贯通防止封闭空腔
         cmd(
             "solid.cylinder",
             json!({
-                "radius": in_r * 0.72,
-                "height": (in_r * 0.95).clamp(24.0, 48.0),
-                "base": pt(bonnet_base_z + bonnet_h - 1.0),
-                "axis": d,
-                "operation": "new",
-                "body_name": cap_b,
-            }),
-        )?;
-        // 阀盖内腔（弹簧室），保留顶部 20 mm 壁厚，底部下延 2 mm 与阀腔贯通防止形成封闭空腔
-        cmd(
-            "solid.cylinder",
-            json!({
-                "radius": in_r * 1.00,
+                "radius": (bonnet_r - 7.5).max(in_r * 0.96),
                 "height": bonnet_h - 17.0,
                 "base": pt(bonnet_base_z - 2.0),
                 "axis": d,
@@ -278,7 +325,86 @@ pub(super) fn build_safety_valve(
                 "targets": [bonnet],
             }),
         )?;
-        // 阀座、阀瓣、阀杆、下弹簧座盘、弹簧、提升扳手杠杆（各件逐级重叠 ≥ 2 mm 确保单连通零警告）
+        // 顶锥肩过渡 + 六角锁紧调节螺母 + 阶梯封闭式铅封保护帽（GB/T 12243 A42Y 标准外型）
+        let top_z0 = bonnet_base_z + bonnet_h - 1.0;
+        let shld_h = 16.0;
+        let cap_r = (bonnet_r * 0.56).clamp(16.0, 34.0);
+        let top_shld = format!("{bname}_tshld");
+        cmd(
+            "solid.cone",
+            json!({
+                "radius": bonnet_r,
+                "top_radius": cap_r * 1.28,
+                "height": shld_h,
+                "base": pt(top_z0),
+                "axis": d,
+                "operation": "new",
+                "body_name": top_shld,
+            }),
+        )?;
+        // 六角调节锁紧螺母（沿 d 拉伸的正六边形法兰环）
+        let hex_h = 14.0;
+        let hex_r = cap_r * 1.24;
+        let sk_hex = format!("Sk_SvHex_{}", id);
+        let hex_z = top_z0 + shld_h - 1.0;
+        cmd(
+            "sketch.create",
+            json!({
+                "plane": {
+                    "origin": pt(hex_z),
+                    "x_dir": u,
+                    "y_dir": v,
+                },
+                "name": sk_hex,
+            }),
+        )?;
+        let hex_pts: Vec<[f64; 2]> = (0..6)
+            .map(|k| {
+                let a = (k as f64) * PI / 3.0;
+                [hex_r * a.cos(), hex_r * a.sin()]
+            })
+            .collect();
+        cmd("sketch.line", json!({ "points": hex_pts, "closed": true }))?;
+        let lock_nut = format!("{bname}_lnut");
+        cmd(
+            "solid.extrude",
+            json!({
+                "sketch": sk_hex,
+                "distance": hex_h,
+                "direction": "positive",
+                "operation": "new",
+                "body_name": lock_nut,
+            }),
+        )?;
+        // 封闭式铅封保护帽（阶梯顶盖）
+        let cap_h = (in_r * 1.05).clamp(28.0, 48.0);
+        let cap_z = hex_z + hex_h - 1.0;
+        let cap_b = format!("{bname}_cap");
+        cmd(
+            "solid.cylinder",
+            json!({
+                "radius": cap_r,
+                "height": cap_h,
+                "base": pt(cap_z),
+                "axis": d,
+                "operation": "new",
+                "body_name": cap_b,
+            }),
+        )?;
+        let cap_top = format!("{bname}_captop");
+        cmd(
+            "solid.cone",
+            json!({
+                "radius": cap_r,
+                "top_radius": cap_r * 0.72,
+                "height": 8.0,
+                "base": pt(cap_z + cap_h - 1.0),
+                "axis": d,
+                "operation": "new",
+                "body_name": cap_top,
+            }),
+        )?;
+        // 阀座、阀瓣、阀杆、下弹簧座盘、弹簧（逐级重叠 ≥ 2 mm 确保单连通零警告）
         let seat = format!("{bname}_seat");
         cmd(
             "solid.cylinder",
@@ -314,23 +440,7 @@ pub(super) fn build_safety_valve(
                 "body_name": spring,
             }),
         )?;
-        let lever = format!("{bname}_lever");
-        cmd(
-            "solid.cylinder",
-            json!({
-                "radius": 8.0,
-                "height": in_r * 3.0,
-                "base": [
-                    valve_base[0] + d[0] * (bonnet_base_z + bonnet_h * 0.98) - u[0] * in_r * 1.5,
-                    valve_base[1] + d[1] * (bonnet_base_z + bonnet_h * 0.98) - u[1] * in_r * 1.5,
-                    valve_base[2] + d[2] * (bonnet_base_z + bonnet_h * 0.98) - u[2] * in_r * 1.5,
-                ],
-                "axis": u,
-                "operation": "new",
-                "body_name": lever,
-            }),
-        )?;
-        // 侧出口管 + 国标出口法兰（沿 u 方向）
+        // 侧出口管 + 国标单侧排放法兰（沿 u 方向，含 RF 密封突面与光螺栓孔，不挂孤立配对螺栓螺母）
         let c_pt = pt(sv.inlet_to_center_mm);
         let out_pipe = format!("{bname}_out");
         cmd(
@@ -347,7 +457,6 @@ pub(super) fn build_safety_valve(
             "solid.cylinder",
             json!({ "radius": flg_out_std.od_mm * 0.5, "height": flg_out_std.thickness_mm, "base": out_end, "axis": u, "operation": "new", "body_name": flg_out }),
         )?;
-        // 出口法兰 RF 突面
         let out_face_pt = [
             c_pt[0] + u[0] * (sv.outlet_to_center_mm - 0.2),
             c_pt[1] + u[1] * (sv.outlet_to_center_mm - 0.2),
@@ -364,8 +473,24 @@ pub(super) fn build_safety_valve(
             "join",
         )?;
         let mut sv_tools = vec![
-            flg_in, mid_flg, bonnet, cap_b, out_pipe, flg_out, seat, disc, stem, sp_seat, spring,
-            lever,
+            flg_in,
+            body_cone_b,
+            valve_body,
+            body_cone_t,
+            mid_flg,
+            bonnet_neck,
+            bonnet,
+            top_shld,
+            lock_nut,
+            cap_b,
+            cap_top,
+            out_pipe,
+            flg_out,
+            seat,
+            disc,
+            stem,
+            sp_seat,
+            spring,
         ];
         sv_tools.extend(stub_tools);
         cmd(
@@ -433,9 +558,9 @@ pub(super) fn build_safety_valve(
             true,
         )?;
         append_sub_bodies(params, f_in);
-        // 中法兰 6 颗标准紧固螺栓 + 双螺母
+        // 中法兰 6~8 颗标准紧固螺栓 + 双螺母
         let mid_n = if in_dn >= 80.0 { 8 } else { 6 };
-        let mid_bc = (mid_flg_r - 11.0).max(in_r * 1.25 + 8.0);
+        let mid_bc = (mid_flg_r - 12.0).max(neck_up_r + 10.0);
         let mid_bd = if in_dn >= 80.0 { 12.0 } else { 10.0 };
         let (_, mid_nh) = hex_nut_dims_mm(mid_bd);
         let (_, mid_wt) = washer_dims_mm(mid_bd);
@@ -468,8 +593,7 @@ pub(super) fn build_safety_valve(
             true,
         )?;
         append_sub_bodies(params, f_mid);
-        // 出口法兰螺栓孔 + 紧固件
-        let gsk_out = catalog::pn_gasket_dims("PN16", out_dn);
+        // 侧出口单法兰仅钻光螺栓孔（待现场接排空管配对），不凭空挂孤立螺柱螺母
         cut_bolt_ring(
             &bname,
             "svout",
@@ -482,21 +606,6 @@ pub(super) fn build_safety_valve(
             flg_out_std.bolt_count.max(4) as usize,
             flg_out_std.thickness_mm,
         )?;
-        let f_out = add_flange_fasteners_and_gasket(
-            &bname,
-            "svout",
-            out_end,
-            u,
-            d,
-            v,
-            gsk_out.map(|g| g.d4_mm * 0.5).unwrap_or(flg_out_std.rf_od_mm * 0.5),
-            gsk_out.map(|g| g.d1_mm * 0.5).unwrap_or(out_bore_r),
-            flg_out_std.bolt_circle_mm * 0.5,
-            flg_out_std.bolt_hole_mm * 0.5,
-            flg_out_std.bolt_count.max(4) as usize,
-            flg_out_std.thickness_mm,
-        )?;
-        append_sub_bodies(params, f_out);
     }
     params.insert("standard".into(), json!(sv.standard));
     params.insert("dn".into(), json!(sv.inlet_dn_mm));

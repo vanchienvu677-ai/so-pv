@@ -384,15 +384,38 @@ pub(super) fn build_level_gauge(
     let x_abs = ctx.x_abs;
     let r_out = ctx.r_out;
     let d = ctx.d;
-    let u = ctx.u;
-    let v = ctx.v;
     let preview = ctx.preview;
 
     let dn = input.dn.unwrap_or(20.0);
-    let cdist = input
+    let raw_cdist = input
         .center_distance_mm
         .unwrap_or(800.0)
         .clamp(150.0, 6000.0);
+    // HG/T 21588~21590 / HG/T 21584 连通器安装铁律：
+    // - 立式容器：沿容器竖直轴向 (+X) 布置上下接管，朝方位角 d 水平外伸；
+    // - 卧式容器：沿重力竖直方向 (+Z) 布置上下接管（同一 x_abs 截面、z = ±cdist/2），
+    //   两根接管平行水平伸出（前侧 +Y 或后侧 -Y）至同一竖直法兰面，表体严格铅垂竖装！
+    let (center_axis, out_dir, up_dir, side_dir, cdist, r_lg_in) = if ctx.is_vertical || ctx.is_head {
+        let side = [0.0, d[2], -d[1]];
+        let r_in = if ctx.is_head {
+            r_out - 2.0
+        } else {
+            arc_chord_r(r_out, 20.0) - 3.0
+        };
+        ([x_abs, 0.0, 0.0], d, [1.0, 0.0, 0.0], side, raw_cdist, r_in)
+    } else {
+        // 卧式容器：竖直高差需落在筒体侧面安全弦高内（≤ 0.78 * 2*r_out）
+        let eff_cdist = raw_cdist.min((r_out * 1.56).max(200.0));
+        let y_sign = if d[1] >= -1e-6 { 1.0 } else { -1.0 };
+        let out_v = [0.0, y_sign, 0.0];
+        let up_v = [0.0, 0.0, 1.0];
+        // 右手正交侧向操作方向（手轮朝一侧、标尺在另一侧，不遮挡正面视窗）
+        let side_v = [y_sign, 0.0, 0.0];
+        let h_half = eff_cdist * 0.5;
+        let y_wall = (r_out * r_out - h_half * h_half).max(100.0).sqrt();
+        ([x_abs, 0.0, 0.0], out_v, up_v, side_v, eff_cdist, y_wall - 6.0)
+    };
+
     let pipe_od = catalog::pipe_od(dn, "A").unwrap_or(26.9);
     let flg_std = catalog::flange_dims_by_type("HG/T 20592-2009", "WN", "PN16", dn, pipe_od);
     let gsk_std = catalog::pn_gasket_dims("PN16", dn);
@@ -400,22 +423,70 @@ pub(super) fn build_level_gauge(
     let bore_r = (pipe_od * 0.5 - 3.5).max(dn * 0.38).max(5.0);
     control::progress(0.2, &format!("创建液位计 {id}：L={cdist:.0} DN{dn:.0}"));
     let (_cid, cname, bname) = create_component(&format!("LEVEL_GAUGE_L{cdist:.0}"))?;
-    let x1 = x_abs - cdist / 2.0;
-    let x2 = x_abs + cdist / 2.0;
-    let r_lg_in = if ctx.is_head {
-        r_out - 2.0
-    } else {
-        arc_chord_r(r_out, pipe_od * 0.5) - 3.0
+
+    let p_loc = |o: f64, u_z: f64, s: f64| -> [f64; 3] {
+        [
+            center_axis[0] + out_dir[0] * o + up_dir[0] * u_z + side_dir[0] * s,
+            center_axis[1] + out_dir[1] * o + up_dir[1] * u_z + side_dir[1] * s,
+            center_axis[2] + out_dir[2] * o + up_dir[2] * u_z + side_dir[2] * s,
+        ]
     };
-    let lg_nozzle_h = (r_out + 102.0) - r_lg_in;
-    // 下接管（按管外径弦高贴合筒壁并伸入配对法兰内 2 mm，保证水密重叠）
+    let extrude_local_box = |sk_name: &str,
+                             o0: f64,
+                             o1: f64,
+                             u0: f64,
+                             u1: f64,
+                             s0: f64,
+                             s1: f64,
+                             op: &str,
+                             target: &str|
+     -> Result<(), PluginError> {
+        cmd(
+            "sketch.create",
+            json!({
+                "plane": {
+                    "origin": p_loc(o0, 0.0, 0.0),
+                    "x_dir": up_dir,
+                    "y_dir": side_dir,
+                },
+                "name": sk_name,
+            }),
+        )?;
+        cmd(
+            "sketch.line",
+            json!({
+                "points": [[u0, s0], [u1, s0], [u1, s1], [u0, s1]],
+                "closed": true,
+            }),
+        )?;
+        let mut ex = json!({
+            "sketch": sk_name,
+            "distance": (o1 - o0).max(0.5),
+            "direction": "positive",
+            "operation": op,
+        });
+        if op == "new" {
+            ex["body_name"] = json!(target);
+        } else {
+            ex["targets"] = json!([target]);
+        }
+        cmd("solid.extrude", ex)?;
+        Ok(())
+    };
+
+    let u_bot = -cdist * 0.5;
+    let u_top = cdist * 0.5;
+    let r_flg = r_out + 100.0;
+    let lg_nozzle_h = (r_flg + 2.0) - r_lg_in;
+
+    // 下接管（水平平行伸出至配对法兰）
     cmd(
         "solid.cylinder",
         json!({
-            "radius": pipe_od / 2.0,
+            "radius": pipe_od * 0.5,
             "height": lg_nozzle_h,
-            "base": [x1, d[1] * r_lg_in, d[2] * r_lg_in],
-            "axis": d,
+            "base": p_loc(r_lg_in, u_bot, 0.0),
+            "axis": out_dir,
             "operation": "new",
             "body_name": bname,
         }),
@@ -426,19 +497,19 @@ pub(super) fn build_level_gauge(
         cmd(
             "solid.cylinder",
             json!({
-                "radius": pipe_od / 2.0,
+                "radius": pipe_od * 0.5,
                 "height": lg_nozzle_h,
-                "base": [x2, d[1] * r_lg_in, d[2] * r_lg_in],
-                "axis": d,
+                "base": p_loc(r_lg_in, u_top, 0.0),
+                "axis": out_dir,
                 "operation": "new",
                 "body_name": top_b,
             }),
         )?;
-        // 容器侧标准管法兰 + 中间标准缠绕垫片 + 液位计阀体侧配对法兰（先保证 f1<->gsk<->f2<->vb 全链路物理重叠连通）
-        let r_flg = r_out + 100.0;
+        // 容器侧标准管法兰 + 金属缠绕垫片 + 液位计阀体侧配对法兰
         let gsk_thk = gsk_std.map(|g| g.wind_thk_mm).unwrap_or(4.5);
         let r_pair_flg = r_flg + flg_t + gsk_thk;
-        let r_valve = r_pair_flg + flg_t;
+        let r_valve_face = r_pair_flg + flg_t;
+        let r_col = r_valve_face + 38.0;
         let g_out = gsk_std
             .map(|g| g.d4_mm * 0.5)
             .unwrap_or(flg_std.rf_od_mm * 0.5)
@@ -446,15 +517,15 @@ pub(super) fn build_level_gauge(
         let g_in = gsk_std.map(|g| g.d1_mm * 0.5).unwrap_or(bore_r).max(bore_r);
 
         let mut flg_tools = Vec::new();
-        for (fi, xf) in [x1, x2].iter().enumerate() {
+        for (fi, &uz) in [u_bot, u_top].iter().enumerate() {
             let f1 = format!("{bname}_f1_{fi}");
             cmd(
                 "solid.cylinder",
                 json!({
                     "radius": flg_std.od_mm * 0.5,
                     "height": flg_t,
-                    "base": [*xf, d[1] * r_flg, d[2] * r_flg],
-                    "axis": d,
+                    "base": p_loc(r_flg, uz, 0.0),
+                    "axis": out_dir,
                     "operation": "new",
                     "body_name": f1,
                 }),
@@ -465,8 +536,8 @@ pub(super) fn build_level_gauge(
                 json!({
                     "radius": g_out,
                     "height": gsk_thk + 1.0,
-                    "base": [*xf, d[1] * (r_flg + flg_t - 0.5), d[2] * (r_flg + flg_t - 0.5)],
-                    "axis": d,
+                    "base": p_loc(r_flg + flg_t - 0.5, uz, 0.0),
+                    "axis": out_dir,
                     "operation": "new",
                     "body_name": gsk_b,
                 }),
@@ -476,8 +547,8 @@ pub(super) fn build_level_gauge(
                 json!({
                     "radius": g_in,
                     "height": gsk_thk + 4.0,
-                    "base": [*xf, d[1] * (r_flg + flg_t - 2.0), d[2] * (r_flg + flg_t - 2.0)],
-                    "axis": d,
+                    "base": p_loc(r_flg + flg_t - 2.0, uz, 0.0),
+                    "axis": out_dir,
                     "operation": "cut",
                     "targets": [gsk_b],
                 }),
@@ -488,8 +559,8 @@ pub(super) fn build_level_gauge(
                 json!({
                     "radius": flg_std.od_mm * 0.5,
                     "height": flg_t,
-                    "base": [*xf, d[1] * r_pair_flg, d[2] * r_pair_flg],
-                    "axis": d,
+                    "base": p_loc(r_pair_flg, uz, 0.0),
+                    "axis": out_dir,
                     "operation": "new",
                     "body_name": f2,
                 }),
@@ -498,43 +569,58 @@ pub(super) fn build_level_gauge(
             flg_tools.push(gsk_b);
             flg_tools.push(f2);
         }
-        // 上下截止针阀体（向 f2 内插 2 mm）+ 细阀杆 + 空心环圈手轮（含十字轮辐）+ 排污/放空接管与丝堵
+
+        // HG/T 21588 上、下针形截止阀（阀体与表体竖直共轴、手轮朝 +side_dir 侧向操作不挡视窗、上放空丝堵/下排污阀）
         let mut valve_bodies = Vec::new();
-        for (vi, xv) in [x1, x2].iter().enumerate() {
+        for (vi, &uz) in [u_bot, u_top].iter().enumerate() {
+            // 横向法兰颈桥接配对法兰到阀体中心
             let vb = format!("{bname}_valve{vi}");
             cmd(
                 "solid.cylinder",
                 json!({
-                    "radius": 20.0,
-                    "height": 58.0,
-                    "base": [*xv, d[1] * (r_valve - 2.0), d[2] * (r_valve - 2.0)],
-                    "axis": d,
+                    "radius": 18.0,
+                    "height": (r_col - r_valve_face) + 4.0,
+                    "base": p_loc(r_valve_face - 2.0, uz, 0.0),
+                    "axis": out_dir,
                     "operation": "new",
                     "body_name": vb,
                 }),
             )?;
-            // 阀杆（细圆柱伸出阀体顶面）
+            // 竖直共轴阀体主腔（高 52 mm，与表体顺畅衔接）
+            let vcore = format!("{bname}_vcore{vi}");
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": 20.0,
+                    "height": 52.0,
+                    "base": p_loc(r_col, uz - 26.0, 0.0),
+                    "axis": up_dir,
+                    "operation": "new",
+                    "body_name": vcore,
+                }),
+            )?;
+            // 侧向阀杆（沿 +side_dir 水平向右伸出，彻底避开正面玻璃板视窗）
             let stem = format!("{bname}_stem{vi}");
             cmd(
                 "solid.cylinder",
                 json!({
                     "radius": 6.5,
-                    "height": 30.0,
-                    "base": [*xv, d[1] * (r_valve + 54.0), d[2] * (r_valve + 54.0)],
-                    "axis": d,
+                    "height": 44.0,
+                    "base": p_loc(r_col, uz, 14.0),
+                    "axis": side_dir,
                     "operation": "new",
                     "body_name": stem,
                 }),
             )?;
-            // 空心环圈手轮（外径 Ø76、内孔 Ø58、厚 8 mm）+ 十字轮辐
+            // 空心环圈手轮（外径 Ø74、内孔 Ø56、厚 8 mm，面朝 +side_dir）+ 十字轮辐
             let hw = format!("{bname}_hw{vi}");
             cmd(
                 "solid.cylinder",
                 json!({
-                    "radius": 38.0,
+                    "radius": 37.0,
                     "height": 8.0,
-                    "base": [*xv, d[1] * (r_valve + 78.0), d[2] * (r_valve + 78.0)],
-                    "axis": d,
+                    "base": p_loc(r_col, uz, 52.0),
+                    "axis": side_dir,
                     "operation": "new",
                     "body_name": hw,
                 }),
@@ -542,139 +628,197 @@ pub(super) fn build_level_gauge(
             cmd(
                 "solid.cylinder",
                 json!({
-                    "radius": 29.0,
+                    "radius": 28.0,
                     "height": 14.0,
-                    "base": [*xv, d[1] * (r_valve + 75.0), d[2] * (r_valve + 75.0)],
-                    "axis": d,
+                    "base": p_loc(r_col, uz, 49.0),
+                    "axis": side_dir,
                     "operation": "cut",
                     "targets": [hw],
                 }),
             )?;
             let sp1 = format!("{bname}_sp1_{vi}");
-            extrude_radial_plate(
+            extrude_local_box(
                 &format!("Sk_LgSp1_{bname}_{vi}"),
-                r_valve + 78.5,
-                r_valve + 85.5,
-                34.0,
-                input.angle_deg,
-                *xv - 3.5,
-                7.0,
+                r_col - 33.0,
+                r_col + 33.0,
+                uz - 3.5,
+                uz + 3.5,
+                52.5,
+                59.5,
                 "new",
                 &sp1,
             )?;
             let sp2 = format!("{bname}_sp2_{vi}");
-            extrude_radial_plate(
+            extrude_local_box(
                 &format!("Sk_LgSp2_{bname}_{vi}"),
-                r_valve + 78.5,
-                r_valve + 85.5,
-                3.5,
-                input.angle_deg,
-                *xv - 34.0,
-                68.0,
+                r_col - 3.5,
+                r_col + 3.5,
+                uz - 33.0,
+                uz + 33.0,
+                52.5,
+                59.5,
                 "new",
                 &sp2,
             )?;
-            // 顶部放空 / 底部排污接管 + 六角感丝堵帽
-            let vent_b = format!("{bname}_vt{vi}");
-            let vx_dir = if vi == 0 { -1.0 } else { 1.0 };
-            cmd(
-                "solid.cylinder",
-                json!({
-                    "radius": 9.0,
-                    "height": 30.0,
-                    "base": [*xv + vx_dir * 12.0, d[1] * (r_valve + 32.0), d[2] * (r_valve + 32.0)],
-                    "axis": [vx_dir, 0.0, 0.0],
-                    "operation": "new",
-                    "body_name": vent_b,
-                }),
-            )?;
-            let plug_b = format!("{bname}_pg{vi}");
-            cmd(
-                "solid.cylinder",
-                json!({
-                    "radius": 13.0,
-                    "height": 10.0,
-                    "base": [*xv + vx_dir * 38.0, d[1] * (r_valve + 32.0), d[2] * (r_valve + 32.0)],
-                    "axis": [vx_dir, 0.0, 0.0],
-                    "operation": "new",
-                    "body_name": plug_b,
-                }),
-            )?;
+            let mut v_tools = vec![vcore, stem, hw, sp1, sp2];
+            if vi == 1 {
+                // 上阀顶部（+up_dir）：放空接管 + 放空丝堵
+                let vent_b = format!("{bname}_vt_top");
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": 9.0,
+                        "height": 22.0,
+                        "base": p_loc(r_col, uz + 24.0, 0.0),
+                        "axis": up_dir,
+                        "operation": "new",
+                        "body_name": vent_b,
+                    }),
+                )?;
+                let plug_b = format!("{bname}_pg_top");
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": 13.0,
+                        "height": 10.0,
+                        "base": p_loc(r_col, uz + 44.0, 0.0),
+                        "axis": up_dir,
+                        "operation": "new",
+                        "body_name": plug_b,
+                    }),
+                )?;
+                v_tools.push(vent_b);
+                v_tools.push(plug_b);
+            } else {
+                // 下阀底部（-up_dir）：排污接管 + 排污小球阀体 + 侧向排污手柄
+                let neg_up = [-up_dir[0], -up_dir[1], -up_dir[2]];
+                let drain_p = format!("{bname}_dr_p");
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": 9.5,
+                        "height": 34.0,
+                        "base": p_loc(r_col, uz - 24.0, 0.0),
+                        "axis": neg_up,
+                        "operation": "new",
+                        "body_name": drain_p,
+                    }),
+                )?;
+                let drain_v = format!("{bname}_dr_v");
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": 14.0,
+                        "height": 24.0,
+                        "base": p_loc(r_col, uz - 44.0, 0.0),
+                        "axis": neg_up,
+                        "operation": "new",
+                        "body_name": drain_v,
+                    }),
+                )?;
+                let drain_h = format!("{bname}_dr_h");
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": 4.5,
+                        "height": 42.0,
+                        "base": p_loc(r_col, uz - 56.0, 8.0),
+                        "axis": side_dir,
+                        "operation": "new",
+                        "body_name": drain_h,
+                    }),
+                )?;
+                v_tools.push(drain_p);
+                v_tools.push(drain_v);
+                v_tools.push(drain_h);
+            }
             cmd(
                 "solid.combine",
                 json!({
                     "target": vb,
-                    "tools": [stem, hw, sp1, sp2, vent_b, plug_b],
+                    "tools": v_tools,
                     "operation": "join",
                     "keep_tools": false,
                 }),
             )?;
             valve_bodies.push(vb);
         }
-        // HG/T 21588 槽型玻璃板液位计主表体（金属外壳框 + 正面凹陷观察视窗槽 + 两侧 U 形压紧卡箍 + 侧置刻度标尺）
-        let r_col = r_valve + 32.0;
+
+        // HG/T 21588 槽型玻璃板液位计表体（沿 up_dir 严格铅垂竖置 + 正面视窗槽 + U形压紧压板 + 单侧刻度标尺）
         let col_b = format!("{bname}_col");
-        extrude_radial_plate(
+        extrude_local_box(
             &format!("Sk_LGFrame_{bname}"),
-            r_col - 14.0,
-            r_col + 16.0,
+            r_col - 15.0,
+            r_col + 17.0,
+            u_bot + 16.0,
+            u_top - 16.0,
+            -22.0,
             22.0,
-            input.angle_deg,
-            x1 - 8.0,
-            cdist + 16.0,
             "new",
             &col_b,
         )?;
-        // 铣出正面观察视窗槽（宽 18 mm、深 6 mm），两端避开上下阀体
-        let win_len = (cdist - 84.0).max(40.0);
-        extrude_radial_plate(
+        // 正面观察视窗槽（宽 18 mm、深 6 mm，位于 +out_dir 面）
+        let win_half = ((cdist - 84.0) * 0.5).max(24.0);
+        extrude_local_box(
             &format!("Sk_LGWin_{bname}"),
-            r_col + 10.0,
-            r_col + 20.0,
+            r_col + 11.0,
+            r_col + 21.0,
+            -win_half,
+            win_half,
+            -9.0,
             9.0,
-            input.angle_deg,
-            x_abs - win_len * 0.5,
-            win_len,
             "cut",
             &col_b,
         )?;
-        // 沿轴向每隔 ~160 mm 布置一对 U 形盖板压紧凸台（体现玻璃板液位计螺栓压紧构造）
-        let n_clamps = ((win_len / 160.0).round() as usize).clamp(2, 7);
+        // 沿高度等距 U 形螺栓压紧盖板压条（每 ~150 mm 一组）
+        let n_clamps = (((win_half * 2.0) / 150.0).round() as usize).clamp(2, 7);
         for ci in 0..n_clamps {
-            let xc = if n_clamps == 1 {
-                x_abs
+            let uc = if n_clamps == 1 {
+                0.0
             } else {
-                (x_abs - win_len * 0.44) + win_len * 0.88 * (ci as f64) / ((n_clamps - 1) as f64)
+                -win_half * 0.88 + (win_half * 1.76) * (ci as f64) / ((n_clamps - 1) as f64)
             };
-            extrude_radial_plate(
+            extrude_local_box(
                 &format!("Sk_LGClp_{bname}_{ci}"),
-                r_col - 16.0,
-                r_col + 18.0,
-                27.0,
-                input.angle_deg,
-                xc - 7.0,
-                14.0,
+                r_col - 17.0,
+                r_col + 19.0,
+                uc - 7.0,
+                uc + 7.0,
+                -26.0,
+                26.0,
                 "join",
                 &col_b,
             )?;
         }
-        // 侧置刻度尺条（位于表体侧面切向边缘外）
+        // 单侧刻度标尺板（仅装在 -side_dir 左侧，避开右侧手轮，绝不形成双侧对称翅片）
         let scale_b = format!("{bname}_scale");
-        let scale_len = (cdist - 64.0).max(40.0);
-        extrude_radial_plate(
+        let scale_half = (win_half + 10.0).min(cdist * 0.5 - 26.0).max(20.0);
+        extrude_local_box(
             &format!("Sk_LGScale_{bname}"),
-            r_col + 8.0,
-            r_col + 13.0,
-            30.0,
-            input.angle_deg,
-            x_abs - scale_len * 0.5,
-            scale_len,
+            r_col + 10.0,
+            r_col + 15.0,
+            -scale_half,
+            scale_half,
+            -35.0,
+            -19.0,
             "new",
             &scale_b,
         )?;
-        let mut lg_tools = vec![top_b, col_b, scale_b];
-        lg_tools.extend(flg_tools);
-        lg_tools.extend(valve_bodies);
+
+        // 按物理接触链依次合体（下接管→下法兰→下阀→表体→标尺→上阀→上法兰→上接管），保证全程单连通零警告
+        let lg_tools = vec![
+            flg_tools[0].clone(),
+            flg_tools[1].clone(),
+            flg_tools[2].clone(),
+            valve_bodies[0].clone(),
+            col_b,
+            scale_b,
+            valve_bodies[1].clone(),
+            flg_tools[5].clone(),
+            flg_tools[4].clone(),
+            flg_tools[3].clone(),
+            top_b,
+        ];
         cmd(
             "solid.combine",
             json!({
@@ -685,7 +829,7 @@ pub(super) fn build_level_gauge(
                 "keep_tools": false,
             }),
         )?;
-        // 统一切通上下接管与配对双法兰流道孔，并在双法兰外侧切螺栓孔与安装正六角双螺母阵列
+        // 切通上下水平接管与配对双法兰流道孔，并在双法兰外侧切螺栓孔与安装正六角双螺母阵列
         let pair_total_thk = flg_t * 2.0 + gsk_thk;
         let n_b = flg_std.bolt_count.max(4) as usize;
         let hr_b = flg_std.bolt_hole_mm * 0.5;
@@ -695,29 +839,29 @@ pub(super) fn build_level_gauge(
         let (_, washer_t) = washer_dims_mm(bolt_dia);
         let tail_expose = 6.0;
         let stud_len = pair_total_thk + 2.0 * (washer_t + nut_h + tail_expose);
-        for (idx, &xf) in [x1, x2].iter().enumerate() {
+        for (idx, &uz) in [u_bot, u_top].iter().enumerate() {
             let r_cut_start = r_lg_in - 2.0;
             cmd(
                 "solid.cylinder",
                 json!({
                     "radius": bore_r,
-                    "height": (r_out + 100.0 + pair_total_thk + 6.0) - r_cut_start,
-                    "base": [xf, d[1] * r_cut_start, d[2] * r_cut_start],
-                    "axis": d,
+                    "height": (r_valve_face + 12.0) - r_cut_start,
+                    "base": p_loc(r_cut_start, uz, 0.0),
+                    "axis": out_dir,
                     "operation": "cut",
                     "targets": [bname],
                 }),
             )?;
             let tag = format!("lg{}", idx + 1);
-            let f_base = [xf, d[1] * r_flg, d[2] * r_flg];
-            cut_bolt_ring(&bname, &tag, f_base, d, u, v, bc_r, hr_b, n_b, pair_total_thk)?;
+            let f_base = p_loc(r_flg, uz, 0.0);
+            cut_bolt_ring(&bname, &tag, f_base, out_dir, up_dir, side_dir, bc_r, hr_b, n_b, pair_total_thk)?;
             let fasteners = add_stud_hex_nuts_ring(
                 &bname,
                 &tag,
                 f_base,
-                d,
-                u,
-                v,
+                out_dir,
+                up_dir,
+                side_dir,
                 bc_r,
                 bolt_dia,
                 -(washer_t + nut_h + tail_expose),

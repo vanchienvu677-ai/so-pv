@@ -4,7 +4,7 @@
 //! - `HG/T 21529 / 21530 / 21531-2014` 钢制手孔（DN150 / 250）
 //! - `GB/T 25198-2023` 封头推荐直边高度、最小成形厚度参考与 2:1 EHA 内面积/容积参考表
 //! - `NB/T 47065.5-2018` 刚性环支座（A/B 型关键档位，数据与 `huyang-pv/rigid_ring.rs` 核对一致）
-//! - `HG/T 21574-2018` AX 型轴式吊耳（1t ~ 80t 共 12 档）
+//! - `HG/T 21574-2018` 表 10.0.2 AXA/AXB/AXC 轴式吊耳（10t ~ 300t 共 12 档）
 
 #[cfg(test)]
 use std::f64::consts::PI;
@@ -710,47 +710,75 @@ pub fn ring_support_dims(series: &str, di_mm: f64) -> RingSupportDims {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TrunnionLugDims {
+    /// 型式代号："AXA"（图 10.0.1-1 封端挡板）/ "AXB"（图 10.0.1-2 十字筋+环挡板）/ "AXC"（图 10.0.1-3 井字筋+环挡板）
+    pub series: &'static str,
+    /// 原书规格代号："AXA-1" ~ "AXC-12"
+    pub spec_code: &'static str,
     pub load_ton: f64,
+    /// 管轴外径 D0（mm）
     pub pipe_od_mm: f64,
+    /// 管轴壁厚 S（mm）
     pub pipe_thk_mm: f64,
+    /// 管轴工作伸出长度 L（mm）
     pub length_l_mm: f64,
+    /// 挡板外径 D2（mm）
     pub end_plate_od_mm: f64,
+    /// 挡板厚度 S2（mm）
     pub end_plate_thk_mm: f64,
+    /// 垫板外径 D1（mm）
     pub pad_od_mm: f64,
+    /// 垫板参考厚度 S1（mm，标准表 10.0.4 覆盖 6~20 mm）
     pub pad_thk_mm: f64,
+    /// AXC 型管内井字筋板间距 T（mm，AXA/AXB 为 0）
+    pub rib_pitch_t_mm: f64,
 }
 
-/// HG/T 21574-2018 AX 型轴式吊耳（1t ~ 80t 共 12 档）。
+/// HG/T 21574-2018 表 10.0.2 AXA/AXB/AXC 轴式吊耳原书尺寸系列（10t ~ 300t 共 12 档）。
 pub fn ax_trunnion_lug_dims(load_ton: f64) -> TrunnionLugDims {
-    // (load_ton, pipe_od, pipe_thk, L, end_od, end_thk, pad_od, pad_thk)
-    type Row = (f64, f64, f64, f64, f64, f64, f64, f64);
+    // (series, spec_code, load_ton, D0, S, L, D2, S2, D1, S1_default, T)
+    type Row = (
+        &'static str,
+        &'static str,
+        f64,
+        f64,
+        f64,
+        f64,
+        f64,
+        f64,
+        f64,
+        f64,
+        f64,
+    );
     const TABLE: &[Row] = &[
-        (1.0, 60.0, 6.0, 120.0, 90.0, 8.0, 140.0, 8.0),
-        (2.0, 76.0, 7.0, 130.0, 110.0, 10.0, 170.0, 10.0),
-        (3.0, 89.0, 8.0, 140.0, 125.0, 10.0, 190.0, 10.0),
-        (5.0, 114.0, 10.0, 160.0, 155.0, 12.0, 230.0, 12.0),
-        (8.0, 140.0, 12.0, 180.0, 185.0, 14.0, 280.0, 14.0),
-        (10.0, 159.0, 14.0, 200.0, 210.0, 16.0, 310.0, 16.0),
-        (15.0, 194.0, 16.0, 220.0, 250.0, 18.0, 360.0, 18.0),
-        (20.0, 219.0, 18.0, 240.0, 280.0, 20.0, 410.0, 20.0),
-        (30.0, 273.0, 20.0, 270.0, 340.0, 22.0, 490.0, 22.0),
-        (40.0, 325.0, 24.0, 300.0, 400.0, 24.0, 560.0, 24.0),
-        (60.0, 377.0, 28.0, 340.0, 460.0, 28.0, 650.0, 28.0),
-        (80.0, 426.0, 32.0, 380.0, 520.0, 32.0, 740.0, 32.0),
+        ("AXA", "AXA-1", 10.0, 159.0, 12.0, 120.0, 260.0, 16.0, 310.0, 10.0, 0.0),
+        ("AXA", "AXA-2", 12.5, 194.0, 12.0, 130.0, 300.0, 18.0, 370.0, 10.0, 0.0),
+        ("AXA", "AXA-3", 17.5, 219.0, 14.0, 140.0, 320.0, 20.0, 410.0, 12.0, 0.0),
+        ("AXA", "AXA-4", 30.0, 273.0, 16.0, 150.0, 400.0, 20.0, 510.0, 12.0, 0.0),
+        ("AXB", "AXB-5", 45.0, 325.0, 16.0, 160.0, 450.0, 22.0, 580.0, 14.0, 0.0),
+        ("AXB", "AXB-6", 60.0, 377.0, 18.0, 180.0, 530.0, 24.0, 680.0, 14.0, 0.0),
+        ("AXC", "AXC-7", 75.0, 426.0, 18.0, 200.0, 570.0, 24.0, 760.0, 16.0, 150.0),
+        ("AXC", "AXC-8", 85.0, 480.0, 18.0, 220.0, 650.0, 24.0, 840.0, 16.0, 160.0),
+        ("AXC", "AXC-9", 130.0, 630.0, 18.0, 250.0, 800.0, 24.0, 1000.0, 18.0, 210.0),
+        ("AXC", "AXC-10", 160.0, 720.0, 18.0, 250.0, 900.0, 24.0, 1200.0, 18.0, 240.0),
+        ("AXC", "AXC-11", 260.0, 832.0, 20.0, 250.0, 1000.0, 26.0, 1400.0, 20.0, 260.0),
+        ("AXC", "AXC-12", 300.0, 948.0, 24.0, 300.0, 1200.0, 32.0, 1800.0, 20.0, 300.0),
     ];
     let hit = TABLE
         .iter()
-        .find(|r| r.0 >= load_ton - 1e-6)
+        .find(|r| r.2 >= load_ton - 1e-6)
         .unwrap_or_else(|| TABLE.last().unwrap());
     TrunnionLugDims {
-        load_ton: hit.0,
-        pipe_od_mm: hit.1,
-        pipe_thk_mm: hit.2,
-        length_l_mm: hit.3,
-        end_plate_od_mm: hit.4,
-        end_plate_thk_mm: hit.5,
-        pad_od_mm: hit.6,
-        pad_thk_mm: hit.7,
+        series: hit.0,
+        spec_code: hit.1,
+        load_ton: hit.2,
+        pipe_od_mm: hit.3,
+        pipe_thk_mm: hit.4,
+        length_l_mm: hit.5,
+        end_plate_od_mm: hit.6,
+        end_plate_thk_mm: hit.7,
+        pad_od_mm: hit.8,
+        pad_thk_mm: hit.9,
+        rib_pitch_t_mm: hit.10,
     }
 }
 
@@ -779,6 +807,17 @@ mod tests {
         assert_eq!(rr.mass_kg, 821.0);
 
         let ax = ax_trunnion_lug_dims(10.0);
+        assert_eq!(ax.spec_code, "AXA-1");
         assert_eq!(ax.pipe_od_mm, 159.0);
+        assert_eq!(ax.length_l_mm, 120.0);
+        assert_eq!(ax.end_plate_od_mm, 260.0);
+        assert_eq!(ax.pad_od_mm, 310.0);
+        let ax6 = ax_trunnion_lug_dims(60.0);
+        assert_eq!(ax6.spec_code, "AXB-6");
+        assert_eq!(ax6.pipe_od_mm, 377.0);
+        assert_eq!(ax6.end_plate_od_mm, 530.0);
+        let ax12 = ax_trunnion_lug_dims(300.0);
+        assert_eq!(ax12.spec_code, "AXC-12");
+        assert_eq!(ax12.rib_pitch_t_mm, 300.0);
     }
 }

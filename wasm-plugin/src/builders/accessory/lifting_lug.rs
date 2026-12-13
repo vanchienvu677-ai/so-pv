@@ -369,8 +369,11 @@ pub(super) fn build_lifting_lug(
     crate::standards::spec::validate_lifting_lug_spec(&style, load_t)?;
     if style == "AX" {
         let ax = catalog::ax_trunnion_lug_dims(load_t);
-        control::progress(0.2, &format!("创建轴式吊耳 {id}：AX-{load_t:.1}t"));
-        let (_cid, cname, bname) = create_component(&format!("LUG_AX_{load_t:.0}T"))?;
+        control::progress(
+            0.2,
+            &format!("创建轴式吊耳 {id}：{} ({:.1}t)", ax.spec_code, ax.load_ton),
+        );
+        let (_cid, cname, bname) = create_component(&format!("LUG_{}", ax.spec_code.replace('-', "_")))?;
         let sag_ax = if !ctx.is_head {
             let rp = (ax.pad_od_mm * 0.5).min(r_out * 0.98);
             r_out - (r_out * r_out - rp * rp).max(0.0).sqrt()
@@ -381,12 +384,22 @@ pub(super) fn build_lifting_lug(
         let base_pt = [x_abs, d[1] * (r_out - embed_ax), d[2] * (r_out - embed_ax)];
         let r_pipe_o = ax.pipe_od_mm * 0.5;
         let r_pipe_i = (r_pipe_o - ax.pipe_thk_mm).max(6.0);
-        // 1) HG/T 21574-2018 图 6.0.1 空心无缝钢管轴身
+        let is_axa = ax.series == "AXA";
+        // HG/T 21574-2018 图 10.0.1-1/2/3：
+        // - AXA（10t~30t）：垫板面外伸 L 为管轴，外端焊实心封端挡板 ØD2×S2，管壁距挡板 50 mm 处开 Ø6 排气孔；
+        // - AXB（45t~60t）：敞口空心管轴（外伸 L + 2*S2）+ 套焊环形挡板 ØD2×S2（距端面 S2）+ 管内十字交叉筋板；
+        // - AXC（75t~300t）：同 AXB + 管内按间距 T 布置井字形交叉筋板。
+        let pipe_ext_from_shell = if is_axa {
+            ax.pad_thk_mm + ax.length_l_mm
+        } else {
+            ax.pad_thk_mm + ax.length_l_mm + 2.0 * ax.end_plate_thk_mm
+        };
+        // 1) 空心管轴毛坯
         cmd(
             "solid.cylinder",
             json!({
                 "radius": r_pipe_o,
-                "height": ax.length_l_mm + embed_ax,
+                "height": pipe_ext_from_shell + embed_ax,
                 "base": base_pt,
                 "axis": d,
                 "operation": "new",
@@ -394,25 +407,28 @@ pub(super) fn build_lifting_lug(
             }),
         )?;
         if !preview {
-            // 2) 端部环形防脱挡板（外径 end_plate_od，套焊于空心轴管端头）
+            let mut tools: Vec<String> = Vec::new();
+            // 2) 挡板（AXA 位于管端外侧实心封端；AXB/AXC 距管口内缩 S2 套焊环形挡板）
             let end_b = format!("{bname}_end");
+            let end_dist = ax.pad_thk_mm + ax.length_l_mm;
             let end_pt = [
                 x_abs,
-                d[1] * (r_out + ax.length_l_mm - ax.end_plate_thk_mm),
-                d[2] * (r_out + ax.length_l_mm - ax.end_plate_thk_mm),
+                d[1] * (r_out + end_dist - 1.0),
+                d[2] * (r_out + end_dist - 1.0),
             ];
             cmd(
                 "solid.cylinder",
                 json!({
                     "radius": ax.end_plate_od_mm * 0.5,
-                    "height": ax.end_plate_thk_mm,
+                    "height": ax.end_plate_thk_mm + 1.0,
                     "base": end_pt,
                     "axis": d,
                     "operation": "new",
                     "body_name": end_b,
                 }),
             )?;
-            // 3) 贴合筒体曲率的等厚圆形弧面垫板（Øpad_od × pad_thk）+ 下侧 Ø10 通气孔
+            tools.push(end_b);
+            // 3) 贴合筒体曲率的等厚圆形弧面垫板（ØD1 × S1）
             let pad_b = format!("{bname}_pad");
             let pad_r = ax.pad_od_mm * 0.5;
             if !ctx.is_head {
@@ -492,32 +508,168 @@ pub(super) fn build_lifting_lug(
                     }),
                 )?;
             }
+            tools.push(pad_b);
             cmd(
                 "solid.combine",
                 json!({
                     "target": bname,
-                    "tools": [end_b, pad_b],
+                    "tools": tools,
                     "operation": "join",
                     "keep_tools": false,
                 }),
             )?;
-            // 4) 钻通空心无缝钢管内孔（贯通端部挡板与轴身，符合图 6.0.1 且无封闭空腔）
-            cmd(
-                "solid.cylinder",
-                json!({
-                    "radius": r_pipe_i,
-                    "height": ax.length_l_mm + embed_ax + 12.0,
-                    "base": [
-                        x_abs,
-                        d[1] * (r_out - embed_ax - 4.0),
-                        d[2] * (r_out - embed_ax - 4.0),
-                    ],
-                    "axis": d,
-                    "operation": "cut",
-                    "targets": [bname],
-                }),
-            )?;
-            // 5) 垫板 Ø10 通气孔（位于轴管外径与垫板外缘之间，距垫板边缘 15 mm）
+            // 4) 按图 10.0.1-1/2/3 钻空心管轴内孔并建内部筋板/排气孔
+            if is_axa {
+                // AXA（图 10.0.1-1）：管轴内孔自筒壁侧钻至挡板内表面（绝不钻穿外端实心封板！）
+                let bore_h = ax.pad_thk_mm + ax.length_l_mm + embed_ax + 3.0;
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": r_pipe_i,
+                        "height": bore_h,
+                        "base": [
+                            x_abs,
+                            d[1] * (r_out - embed_ax - 4.0),
+                            d[2] * (r_out - embed_ax - 4.0),
+                        ],
+                        "axis": d,
+                        "operation": "cut",
+                        "targets": [bname],
+                    }),
+                )?;
+                // 严格按图 10.0.1-1：管轴壁距挡板内面 50 mm 处钻 Ø6 排气孔（兼顾工程防鼓爆与零封闭空腔）
+                let exhaust_dist = (ax.pad_thk_mm + ax.length_l_mm - 50.0).max(ax.pad_thk_mm + 20.0);
+                let ex_axis = ctx.u;
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": 3.0,
+                        "height": r_pipe_o + 12.0,
+                        "base": [
+                            x_abs + d[0] * (r_out + exhaust_dist),
+                            d[1] * (r_out + exhaust_dist),
+                            d[2] * (r_out + exhaust_dist),
+                        ],
+                        "axis": ex_axis,
+                        "operation": "cut",
+                        "targets": [bname],
+                    }),
+                )?;
+            } else {
+                // AXB / AXC（图 10.0.1-2 / 10.0.1-3）：敞口空心管轴全贯通 + 内部十字/井字加强筋板
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": r_pipe_i,
+                        "height": pipe_ext_from_shell + embed_ax + 12.0,
+                        "base": [
+                            x_abs,
+                            d[1] * (r_out - embed_ax - 4.0),
+                            d[2] * (r_out - embed_ax - 4.0),
+                        ],
+                        "axis": d,
+                        "operation": "cut",
+                        "targets": [bname],
+                    }),
+                )?;
+                // 内部加强筋板：AXB 十字（offsets=[0]），AXC 井字（offsets=[-T/2, T/2]）
+                let rib_offsets: Vec<f64> = if ax.series == "AXC" && ax.rib_pitch_t_mm > 10.0 {
+                    vec![-ax.rib_pitch_t_mm * 0.5, ax.rib_pitch_t_mm * 0.5]
+                } else {
+                    vec![0.0]
+                };
+                let rib_t = ax.pipe_thk_mm;
+                let rib_start_r = r_out + ax.pad_thk_mm + 3.0;
+                let rib_len = (pipe_ext_from_shell - ax.pad_thk_mm - 3.0).max(30.0);
+                let mut rib_tools = Vec::new();
+                for (ri, &off) in rib_offsets.iter().enumerate() {
+                    let chord = (r_pipe_i * r_pipe_i - off * off).max(100.0).sqrt() + 4.0;
+                    // 方向 A（沿 u 伸展、沿 v 偏置 off）
+                    let rb_a = format!("{bname}_riba_{ri}");
+                    let sk_a = format!("Sk_AxRibA_{}_{ri}", id);
+                    cmd(
+                        "sketch.create",
+                        json!({
+                            "plane": {
+                                "origin": [
+                                    x_abs + d[0] * rib_start_r + ctx.v[0] * off,
+                                    d[1] * rib_start_r + ctx.v[1] * off,
+                                    d[2] * rib_start_r + ctx.v[2] * off,
+                                ],
+                                "x_dir": d,
+                                "y_dir": ctx.u,
+                            },
+                            "name": sk_a,
+                        }),
+                    )?;
+                    cmd(
+                        "sketch.line",
+                        json!({
+                            "points": [[0.0, -chord], [rib_len, -chord], [rib_len, chord], [0.0, chord]],
+                            "closed": true,
+                        }),
+                    )?;
+                    cmd(
+                        "solid.extrude",
+                        json!({
+                            "sketch": sk_a,
+                            "distance": rib_t,
+                            "start_offset": -rib_t * 0.5,
+                            "direction": "positive",
+                            "operation": "new",
+                            "body_name": rb_a,
+                        }),
+                    )?;
+                    rib_tools.push(rb_a);
+                    // 方向 B（沿 v 伸展、沿 u 偏置 off）
+                    let rb_b = format!("{bname}_ribb_{ri}");
+                    let sk_b = format!("Sk_AxRibB_{}_{ri}", id);
+                    cmd(
+                        "sketch.create",
+                        json!({
+                            "plane": {
+                                "origin": [
+                                    x_abs + d[0] * rib_start_r + ctx.u[0] * off,
+                                    d[1] * rib_start_r + ctx.u[1] * off,
+                                    d[2] * rib_start_r + ctx.u[2] * off,
+                                ],
+                                "x_dir": d,
+                                "y_dir": ctx.v,
+                            },
+                            "name": sk_b,
+                        }),
+                    )?;
+                    cmd(
+                        "sketch.line",
+                        json!({
+                            "points": [[0.0, -chord], [rib_len, -chord], [rib_len, chord], [0.0, chord]],
+                            "closed": true,
+                        }),
+                    )?;
+                    cmd(
+                        "solid.extrude",
+                        json!({
+                            "sketch": sk_b,
+                            "distance": rib_t,
+                            "start_offset": -rib_t * 0.5,
+                            "direction": "positive",
+                            "operation": "new",
+                            "body_name": rb_b,
+                        }),
+                    )?;
+                    rib_tools.push(rb_b);
+                }
+                cmd(
+                    "solid.combine",
+                    json!({
+                        "target": bname,
+                        "tools": rib_tools,
+                        "operation": "join",
+                        "keep_tools": false,
+                    }),
+                )?;
+            }
+            // 5) 垫板底部距边缘 15 mm 处 M10（Ø10）通气/信号孔（图 10.0.1 局部放大 I）
             let vent_off = (pad_r - 15.0).max((r_pipe_o + pad_r) * 0.5);
             if vent_off > r_pipe_o + 8.0 && vent_off < pad_r - 6.0 {
                 let vent_base = if !ctx.is_head {
@@ -547,9 +699,11 @@ pub(super) fn build_lifting_lug(
             }
         }
         params.insert("lug_style".into(), json!("AX"));
+        params.insert("ax_series".into(), json!(ax.series));
+        params.insert("ax_spec_code".into(), json!(ax.spec_code));
         params.insert("is_tailing".into(), json!(is_tailing));
         params.insert("lug_role".into(), json!(role_cn));
-        params.insert("load_ton".into(), json!(load_t));
+        params.insert("load_ton".into(), json!(ax.load_ton));
         params.insert("pipe_od_mm".into(), json!(ax.pipe_od_mm));
         params.insert("length_l_mm".into(), json!(ax.length_l_mm));
         params.insert("standard".into(), json!("HG/T 21574-2018"));
@@ -557,8 +711,8 @@ pub(super) fn build_lifting_lug(
             cname,
             bname,
             format!(
-                "{role_cn} AX-{load_t:.1}t Ø{:.0}×L{:.0}",
-                ax.pipe_od_mm, ax.length_l_mm
+                "{role_cn} {} ({:.1}t) Ø{:.0}×{:.0} L={:.0}",
+                ax.spec_code, ax.load_ton, ax.pipe_od_mm, ax.pipe_thk_mm, ax.length_l_mm
             ),
         ))
     } else {
