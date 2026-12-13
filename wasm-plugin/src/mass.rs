@@ -593,30 +593,42 @@ pub fn attachment_mass_kg(att: &Attachment) -> f64 {
                 .get("load_ton")
                 .and_then(|v| v.as_f64())
                 .unwrap_or(5.0);
-            let dims = catalog::lifting_lug_dims_for(style, load_t);
-            let hole_area = PI * (dims.hole_dia_mm * 0.5).powi(2);
-            let lug_area = if style.eq_ignore_ascii_case("SP") {
-                let rect_h = dims.hole_center_mm;
-                let top_semi = 0.5 * PI * (dims.width_mm * 0.5).powi(2);
-                let slot_area = dims.slot_width_mm * dims.slot_height_mm;
-                (dims.width_mm * rect_h + top_semi - slot_area - hole_area).max(0.0)
+            if style.eq_ignore_ascii_case("AX") {
+                let ax = catalog::ax_trunnion_lug_dims(load_t);
+                let r_po = ax.pipe_od_mm * 0.5;
+                let r_pi = (r_po - ax.pipe_thk_mm).max(6.0);
+                let r_end = ax.end_plate_od_mm * 0.5;
+                let r_pad = ax.pad_od_mm * 0.5;
+                let pipe_v = PI * (r_po * r_po - r_pi * r_pi).max(0.0) * ax.length_l_mm;
+                let end_v = PI * (r_end * r_end - r_po * r_po).max(0.0) * ax.end_plate_thk_mm;
+                let pad_v = PI * (r_pad * r_pad - r_po * r_po).max(0.0) * ax.pad_thk_mm;
+                (pipe_v + end_v + pad_v) * 1e-9 * rho
             } else {
-                let avg_w = 0.5 * (dims.width_mm + dims.bottom_width_mm);
-                let top_semi = 0.5 * PI * (dims.width_mm * 0.5).powi(2);
-                (avg_w * dims.hole_center_mm + top_semi - hole_area).max(0.0)
-            };
-            let ring_vol = if dims.ring_od_mm > dims.hole_dia_mm && dims.ring_thk_mm > 0.0 {
-                let ring_a = PI
-                    * ((dims.ring_od_mm * 0.5).powi(2) - (dims.hole_dia_mm * 0.5).powi(2))
-                        .max(0.0);
-                2.0 * ring_a * dims.ring_thk_mm
-            } else {
-                0.0
-            };
-            let pad_w = dims.pad_width_mm.max(dims.bottom_width_mm + 24.0);
-            let pad_vol = pad_w * dims.pad_height_mm * dims.pad_thk_mm;
-            let vol = lug_area * dims.thickness_mm + ring_vol + pad_vol;
-            vol * 1e-9 * rho
+                let dims = catalog::lifting_lug_dims_for(style, load_t);
+                let hole_area = PI * (dims.hole_dia_mm * 0.5).powi(2);
+                let lug_area = if style.eq_ignore_ascii_case("SP") {
+                    let rect_h = dims.hole_center_mm;
+                    let top_semi = 0.5 * PI * (dims.width_mm * 0.5).powi(2);
+                    let slot_area = dims.slot_width_mm * dims.slot_height_mm;
+                    (dims.width_mm * rect_h + top_semi - slot_area - hole_area).max(0.0)
+                } else {
+                    let avg_w = 0.5 * (dims.width_mm + dims.bottom_width_mm);
+                    let top_semi = 0.5 * PI * (dims.width_mm * 0.5).powi(2);
+                    (avg_w * dims.hole_center_mm + top_semi - hole_area).max(0.0)
+                };
+                let ring_vol = if dims.ring_od_mm > dims.hole_dia_mm && dims.ring_thk_mm > 0.0 {
+                    let ring_a = PI
+                        * ((dims.ring_od_mm * 0.5).powi(2) - (dims.hole_dia_mm * 0.5).powi(2))
+                            .max(0.0);
+                    2.0 * ring_a * dims.ring_thk_mm
+                } else {
+                    0.0
+                };
+                let pad_w = dims.pad_width_mm.max(dims.bottom_width_mm + 24.0);
+                let pad_vol = pad_w * dims.pad_height_mm * dims.pad_thk_mm;
+                let vol = lug_area * dims.thickness_mm + ring_vol + pad_vol;
+                vol * 1e-9 * rho
+            }
         }
         "vessel_flange" => {
             let od = att
@@ -698,12 +710,22 @@ pub fn attachment_mass_kg(att: &Attachment) -> f64 {
                 .unwrap_or(5.0);
             (PI * (d * 0.5).powi(2) + PI * d * h) * t_p * 1e-9 * rho
         }
-        "safety_valve" | "rupture_disc" | "breather_valve" | "flame_arrestor" | "elbow" | "platform" | "ladder" | "lining" => {
-            att.params
-                .get("mass_kg")
-                .and_then(|v| v.as_f64())
-                .unwrap_or(0.0)
-        }
+        "safety_valve"
+        | "rupture_disc"
+        | "breather_valve"
+        | "flame_arrestor"
+        | "elbow"
+        | "platform"
+        | "ladder"
+        | "lining"
+        | "sight_glass"
+        | "level_gauge"
+        | "nameplate"
+        | "earthing_lug" => att
+            .params
+            .get("mass_kg")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0),
         _ => 0.0,
     }
 }
@@ -777,5 +799,29 @@ mod tests {
             extra: Map::new(),
         };
         assert_eq!(attachment_mass_kg(&eb), 3.83);
+
+        let sg = Attachment {
+            id: "sight_glass_1".into(),
+            kind: "sight_glass".into(),
+            parent_id: Some("shell_1".into()),
+            component: None,
+            params: json!({ "dn": 100, "mass_kg": 24.5 }).as_object().cloned().unwrap(),
+            extra: Map::new(),
+        };
+        assert_eq!(attachment_mass_kg(&sg), 24.5);
+
+        let ax = Attachment {
+            id: "lug_ax_1".into(),
+            kind: "lifting_lug".into(),
+            parent_id: Some("shell_1".into()),
+            component: None,
+            params: json!({ "lug_style": "AX", "load_ton": 5.0 })
+                .as_object()
+                .cloned()
+                .unwrap(),
+            extra: Map::new(),
+        };
+        let ax_kg = attachment_mass_kg(&ax);
+        assert!(ax_kg > 5.0 && ax_kg < 25.0, "AX-5t 空心轴式吊耳净重应合理：{ax_kg}");
     }
 }

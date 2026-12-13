@@ -142,7 +142,7 @@ pub(super) fn extrude_arc_pad(
 
 /// 径向-轴向平面内的三角形筋板：平面原点位于支腿轴心，x 轴指向筋板径向、y 轴指向支腿轴向。
 /// 通过自定义草图平面 + 拉伸厚度生成真实三角筋，而不是矩形板。
-#[allow(clippy::too_many_arguments)]
+#[allow(dead_code, clippy::too_many_arguments)]
 pub(super) fn extrude_radial_rib(
     sk_name: &str,
     leg_angle_deg: f64,

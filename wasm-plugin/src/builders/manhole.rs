@@ -2037,7 +2037,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 }
             }
 
-            if is_atm_21515 || with_davit {
+            if is_atm_21515 || with_davit || is_handhole {
                 match handle_spec {
                     ManholeHandleSpec::DualFaceSymmetric {
                         spacing_b_mm,
@@ -2104,14 +2104,18 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                         height_mm,
                         leg_r_mm,
                     } => {
-                        let handle_r = safe_u_handle_center_offset(
-                            offset_b_mm,
-                            bar_len_mm,
-                            leg_r_mm,
-                            mdims.bolt_circle_mm,
-                            mdims.bolt_dia_mm,
-                            22.0,
-                        );
+                        let handle_r = if offset_b_mm <= 1.0 {
+                            0.0
+                        } else {
+                            safe_u_handle_center_offset(
+                                offset_b_mm,
+                                bar_len_mm,
+                                leg_r_mm,
+                                mdims.bolt_circle_mm,
+                                mdims.bolt_dia_mm,
+                                22.0,
+                            )
+                        };
                         let grip_center = [
                             base_pt[0] - u[0] * handle_r + axis[0] * (cover_face - 2.0),
                             base_pt[1] - u[1] * handle_r + axis[1] * (cover_face - 2.0),

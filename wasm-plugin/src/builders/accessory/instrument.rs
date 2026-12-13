@@ -37,37 +37,41 @@ pub(super) fn build_nameplate(
     }
     control::progress(0.2, &format!("创建铭牌及支架 {id}"));
     let (comp_id, cname, bname) = create_component("NAMEPLATE")?;
-    // 支架腿（按切向半宽 40 mm 弦高内缩，消除小径筒体边缘月牙缝）
+    // TSG 21-2016 / NB/T 47015-2023：空心 U 形折弯槽钢式铭牌支架（4 mm 钢板托板 + 双支腿），而非实心铁墩
     let r_np_in = if ctx.is_head {
         r_out - 2.0
     } else {
         arc_chord_r(r_out, 40.0) - 2.5
     };
+    let plate_t = 4.0;
+    // 1) 铭牌托板 + 铭牌面板主体（140×100×8，前 4 mm 为不锈钢铭牌、后 4 mm 为支架托板）
     extrude_radial_plate(
-        &format!("Sk_NpLeg_{comp_id}"),
-        r_np_in,
-        r_out + standoff,
-        40.0,
+        &format!("Sk_NpFace_{comp_id}"),
+        r_out + standoff - plate_t,
+        r_out + standoff + 4.0,
+        50.0,
         input.angle_deg,
-        x_abs - 50.0,
-        100.0,
+        x_abs - 70.0,
+        140.0,
         "new",
         &bname,
     )?;
     if !preview {
-        // 铭牌面板（140×100×4）
-        extrude_radial_plate(
-            &format!("Sk_NpFace_{comp_id}"),
-            r_out + standoff - 1.0,
-            r_out + standoff + 4.0,
-            50.0,
-            input.angle_deg,
-            x_abs - 70.0,
-            140.0,
-            "join",
-            &bname,
-        )?;
-        // 凸起边框 + 四角铆钉（TSG 21-2016 / NB/T 47015-2023，单张 DXF 一次挤出，3 次调用）
+        // 2) U 形双侧折弯空心支腿（宽 80 mm × 厚 4 mm，左右跨距 100 mm，中间镂空）
+        for (idx, x_leg) in [x_abs - 50.0, x_abs + 50.0 - plate_t].iter().enumerate() {
+            extrude_radial_plate(
+                &format!("Sk_NpLeg_{comp_id}_{idx}"),
+                r_np_in,
+                r_out + standoff - plate_t + 1.0,
+                40.0,
+                input.angle_deg,
+                *x_leg,
+                plate_t,
+                "join",
+                &bname,
+            )?;
+        }
+        // 3) 凸起边框 + 四角铆钉（TSG 21-2016 / NB/T 47015-2023，单张 DXF 一次挤出，3 次调用）
         let tang = [0.0, d[2], -d[1]];
         let mut np_dxf = String::new();
         // 4 条边框条（宽 5 mm）
@@ -123,12 +127,16 @@ pub(super) fn build_nameplate(
             }),
         )?;
     }
+    let mass_kg = ((140.0 * 100.0 * 8.0 + 2.0 * 80.0 * standoff * 4.0) * 1e-9 * 7930.0 * 100.0)
+        .round()
+        / 100.0;
     params.insert("standard".into(), json!("TSG 21-2016 / NB/T 47015-2023"));
     params.insert("standoff_mm".into(), json!(standoff));
+    params.insert("mass_kg".into(), json!(mass_kg));
     Ok((
         cname,
         bname,
-        format!("TSG 21-2016 铭牌支架 H={standoff:.0} (含边框/铆钉)"),
+        format!("TSG 21-2016 U形铭牌支架 H={standoff:.0} (含边框/铆钉)"),
     ))
 }
 
@@ -348,10 +356,21 @@ pub(super) fn build_sight_glass(
         )?;
         append_sub_bodies(params, fasteners);
     }
+    let r_p_o = sdims.pipe_od_mm * 0.5;
+    let r_p_i = (r_p_o - 5.0).max(dn * 0.44);
+    let r_f_o = sdims.od_mm * 0.5;
+    let r_view = (dn * 0.45).max(12.0);
+    let cover_thk = (flg_h * 0.72).clamp(14.0, 26.0);
+    let vol_mm3 = std::f64::consts::PI
+        * ((r_p_o * r_p_o - r_p_i * r_p_i).max(0.0) * sdims.neck_height_mm
+            + (r_f_o * r_f_o - r_p_i * r_p_i).max(0.0) * flg_h
+            + (r_f_o * r_f_o - r_view * r_view).max(0.0) * cover_thk);
+    let mass_kg = (vol_mm3 * 1e-9 * 7850.0 * 1.15 * 10.0).round() / 10.0;
     params.insert("dn".into(), json!(dn));
     params.insert("od_mm".into(), json!(sdims.od_mm));
     params.insert("bolt_circle_mm".into(), json!(sdims.bolt_circle_mm));
     params.insert("bolt_count".into(), json!(sdims.bolt_count));
+    params.insert("mass_kg".into(), json!(mass_kg));
     params.insert("standard".into(), json!("NB/T 47017-2011"));
     Ok((cname, bname, format!("视镜 DN{dn:.0}")))
 }
@@ -479,79 +498,174 @@ pub(super) fn build_level_gauge(
             flg_tools.push(gsk_b);
             flg_tools.push(f2);
         }
-        // 上下针形/球阀体（向 f2 内插 2 mm）+ 手轮 + 底部排污/顶部放空针阀丝堵
+        // 上下截止针阀体（向 f2 内插 2 mm）+ 细阀杆 + 空心环圈手轮（含十字轮辐）+ 排污/放空接管与丝堵
         let mut valve_bodies = Vec::new();
         for (vi, xv) in [x1, x2].iter().enumerate() {
             let vb = format!("{bname}_valve{vi}");
             cmd(
                 "solid.cylinder",
                 json!({
-                    "radius": 26.0,
-                    "height": 68.0,
+                    "radius": 20.0,
+                    "height": 58.0,
                     "base": [*xv, d[1] * (r_valve - 2.0), d[2] * (r_valve - 2.0)],
                     "axis": d,
                     "operation": "new",
                     "body_name": vb,
                 }),
             )?;
+            // 阀杆（细圆柱伸出阀体顶面）
+            let stem = format!("{bname}_stem{vi}");
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": 6.5,
+                    "height": 30.0,
+                    "base": [*xv, d[1] * (r_valve + 54.0), d[2] * (r_valve + 54.0)],
+                    "axis": d,
+                    "operation": "new",
+                    "body_name": stem,
+                }),
+            )?;
+            // 空心环圈手轮（外径 Ø76、内孔 Ø58、厚 8 mm）+ 十字轮辐
             let hw = format!("{bname}_hw{vi}");
             cmd(
                 "solid.cylinder",
                 json!({
-                    "radius": 48.0,
+                    "radius": 38.0,
                     "height": 8.0,
-                    "base": [*xv, d[1] * (r_valve + 64.0), d[2] * (r_valve + 64.0)],
+                    "base": [*xv, d[1] * (r_valve + 78.0), d[2] * (r_valve + 78.0)],
                     "axis": d,
                     "operation": "new",
                     "body_name": hw,
                 }),
             )?;
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": 29.0,
+                    "height": 14.0,
+                    "base": [*xv, d[1] * (r_valve + 75.0), d[2] * (r_valve + 75.0)],
+                    "axis": d,
+                    "operation": "cut",
+                    "targets": [hw],
+                }),
+            )?;
+            let sp1 = format!("{bname}_sp1_{vi}");
+            extrude_radial_plate(
+                &format!("Sk_LgSp1_{bname}_{vi}"),
+                r_valve + 78.5,
+                r_valve + 85.5,
+                34.0,
+                input.angle_deg,
+                *xv - 3.5,
+                7.0,
+                "new",
+                &sp1,
+            )?;
+            let sp2 = format!("{bname}_sp2_{vi}");
+            extrude_radial_plate(
+                &format!("Sk_LgSp2_{bname}_{vi}"),
+                r_valve + 78.5,
+                r_valve + 85.5,
+                3.5,
+                input.angle_deg,
+                *xv - 34.0,
+                68.0,
+                "new",
+                &sp2,
+            )?;
+            // 顶部放空 / 底部排污接管 + 六角感丝堵帽
             let vent_b = format!("{bname}_vt{vi}");
             let vx_dir = if vi == 0 { -1.0 } else { 1.0 };
             cmd(
                 "solid.cylinder",
                 json!({
-                    "radius": 10.0,
-                    "height": 34.0,
-                    "base": [*xv + vx_dir * 14.0, d[1] * (r_valve + 33.0), d[2] * (r_valve + 33.0)],
+                    "radius": 9.0,
+                    "height": 30.0,
+                    "base": [*xv + vx_dir * 12.0, d[1] * (r_valve + 32.0), d[2] * (r_valve + 32.0)],
                     "axis": [vx_dir, 0.0, 0.0],
                     "operation": "new",
                     "body_name": vent_b,
+                }),
+            )?;
+            let plug_b = format!("{bname}_pg{vi}");
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": 13.0,
+                    "height": 10.0,
+                    "base": [*xv + vx_dir * 38.0, d[1] * (r_valve + 32.0), d[2] * (r_valve + 32.0)],
+                    "axis": [vx_dir, 0.0, 0.0],
+                    "operation": "new",
+                    "body_name": plug_b,
                 }),
             )?;
             cmd(
                 "solid.combine",
                 json!({
                     "target": vb,
-                    "tools": [hw, vent_b],
+                    "tools": [stem, hw, sp1, sp2, vent_b, plug_b],
                     "operation": "join",
                     "keep_tools": false,
                 }),
             )?;
             valve_bodies.push(vb);
         }
-        // 液位计玻璃管（两端插入上下阀体轴心 8 mm 确保单实体桥接连通，内径 10 mm 不封死）
+        // HG/T 21588 槽型玻璃板液位计主表体（金属外壳框 + 正面凹陷观察视窗槽 + 两侧 U 形压紧卡箍 + 侧置刻度标尺）
+        let r_col = r_valve + 32.0;
         let col_b = format!("{bname}_col");
-        let r_col = r_valve + 34.0;
-        cmd(
-            "solid.cylinder",
-            json!({
-                "radius": 16.0,
-                "height": cdist + 16.0,
-                "base": [x1 - 8.0, d[1] * r_col, d[2] * r_col],
-                "axis": [1.0, 0.0, 0.0],
-                "operation": "new",
-                "body_name": col_b,
-            }),
+        extrude_radial_plate(
+            &format!("Sk_LGFrame_{bname}"),
+            r_col - 14.0,
+            r_col + 16.0,
+            22.0,
+            input.angle_deg,
+            x1 - 8.0,
+            cdist + 16.0,
+            "new",
+            &col_b,
         )?;
-        // 刻度板（紧贴玻璃管外侧 r_col + 15..18，两端让开阀体）
+        // 铣出正面观察视窗槽（宽 18 mm、深 6 mm），两端避开上下阀体
+        let win_len = (cdist - 84.0).max(40.0);
+        extrude_radial_plate(
+            &format!("Sk_LGWin_{bname}"),
+            r_col + 10.0,
+            r_col + 20.0,
+            9.0,
+            input.angle_deg,
+            x_abs - win_len * 0.5,
+            win_len,
+            "cut",
+            &col_b,
+        )?;
+        // 沿轴向每隔 ~160 mm 布置一对 U 形盖板压紧凸台（体现玻璃板液位计螺栓压紧构造）
+        let n_clamps = ((win_len / 160.0).round() as usize).clamp(2, 7);
+        for ci in 0..n_clamps {
+            let xc = if n_clamps == 1 {
+                x_abs
+            } else {
+                (x_abs - win_len * 0.44) + win_len * 0.88 * (ci as f64) / ((n_clamps - 1) as f64)
+            };
+            extrude_radial_plate(
+                &format!("Sk_LGClp_{bname}_{ci}"),
+                r_col - 16.0,
+                r_col + 18.0,
+                27.0,
+                input.angle_deg,
+                xc - 7.0,
+                14.0,
+                "join",
+                &col_b,
+            )?;
+        }
+        // 侧置刻度尺条（位于表体侧面切向边缘外）
         let scale_b = format!("{bname}_scale");
-        let scale_len = (cdist - 52.0).max(40.0);
+        let scale_len = (cdist - 64.0).max(40.0);
         extrude_radial_plate(
             &format!("Sk_LGScale_{bname}"),
-            r_col + 15.0,
-            r_col + 18.0,
-            25.0,
+            r_col + 8.0,
+            r_col + 13.0,
+            30.0,
             input.angle_deg,
             x_abs - scale_len * 0.5,
             scale_len,
@@ -616,8 +730,10 @@ pub(super) fn build_level_gauge(
             append_sub_bodies(params, fasteners);
         }
     }
+    let mass_kg = ((8.5 + (cdist * 1e-3) * 14.0) * 10.0).round() / 10.0;
     params.insert("dn".into(), json!(dn));
     params.insert("center_distance_mm".into(), json!(cdist));
+    params.insert("mass_kg".into(), json!(mass_kg));
     params.insert(
         "standard".into(),
         json!("HG/T 21588-1995 / HG/T 21589-1995 / HG/T 21590-1995 / HG/T 21584-1995"),
@@ -638,11 +754,14 @@ pub(super) fn build_earthing_lug(
 
     control::progress(0.2, &format!("创建接地板 {id}"));
     let (comp_id, cname, bname) = create_component("EARTHING_LUG")?;
+    // HG/T 20675-1990 静电接地连接板：50×50×6，外端带 R25 半圆头，中心开 Ø12 孔并配 M10 不锈钢紧固件
+    let plate_half_t = 3.0;
+    let r_hole = r_out + 25.0;
     extrude_radial_plate(
         &format!("Sk_Earth_{comp_id}"),
         r_out - 2.0,
-        r_out + 55.0,
-        4.0,
+        r_hole,
+        plate_half_t,
         input.angle_deg,
         x_abs - 25.0,
         50.0,
@@ -651,27 +770,79 @@ pub(super) fn build_earthing_lug(
     )?;
     if !preview {
         let tang = [0.0, d[2], -d[1]];
-        let r_h = r_out + 32.0;
+        // 外端 R25 半圆头（与矩形段合并形成标准圆头接地板，总伸出 50 mm）
+        let round_tip = format!("{bname}_tip");
+        cmd(
+            "solid.cylinder",
+            json!({
+                "radius": 25.0,
+                "height": plate_half_t * 2.0,
+                "base": [
+                    x_abs,
+                    d[1] * r_hole - tang[1] * plate_half_t,
+                    d[2] * r_hole - tang[2] * plate_half_t,
+                ],
+                "axis": tang,
+                "operation": "new",
+                "body_name": round_tip,
+            }),
+        )?;
+        cmd(
+            "solid.combine",
+            json!({
+                "target": bname,
+                "tools": [round_tip],
+                "operation": "join",
+                "keep_tools": false,
+            }),
+        )?;
+        // 切 Ø12 接地螺栓孔
         cmd(
             "solid.cylinder",
             json!({
                 "radius": 6.0,
-                "height": 30.0,
+                "height": 26.0,
                 "base": [
                     x_abs,
-                    d[1] * r_h - tang[1] * 15.0,
-                    d[2] * r_h - tang[2] * 15.0,
+                    d[1] * r_hole - tang[1] * 13.0,
+                    d[2] * r_hole - tang[2] * 13.0,
                 ],
                 "axis": tang,
                 "operation": "cut",
                 "targets": [bname],
             }),
         )?;
+        // 装配 HG/T 20675 标准 M10×32 不锈钢接地螺栓 + 两侧平垫圈 + 双六角螺母
+        let bolt_dia = 10.0;
+        let (_, nut_h) = hex_nut_dims_mm(bolt_dia);
+        let (_, washer_t) = washer_dims_mm(bolt_dia);
+        let tail = 5.0;
+        let stud_start = -(plate_half_t + washer_t + nut_h + tail);
+        let stud_len = 2.0 * (plate_half_t + washer_t + nut_h + tail);
+        let hole_center = [x_abs, d[1] * r_hole, d[2] * r_hole];
+        let fasteners = add_stud_hex_nuts_ring(
+            &bname,
+            "m10",
+            hole_center,
+            tang,
+            [1.0, 0.0, 0.0],
+            d,
+            0.0,
+            bolt_dia,
+            stud_start,
+            stud_len,
+            &[-(plate_half_t + washer_t + nut_h), plate_half_t + washer_t],
+            &[-(plate_half_t + washer_t), plate_half_t],
+            1,
+            false,
+        )?;
+        append_sub_bodies(params, fasteners);
     }
     params.insert("standard".into(), json!("HG/T 20675-1990"));
+    params.insert("mass_kg".into(), json!(0.25));
     Ok((
         cname,
         bname,
-        "HG/T 20675-1990 接地板 50×50×8 (Ø12孔)".to_string(),
+        "HG/T 20675-1990 圆头接地板 50×50×6 (Ø12孔 + M10螺栓组件)".to_string(),
     ))
 }

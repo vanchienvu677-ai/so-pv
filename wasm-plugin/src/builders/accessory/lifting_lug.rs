@@ -379,10 +379,13 @@ pub(super) fn build_lifting_lug(
         };
         let embed_ax = sag_ax + 4.0;
         let base_pt = [x_abs, d[1] * (r_out - embed_ax), d[2] * (r_out - embed_ax)];
+        let r_pipe_o = ax.pipe_od_mm * 0.5;
+        let r_pipe_i = (r_pipe_o - ax.pipe_thk_mm).max(6.0);
+        // 1) HG/T 21574-2018 图 6.0.1 空心无缝钢管轴身
         cmd(
             "solid.cylinder",
             json!({
-                "radius": ax.pipe_od_mm * 0.5,
+                "radius": r_pipe_o,
                 "height": ax.length_l_mm + embed_ax,
                 "base": base_pt,
                 "axis": d,
@@ -391,7 +394,7 @@ pub(super) fn build_lifting_lug(
             }),
         )?;
         if !preview {
-            // 端部挡板 + 贴壁圆形加强垫板（按壳体曲率矢高加深内插，避免边缘月牙缝）
+            // 2) 端部环形防脱挡板（外径 end_plate_od，套焊于空心轴管端头）
             let end_b = format!("{bname}_end");
             let end_pt = [
                 x_abs,
@@ -409,18 +412,86 @@ pub(super) fn build_lifting_lug(
                     "body_name": end_b,
                 }),
             )?;
+            // 3) 贴合筒体曲率的等厚圆形弧面垫板（Øpad_od × pad_thk）+ 下侧 Ø10 通气孔
             let pad_b = format!("{bname}_pad");
-            cmd(
-                "solid.cylinder",
-                json!({
-                    "radius": ax.pad_od_mm * 0.5,
-                    "height": ax.pad_thk_mm + embed_ax,
-                    "base": base_pt,
-                    "axis": d,
-                    "operation": "new",
-                    "body_name": pad_b,
-                }),
-            )?;
+            let pad_r = ax.pad_od_mm * 0.5;
+            if !ctx.is_head {
+                let pad_raw_h = ax.pad_thk_mm + sag_ax + 12.0;
+                let pad_raw_base = [
+                    x_abs,
+                    d[1] * (r_out - sag_ax - 4.0),
+                    d[2] * (r_out - sag_ax - 4.0),
+                ];
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": pad_r,
+                        "height": pad_raw_h,
+                        "base": pad_raw_base,
+                        "axis": d,
+                        "operation": "new",
+                        "body_name": pad_b,
+                    }),
+                )?;
+                // 裁剪出与筒体外壁 r_out 严格贴合的内凹弧面
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": (r_out - 1.5).max(10.0),
+                        "height": ax.pad_od_mm + 40.0,
+                        "base": [x_abs - pad_r - 20.0, 0.0, 0.0],
+                        "axis": [1.0, 0.0, 0.0],
+                        "operation": "cut",
+                        "targets": [pad_b],
+                    }),
+                )?;
+                // 裁剪出外半径 r_out + pad_thk 的等厚外凸弧面
+                let trim_out = format!("{bname}_ptrim");
+                let r_pad_outer = r_out + ax.pad_thk_mm;
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": r_pad_outer + sag_ax + 30.0,
+                        "height": ax.pad_od_mm + 40.0,
+                        "base": [x_abs - pad_r - 20.0, 0.0, 0.0],
+                        "axis": [1.0, 0.0, 0.0],
+                        "operation": "new",
+                        "body_name": trim_out,
+                    }),
+                )?;
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": r_pad_outer,
+                        "height": ax.pad_od_mm + 46.0,
+                        "base": [x_abs - pad_r - 23.0, 0.0, 0.0],
+                        "axis": [1.0, 0.0, 0.0],
+                        "operation": "cut",
+                        "targets": [trim_out],
+                    }),
+                )?;
+                cmd(
+                    "solid.combine",
+                    json!({
+                        "target": pad_b,
+                        "tools": [trim_out],
+                        "operation": "cut",
+                        "keep_tools": false,
+                    }),
+                )?;
+            } else {
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": pad_r,
+                        "height": ax.pad_thk_mm + embed_ax,
+                        "base": base_pt,
+                        "axis": d,
+                        "operation": "new",
+                        "body_name": pad_b,
+                    }),
+                )?;
+            }
             cmd(
                 "solid.combine",
                 json!({
@@ -430,6 +501,50 @@ pub(super) fn build_lifting_lug(
                     "keep_tools": false,
                 }),
             )?;
+            // 4) 钻通空心无缝钢管内孔（贯通端部挡板与轴身，符合图 6.0.1 且无封闭空腔）
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": r_pipe_i,
+                    "height": ax.length_l_mm + embed_ax + 12.0,
+                    "base": [
+                        x_abs,
+                        d[1] * (r_out - embed_ax - 4.0),
+                        d[2] * (r_out - embed_ax - 4.0),
+                    ],
+                    "axis": d,
+                    "operation": "cut",
+                    "targets": [bname],
+                }),
+            )?;
+            // 5) 垫板 Ø10 通气孔（位于轴管外径与垫板外缘之间，距垫板边缘 15 mm）
+            let vent_off = (pad_r - 15.0).max((r_pipe_o + pad_r) * 0.5);
+            if vent_off > r_pipe_o + 8.0 && vent_off < pad_r - 6.0 {
+                let vent_base = if !ctx.is_head {
+                    [
+                        x_abs - vent_off,
+                        d[1] * (r_out - 4.0),
+                        d[2] * (r_out - 4.0),
+                    ]
+                } else {
+                    [
+                        x_abs - 4.0,
+                        d[1] * (r_out - 4.0) + ctx.u[1] * vent_off,
+                        d[2] * (r_out - 4.0) + ctx.u[2] * vent_off,
+                    ]
+                };
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": 5.0,
+                        "height": ax.pad_thk_mm + 16.0,
+                        "base": vent_base,
+                        "axis": d,
+                        "operation": "cut",
+                        "targets": [bname],
+                    }),
+                )?;
+            }
         }
         params.insert("lug_style".into(), json!("AX"));
         params.insert("is_tailing".into(), json!(is_tailing));

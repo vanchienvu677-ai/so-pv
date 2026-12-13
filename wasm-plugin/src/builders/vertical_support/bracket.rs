@@ -144,32 +144,33 @@ pub(super) fn build_bracket(
                     "targets": [col_name],
                 }),
             )?;
-            // NB/T 47065.4-2018 表 3：B 型钢管顶部承压托盘取标准尺寸 d3（pad_w_mm）
-            let cap_half = (dims.pad_w_mm * 0.5).max(dims.col_od_mm * 0.5 + 12.0);
-            radial_box_yz(
-                &format!("Sk_BrkCap_{comp_id}_0"),
-                (r_center - cap_half).max(arc_chord_r(r_pad_out, cap_half) - 3.0),
-                r_center + cap_half,
-                -cap_half,
-                cap_half,
-                ang,
-                cap_x,
-                cap_t,
-                "join",
-                &col_name,
+            // NB/T 47065.4-2018 图 3：B 型钢管顶部圆形承压垫板 Ød3 × δ3（非方形大托盘）
+            let cap_r = (dims.pad_w_mm * 0.5).max(dims.col_od_mm * 0.5 + 14.0);
+            let cap_plate = format!("{bname}_cap_0");
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": cap_r,
+                    "height": dims.pad_thk_mm.max(10.0),
+                    "base": [cap_x, d[1] * r_center, d[2] * r_center],
+                    "axis": [1.0, 0.0, 0.0],
+                    "operation": "new",
+                    "body_name": cap_plate,
+                }),
             )?;
             cmd(
                 "solid.combine",
                 json!({
                     "target": bname,
-                    "tools": [col_name],
+                    "tools": [col_name, cap_plate],
                     "operation": "join",
                     "touching": "one_body",
                     "keep_tools": false,
                 }),
             )?;
         } else {
-            // NB/T 47065.4-2018 图 1/图 2：A 型左右双斜切梯形筋板（钳位在底板宽内，两端分别叠入底板与垫板区域）
+            // NB/T 47065.4-2018 图 1/图 2：A 型钢板焊制支承式支座
+            // 1) 靠壁竖向刚性背板 + 左右双斜切梯形筋板向上搭焊入筒体弧形垫板区（消除底口悬空方框）
             let side_s = if dims.web_spacing_mm > 10.0 {
                 dims.web_spacing_mm * 0.5
             } else {
@@ -178,23 +179,30 @@ pub(super) fn build_bracket(
             .min(hb - dims.web_thk_mm * 0.5 - 2.0)
             .min(dims.pad_w_mm * 0.45)
             .max(18.0);
-            let rib_x_bot = if dir == "+X" { x_col0 - 3.0 } else { x_col0 - 2.0 };
+            let pad_lap = (dims.pad_h_mm * 0.45).clamp(45.0, 120.0);
+            let rib_x_bot = if dir == "+X" {
+                slot.end_mm() - pad_lap
+            } else {
+                x_col0 - 2.0
+            };
             let rib_x_top = if dir == "+X" {
                 x_col0 + col_h + 2.0
             } else {
-                x_col0 + col_h + 3.0
+                slot.start_mm + pad_lap
             };
             let r_rib_in = arc_chord_r(r_pad_out, side_s + dims.web_thk_mm * 0.5) - 3.0;
-            let r_rib_bot = r_center + hl * 0.88;
-            let r_rib_top = (r_pad_out - 2.0 + dims.base_l_mm * 0.65).min(r_rib_bot - 12.0);
+            let r_rib_bot = r_center + hl * 0.92;
+            let r_rib_top = (r_pad_out + dims.base_l_mm * 0.36)
+                .min(r_center + hl - dims.bolt_offset_mm - dims.bolt_hole_mm * 0.65 - 10.0)
+                .max(r_pad_out + 24.0);
             for (s_idx, s_pos) in [-side_s, side_s].iter().enumerate() {
                 extrude_radial_trapezoid_web(
                     &format!("Sk_BrkRib_{comp_id}_0_{s_idx}"),
                     ang,
                     *s_pos,
                     r_rib_in,
-                    r_rib_bot,
-                    r_rib_top,
+                    if dir == "+X" { r_rib_top } else { r_rib_bot },
+                    if dir == "+X" { r_rib_bot } else { r_rib_top },
                     rib_x_bot,
                     rib_x_top,
                     dims.web_thk_mm,
@@ -202,9 +210,29 @@ pub(super) fn build_bracket(
                     &bname,
                 )?;
             }
+            // 靠壁竖向背板（封闭双筋板内侧空腔，传递支承反力至弧形垫板与底板）
+            let back_x0 = rib_x_bot;
+            let back_h = (rib_x_top - rib_x_bot).max(20.0);
+            radial_box_yz(
+                &format!("Sk_BrkBack_{comp_id}_0"),
+                r_rib_in,
+                r_pad_out + dims.web_thk_mm,
+                -(side_s + dims.web_thk_mm * 0.5),
+                side_s + dims.web_thk_mm * 0.5,
+                ang,
+                back_x0,
+                back_h,
+                "join",
+                &bname,
+            )?;
             let cap_half_s = (side_s + dims.web_thk_mm * 0.5).max(hb * 0.78);
             let cap_r_in = (arc_chord_r(r_pad_out, cap_half_s) - 2.0).max(r_out + 1.0);
             let cap_r_out = (r_rib_top + 4.0).min(r_center + hl);
+            let a_cap_x = if dir == "+X" {
+                rib_x_bot
+            } else {
+                rib_x_top - cap_t
+            };
             radial_box_yz(
                 &format!("Sk_BrkCap_{comp_id}_0"),
                 cap_r_in,
@@ -212,7 +240,7 @@ pub(super) fn build_bracket(
                 -cap_half_s,
                 cap_half_s,
                 ang,
-                cap_x,
+                a_cap_x,
                 cap_t,
                 "join",
                 &bname,

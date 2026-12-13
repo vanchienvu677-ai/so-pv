@@ -117,7 +117,9 @@ pub struct LegSupportDims {
     pub pipe_wall_mm: f64,
     pub base_width_mm: f64,     // B
     pub base_thk_mm: f64,       // δb
+    #[allow(dead_code)]
     pub cap_width_mm: f64,
+    #[allow(dead_code)]
     pub cap_depth_mm: f64,
     pub wear_w_mm: f64,         // Aφ1
     pub wear_h_mm: f64,         // Ax1

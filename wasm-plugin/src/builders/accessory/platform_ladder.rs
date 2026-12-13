@@ -422,6 +422,15 @@ pub(super) fn build_ladder(
     control::progress(0.2, &format!("创建钢直梯 {id}：GB 4053.1-2025 L={len:.0}"));
     let (cid, cname, bname) = create_component(&format!("LADDER_L{len:.0}"))?;
 
+    let top_handrail_h =
+        crate::standards::data::vcad_platform_data::gb4053_rail_height_mm(x_abs + len);
+    // GB 4053.1-2025：带护笼直梯在出口处左右梯梁上延 top_handrail_h 作为平台出入口双扶手（此段无踏棍，供迈步进平台）
+    let rail_total_len = if with_cage && len > sei_c.start_height_mm {
+        len + top_handrail_h
+    } else {
+        len
+    };
+
     // 1. 左、右双梯梁（SEI 60×10 扁钢截面，单张 YZ 草图一次挤出，仅 3 次调用）
     // Preview 模式无 file 命令组权限，禁止调用 sketch.insert_dxf（拒绝会毒化整次事务），
     // 故 preview 下改用原生 sketch.line，正式提交走高速 DXF 单次挤出。
@@ -442,7 +451,7 @@ pub(super) fn build_ladder(
             "solid.extrude",
             json!({
                 "sketch": sk_r,
-                "distance": len,
+                "distance": rail_total_len,
                 "start_offset": x_abs,
                 "direction": "positive",
                 "operation": "new",
@@ -477,7 +486,7 @@ pub(super) fn build_ladder(
             "solid.extrude",
             json!({
                 "sketch": sk_r,
-                "distance": len,
+                "distance": rail_total_len,
                 "start_offset": x_abs,
                 "direction": "positive",
                 "operation": "new",
@@ -569,8 +578,9 @@ pub(super) fn build_ladder(
             tools.push(tb);
         }
 
-        // 4. GB 4053.1-2025 / SEI D-CV510901C-2024 Ø700 安全护笼（立杆 + 光滑弧形扁钢护笼圈，151次→8次）
-        let top_handrail_h = crate::standards::data::vcad_platform_data::gb4053_rail_height_mm(x_abs + len);
+        // 4. GB 4053.1-2025 / SEI D-CV510901C-2024 Ø700 安全护笼：
+        // 顶圈上沿严格平齐平台栏杆顶高（x_abs + len + top_handrail_h），立杆不超伸；
+        // 全部水平圈均通过左右连接扁钢焊固到梯框/出口上延扶手上，平台进出侧完全敞开。
         if with_cage && len > sei_c.start_height_mm {
             let x_c0 = x_abs + sei_c.start_height_mm;
             let x_c1 = x_abs + len + top_handrail_h;
@@ -579,7 +589,7 @@ pub(super) fn build_ladder(
             let r_center = r_lad;
             let hoop_angles: [f64; 7] = [-90.0, -60.0, -30.0, 0.0, 30.0, 60.0, 90.0];
 
-            // 4a) 7 根护笼立杆：单张 YZ DXF 一次挤出（7次→3次）
+            // 4a) 7 根护笼立杆：严格止于顶圈上沿 x_c1（不戳出平台栏杆上方）
             let mut cv_dxf = String::new();
             for &deg in &hoop_angles {
                 let rad = deg.to_radians();
@@ -606,11 +616,13 @@ pub(super) fn build_ladder(
             )?;
             tools.push(cv_b);
 
-            // 4b) 全部水平护笼圈（50×6 扁钢，间距 900 mm）：单张 XY 草图一次回转 190° + 平移旋转就位（144次→5次）
+            // 4b) 全部水平护笼圈（50×6 扁钢，间距 900 mm，首圈底平 x_c0、顶圈顶平 x_c1）：单张 XY 草图一次回转 190°
             let n_hoops = ((cage_h / sei_c.hoop_spacing_mm).ceil() as usize + 1).clamp(2, 24);
+            let hoop_x0 = x_c0 + 25.0;
+            let hoop_x1 = (x_c1 - 25.0).max(hoop_x0 + 10.0);
             let mut ch_dxf = String::new();
             for h in 0..n_hoops {
-                let xh = x_c0 + cage_h * (h as f64) / ((n_hoops - 1) as f64);
+                let xh = hoop_x0 + (hoop_x1 - hoop_x0) * (h as f64) / ((n_hoops - 1) as f64);
                 ch_dxf.push_str(&dxf_rect(xh - 25.0, r_cage - 3.0, xh + 25.0, r_cage + 3.0));
             }
             let sk_ch = format!("Sk_LadCageH_{cid}");
@@ -652,57 +664,51 @@ pub(super) fn build_ladder(
             )?;
             tools.push(ch_b);
 
-            // 4c) 护笼水平圈与梯框边柱左右连接扁钢（50×6，从梯框边柱延伸至 Ø700 护笼环，确保护笼与梯框连成一体）
+            // 4c) 护笼水平圈与梯框/出口扶手左右连接扁钢（50×6，自梯框边柱延伸至 Ø700 护笼环，每圈均稳固收口）
             let mut conn_dxf = String::new();
-            let mut conn_count = 0usize;
             for h in 0..n_hoops {
-                let xh = x_c0 + cage_h * (h as f64) / ((n_hoops - 1) as f64);
-                if xh <= x_abs + len - 25.0 || h == 0 {
-                    conn_dxf.push_str(&dxf_rect(
-                        xh - 25.0,
-                        -(r_cage + 3.0),
-                        xh + 25.0,
-                        -(half_w - 5.0),
-                    ));
-                    conn_dxf.push_str(&dxf_rect(
-                        xh - 25.0,
-                        half_w - 5.0,
-                        xh + 25.0,
-                        r_cage + 3.0,
-                    ));
-                    conn_count += 1;
-                }
+                let xh = hoop_x0 + (hoop_x1 - hoop_x0) * (h as f64) / ((n_hoops - 1) as f64);
+                conn_dxf.push_str(&dxf_rect(
+                    xh - 25.0,
+                    -(r_cage + 3.0),
+                    xh + 25.0,
+                    -(half_w - 5.0),
+                ));
+                conn_dxf.push_str(&dxf_rect(
+                    xh - 25.0,
+                    half_w - 5.0,
+                    xh + 25.0,
+                    r_cage + 3.0,
+                ));
             }
-            if conn_count > 0 {
-                let sk_cc = format!("Sk_LadCageConn_{cid}");
-                let cc_b = format!("{bname}_ch_conn");
-                cmd(
-                    "sketch.create",
-                    json!({
-                        "plane": {
-                            "origin": pt_rt(0.0, r_center - 3.0, 0.0),
-                            "x_dir": [1.0, 0.0, 0.0],
-                            "y_dir": tang,
-                        },
-                        "name": sk_cc,
-                    }),
-                )?;
-                cmd(
-                    "sketch.insert_dxf",
-                    json!({ "sketch": sk_cc, "text": dxf_wrap(&conn_dxf), "units": "mm", "fixed": true }),
-                )?;
-                cmd(
-                    "solid.extrude",
-                    json!({
-                        "sketch": sk_cc,
-                        "distance": 6.0,
-                        "direction": "positive",
-                        "operation": "new",
-                        "body_name": cc_b,
-                    }),
-                )?;
-                tools.push(cc_b);
-            }
+            let sk_cc = format!("Sk_LadCageConn_{cid}");
+            let cc_b = format!("{bname}_ch_conn");
+            cmd(
+                "sketch.create",
+                json!({
+                    "plane": {
+                        "origin": pt_rt(0.0, r_center - 3.0, 0.0),
+                        "x_dir": [1.0, 0.0, 0.0],
+                        "y_dir": tang,
+                    },
+                    "name": sk_cc,
+                }),
+            )?;
+            cmd(
+                "sketch.insert_dxf",
+                json!({ "sketch": sk_cc, "text": dxf_wrap(&conn_dxf), "units": "mm", "fixed": true }),
+            )?;
+            cmd(
+                "solid.extrude",
+                json!({
+                    "sketch": sk_cc,
+                    "distance": 6.0,
+                    "direction": "positive",
+                    "operation": "new",
+                    "body_name": cc_b,
+                }),
+            )?;
+            tools.push(cc_b);
         }
 
         cmd(

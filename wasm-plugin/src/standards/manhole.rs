@@ -1175,15 +1175,16 @@ pub fn manhole_attachment_specs(
         );
     }
     if is_handhole {
-        let handle = if dims.handle_b_mm > 10.0 {
-            ManholeHandleSpec::SingleFaceOffset {
-                offset_b_mm: dims.handle_b_mm,
-                bar_len_mm: 100.0,
-                height_mm: 48.0,
-                leg_r_mm: 6.0,
-            }
-        } else {
-            ManholeHandleSpec::None
+        // HG/T 21528~21535：所有非快开手孔盖正面均设 U 形提手把手（带铰链手孔按偏心距 b，普通平板手孔居中 0.0）
+        let handle = ManholeHandleSpec::SingleFaceOffset {
+            offset_b_mm: if dims.handle_b_mm > 10.0 {
+                dims.handle_b_mm
+            } else {
+                0.0
+            },
+            bar_len_mm: 96.0,
+            height_mm: 46.0,
+            leg_r_mm: 6.0,
         };
         return (
             ManholeMechanismSpec::ThreeLugCompactHinge {
