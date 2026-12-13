@@ -14,7 +14,7 @@ use serde_json::{json, Map, Value};
 pub(super) fn build_leg(
     ctx: &VerticalSupportCtx<'_>,
     params: &mut Map<String, Value>,
-) -> Result<(String, String, String), PluginError> {
+) -> Result<(String, String, Vec<String>, String), PluginError> {
     let input = ctx.input;
     let id = ctx.id;
     let slot = ctx.slot;
@@ -261,6 +261,7 @@ pub(super) fn build_leg(
             )?;
         }
     }
+    let mut extra_bodies: Vec<String> = Vec::new();
     if count > 1 {
         let rep = cmd(
             "solid.pattern.circular",
@@ -274,24 +275,12 @@ pub(super) fn build_leg(
                 "body_name_start": 1,
             }),
         )?;
-        let mut leg_tools: Vec<String> = Vec::new();
         if let Some(arr) = rep.get("created_bodies").and_then(|v| v.as_array()) {
             for v in arr {
                 if let Some(n) = v.as_str() {
-                    leg_tools.push(n.to_string());
+                    extra_bodies.push(n.to_string());
                 }
             }
-        }
-        if !leg_tools.is_empty() {
-            let _ = cmd(
-                "solid.combine",
-                json!({
-                    "target": bname,
-                    "tools": leg_tools,
-                    "operation": "join",
-                    "keep_tools": false,
-                }),
-            );
         }
     }
     params.insert("leg_type".into(), json!(leg_type));
@@ -307,6 +296,7 @@ pub(super) fn build_leg(
     Ok((
         cname,
         bname,
+        extra_bodies,
         format!(
             "{count}×{leg_type} Ø{leg_od:.0}×{:.1} L={leg_len:.0}",
             std_leg.pipe_wall_mm

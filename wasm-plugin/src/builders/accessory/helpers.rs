@@ -101,51 +101,47 @@ pub(super) fn add_flange_fasteners_and_gasket(
     )
 }
 
-/// 按 SP 板式吊耳标准轮廓拉伸：底部窄、孔心处宽、顶部以孔心为圆心做半圆。
+/// 按板式吊耳标准轮廓沿轴向-径向平面（XY）拉伸：底部宽、孔心处半圆顶、沿切向 Z 对称加厚。
 #[allow(clippy::too_many_arguments)]
-pub(super) fn extrude_radial_lug_profile(
+pub(super) fn extrude_axial_lug_profile(
     sk_name: &str,
-    r_base: f64,
-    r_hole: f64,
+    x_center: f64,
+    y_base: f64,
+    y_hole: f64,
     top_half: f64,
     bottom_half: f64,
-    angle_deg: f64,
-    x_start: f64,
-    x_len: f64,
+    thickness_mm: f64,
     body: &str,
 ) -> Result<(), PluginError> {
-    let d = radial_dir(angle_deg);
-    let t = [0.0, d[2], -d[1]];
-    let pt = |r: f64, s: f64| [d[1] * r + t[1] * s, d[2] * r + t[2] * s];
-    let bl = pt(r_base, -bottom_half);
-    let tl = pt(r_hole, -top_half);
-    let tr = pt(r_hole, top_half);
-    let br = pt(r_base, bottom_half);
-    cmd("sketch.create", json!({ "plane": "YZ", "name": sk_name }))?;
-    cmd("sketch.line", json!({ "points": [bl, tl] }))?;
-    // d × t = -1（t 位于 d 顺时针 90°），tl(-s) → 外凸顶点(+d) → tr(+s) 为顺时针半圆。
+    let bl = [x_center - bottom_half, y_base];
+    let br = [x_center + bottom_half, y_base];
+    let tr = [x_center + top_half, y_hole];
+    let tl = [x_center - top_half, y_hole];
+    cmd("sketch.create", json!({ "plane": "XY", "name": sk_name }))?;
+    cmd("sketch.line", json!({ "points": [bl, br] }))?;
+    cmd("sketch.line", json!({ "points": [br, tr] }))?;
+    // XY 平面逆时针半圆：tr(+X, y_hole) -> (x_center, y_hole + top_half) -> tl(-X, y_hole)
     cmd(
         "sketch.arc.center_point",
         json!({
-            "center": pt(r_hole, 0.0),
-            "start": tl,
-            "end": tr,
-            "clockwise": true,
+            "center": [x_center, y_hole],
+            "start": tr,
+            "end": tl,
+            "clockwise": false,
         }),
     )?;
-    cmd("sketch.line", json!({ "points": [tr, br] }))?;
-    cmd("sketch.line", json!({ "points": [br, bl] }))?;
-    let mut args = json!({
-        "sketch": sk_name,
-        "distance": x_len,
-        "direction": "positive",
-        "operation": "new",
-        "body_name": body,
-    });
-    if x_start.abs() > 1e-9 {
-        args["start_offset"] = json!(x_start);
-    }
-    cmd("solid.extrude", args)?;
+    cmd("sketch.line", json!({ "points": [tl, bl] }))?;
+    cmd(
+        "solid.extrude",
+        json!({
+            "sketch": sk_name,
+            "distance": thickness_mm,
+            "start_offset": -thickness_mm / 2.0,
+            "direction": "positive",
+            "operation": "new",
+            "body_name": body,
+        }),
+    )?;
     Ok(())
 }
 
@@ -185,47 +181,6 @@ pub(super) fn extrude_radial_plate(
     }
     if x_start.abs() > 1e-9 {
         args["start_offset"] = json!(x_start);
-    }
-    cmd("solid.extrude", args)?;
-    Ok(())
-}
-
-/// 吊耳/平台牛腿三角加强筋：底部宽、顶部窄，沿 X 向拉伸成板。
-#[allow(clippy::too_many_arguments)]
-pub(super) fn extrude_radial_gusset(
-    sk_name: &str,
-    r_base: f64,
-    r_top: f64,
-    half_base: f64,
-    half_top: f64,
-    angle_deg: f64,
-    x_start: f64,
-    x_len: f64,
-    operation: &str,
-    body: &str,
-) -> Result<(), PluginError> {
-    let d = radial_dir(angle_deg);
-    let t = [0.0, d[2], -d[1]];
-    let pt = |r: f64, s: f64| [d[1] * r + t[1] * s, d[2] * r + t[2] * s];
-    let pts = vec![
-        pt(r_base, -half_base),
-        pt(r_top, -half_top),
-        pt(r_top, half_top),
-        pt(r_base, half_base),
-    ];
-    cmd("sketch.create", json!({ "plane": "YZ", "name": sk_name }))?;
-    cmd("sketch.line", json!({ "points": pts, "closed": true }))?;
-    let mut args = json!({
-        "sketch": sk_name,
-        "distance": x_len,
-        "start_offset": x_start,
-        "direction": "positive",
-        "operation": operation,
-    });
-    if operation == "new" {
-        args["body_name"] = json!(body);
-    } else {
-        args["targets"] = json!([body]);
     }
     cmd("solid.extrude", args)?;
     Ok(())

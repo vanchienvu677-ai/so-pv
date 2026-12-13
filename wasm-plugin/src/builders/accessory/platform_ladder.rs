@@ -651,6 +651,58 @@ pub(super) fn build_ladder(
                 }),
             )?;
             tools.push(ch_b);
+
+            // 4c) 护笼水平圈与梯框边柱左右连接扁钢（50×6，从梯框边柱延伸至 Ø700 护笼环，确保护笼与梯框连成一体）
+            let mut conn_dxf = String::new();
+            let mut conn_count = 0usize;
+            for h in 0..n_hoops {
+                let xh = x_c0 + cage_h * (h as f64) / ((n_hoops - 1) as f64);
+                if xh <= x_abs + len - 25.0 || h == 0 {
+                    conn_dxf.push_str(&dxf_rect(
+                        xh - 25.0,
+                        -(r_cage + 3.0),
+                        xh + 25.0,
+                        -(half_w - 5.0),
+                    ));
+                    conn_dxf.push_str(&dxf_rect(
+                        xh - 25.0,
+                        half_w - 5.0,
+                        xh + 25.0,
+                        r_cage + 3.0,
+                    ));
+                    conn_count += 1;
+                }
+            }
+            if conn_count > 0 {
+                let sk_cc = format!("Sk_LadCageConn_{cid}");
+                let cc_b = format!("{bname}_ch_conn");
+                cmd(
+                    "sketch.create",
+                    json!({
+                        "plane": {
+                            "origin": pt_rt(0.0, r_center - 3.0, 0.0),
+                            "x_dir": [1.0, 0.0, 0.0],
+                            "y_dir": tang,
+                        },
+                        "name": sk_cc,
+                    }),
+                )?;
+                cmd(
+                    "sketch.insert_dxf",
+                    json!({ "sketch": sk_cc, "text": dxf_wrap(&conn_dxf), "units": "mm", "fixed": true }),
+                )?;
+                cmd(
+                    "solid.extrude",
+                    json!({
+                        "sketch": sk_cc,
+                        "distance": 6.0,
+                        "direction": "positive",
+                        "operation": "new",
+                        "body_name": cc_b,
+                    }),
+                )?;
+                tools.push(cc_b);
+            }
         }
 
         cmd(

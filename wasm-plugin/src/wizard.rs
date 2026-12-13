@@ -391,13 +391,18 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
         }
     }
 
-    // 5) 可选标准管口包（避开双鞍座与 45° 纵焊缝）
+    // 5) 可选标准管口包（避开双鞍座与 45° 纵焊缝；卧式正上方 270° / 正下方 90°，立式 0° / 180°）
     if plan.with_standard_nozzles {
         let l = plan.shell_length_mm;
+        let (top_ang, bottom_ang) = if is_vertical {
+            (0.0, 180.0)
+        } else {
+            (270.0, 90.0)
+        };
         let nozzles = [
-            ("N1", 100.0, 0.0, (l * 0.25).round(), 220.0),
-            ("N2", 80.0, 180.0, (l * 0.50).round(), 220.0),
-            ("N3", 50.0, 0.0, (l * 0.78).round(), 200.0),
+            ("N1", 100.0, top_ang, (l * 0.25).round(), 220.0),
+            ("N2", 80.0, bottom_ang, (l * 0.50).round(), 220.0),
+            ("N3", 50.0, top_ang, (l * 0.78).round(), 200.0),
         ];
         check_cancelled()?;
         control::progress(0.70, "生成标准管口与人孔");
@@ -437,7 +442,7 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
                 "dn": mh_dn,
                 "pressure_rating": pn,
                 "tag": "M1",
-                "angle_deg": 0.0,
+                "angle_deg": top_ang,
                 "axial_pos_mm": (l * 0.52).round(),
                 "axial_ref": "left_tl",
                 "projection_mm": 260.0,

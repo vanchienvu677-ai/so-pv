@@ -16,7 +16,7 @@ use serde_json::{json, Map, Value};
 pub(super) fn build_ear_lug(
     ctx: &VerticalSupportCtx<'_>,
     params: &mut Map<String, Value>,
-) -> Result<(String, String, String), PluginError> {
+) -> Result<(String, String, Vec<String>, String), PluginError> {
     let input = ctx.input;
     let id = ctx.id;
     let r_out = ctx.r_out;
@@ -64,31 +64,9 @@ pub(super) fn build_ear_lug(
         "new",
         &bname,
     )?;
+    let mut extra_bodies: Vec<String> = Vec::new();
     if !preview {
-        // 2) 弧形贴壁垫板（b3 × l3 × δ3，贴合筒体外圆）+ 下部标准 Ø8 通气孔
-        let pad_half_ang = (dims.pad_width_mm / (2.0 * (r_out + 0.5)))
-            .to_degrees()
-            .clamp(5.0, 45.0);
-        let x_pad_start = x_abs - dims.base_thk_mm / 2.0 - 30.0;
-        extrude_arc_pad(
-            &format!("Sk_EarPad_{comp_id}_0"),
-            r_out - 2.0,
-            r_pad_out,
-            ang,
-            pad_half_ang,
-            x_pad_start,
-            dims.pad_height_mm,
-            "join",
-            &bname,
-        )?;
-        cut_pad_vent_hole(
-            &bname,
-            ang,
-            x_pad_start + 14.0,
-            r_out,
-            dims.pad_thk_mm,
-        )?;
-        // 3) 左右双斜切梯形筋板（严格按标准 b2 间距与总悬臂 l2，顶边收至标准承压区并避让外侧螺栓扳手）
+        // 2) 先建左右双斜切梯形筋板（桥接底板与垫板，避免垫板与底板无接触警告）
         let web_offset = (dims.web_spacing_mm * 0.5).clamp(20.0, hw - dims.web_thk_mm * 0.5);
         let web_x_bot = x_abs + dims.base_thk_mm / 2.0 - 1.0;
         let web_x_top = x_abs + dims.height_mm - dims.base_thk_mm / 2.0;
@@ -115,7 +93,7 @@ pub(super) fn build_ear_lug(
                 &bname,
             )?;
         }
-        // 4) 盖板（6~8 号或 C 型，l1 × b4 × δ4，叠焊于筋板顶外缘）
+        // 3) 盖板（6~8 号或 C 型，l1 × b4 × δ4，叠焊于筋板顶外缘）
         if dims.cover_thk_mm > 0.0 {
             radial_box_yz(
                 &format!("Sk_EarCover_{comp_id}_0"),
@@ -130,6 +108,29 @@ pub(super) fn build_ear_lug(
                 &bname,
             )?;
         }
+        // 4) 弧形贴壁垫板（b3 × l3 × δ3，贴合筒体外圆并与双筋板相交）+ 下部标准 Ø8 通气孔
+        let pad_half_ang = (dims.pad_width_mm / (2.0 * (r_out + 0.5)))
+            .to_degrees()
+            .clamp(5.0, 45.0);
+        let x_pad_start = x_abs - dims.base_thk_mm / 2.0 - 30.0;
+        extrude_arc_pad(
+            &format!("Sk_EarPad_{comp_id}_0"),
+            r_out - 2.0,
+            r_pad_out,
+            ang,
+            pad_half_ang,
+            x_pad_start,
+            dims.pad_height_mm,
+            "join",
+            &bname,
+        )?;
+        cut_pad_vent_hole(
+            &bname,
+            ang,
+            x_pad_start + 14.0,
+            r_out,
+            dims.pad_thk_mm,
+        )?;
         // 5) 底板地脚螺栓孔（距底板外端 s1；双孔时 ±c/2）
         let d = radial_dir(ang);
         let t_dir = [0.0, d[2], -d[1]];
@@ -156,7 +157,7 @@ pub(super) fn build_ear_lug(
                 }),
             )?;
         }
-        // 6) 环形阵列其余 (count - 1) 组耳座并合并为单实体
+        // 6) 环形阵列其余 (count - 1) 组独立耳座（保持各支座单连通，不强行合成不相连多壳体）
         if count > 1 {
             let rep = cmd(
                 "solid.pattern.circular",
@@ -170,24 +171,12 @@ pub(super) fn build_ear_lug(
                     "body_name_start": 1,
                 }),
             )?;
-            let mut tools: Vec<String> = Vec::new();
             if let Some(arr) = rep.get("created_bodies").and_then(|v| v.as_array()) {
                 for v in arr {
                     if let Some(n) = v.as_str() {
-                        tools.push(n.to_string());
+                        extra_bodies.push(n.to_string());
                     }
                 }
-            }
-            if !tools.is_empty() {
-                let _ = cmd(
-                    "solid.combine",
-                    json!({
-                        "target": bname,
-                        "tools": tools,
-                        "operation": "join",
-                        "keep_tools": false,
-                    }),
-                );
             }
         }
     }
@@ -196,5 +185,5 @@ pub(super) fn build_ear_lug(
     params.insert("start_angle_deg".into(), json!(start_ang));
     params.insert("bolt_hole_mm".into(), json!(dims.bolt_hole_mm));
     params.insert("standard".into(), json!("NB/T 47065.3-2018"));
-    Ok((cname, bname, format!("{count}×{model}")))
+    Ok((cname, bname, extra_bodies, format!("{count}×{model}")))
 }

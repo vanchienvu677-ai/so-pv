@@ -13,7 +13,7 @@ use serde_json::{json, Map, Value};
 pub(super) fn build_rigid_ring(
     ctx: &VerticalSupportCtx<'_>,
     params: &mut Map<String, Value>,
-) -> Result<(String, String, String), PluginError> {
+) -> Result<(String, String, Vec<String>, String), PluginError> {
     let input = ctx.input;
     let id = ctx.id;
     let di = ctx.di;
@@ -239,6 +239,7 @@ pub(super) fn build_rigid_ring(
     Ok((
         cname,
         bname,
+        Vec::new(),
         format!(
             "刚性环 {}{:.0} ({}支耳 M{})",
             dims.series, dims.di_mm, dims.ear_count, dims.bolt_dia_mm

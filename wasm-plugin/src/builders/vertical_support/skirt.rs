@@ -12,7 +12,7 @@ use serde_json::{json, Map, Value};
 pub(super) fn build_skirt(
     ctx: &VerticalSupportCtx<'_>,
     params: &mut Map<String, Value>,
-) -> Result<(String, String, String), PluginError> {
+) -> Result<(String, String, Vec<String>, String), PluginError> {
     let input = ctx.input;
     let id = ctx.id;
     let slot = ctx.slot;
@@ -308,6 +308,7 @@ pub(super) fn build_skirt(
     Ok((
         cname,
         bname,
+        Vec::new(),
         format!("裙座 H={sk_len:.0}×δ{sk_thk:.0} ({n_bolts}螺栓)"),
     ))
 }

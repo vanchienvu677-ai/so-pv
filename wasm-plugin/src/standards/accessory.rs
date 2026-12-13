@@ -16,6 +16,7 @@ pub struct LiftingLugDims {
     pub hole_dia_mm: f64,
     pub pad_width_mm: f64,
     pub pad_height_mm: f64,
+    #[allow(dead_code)]
     pub pad_dia_mm: f64,
     pub pad_thk_mm: f64,
 }

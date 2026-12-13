@@ -16,7 +16,7 @@ use serde_json::{json, Map, Value};
 pub(super) fn build_bracket(
     ctx: &VerticalSupportCtx<'_>,
     params: &mut Map<String, Value>,
-) -> Result<(String, String, String), PluginError> {
+) -> Result<(String, String, Vec<String>, String), PluginError> {
     let input = ctx.input;
     let id = ctx.id;
     let slot = ctx.slot;
@@ -113,41 +113,21 @@ pub(super) fn build_bracket(
         )?;
     }
     if !preview {
-        let half_ang = (dims.pad_w_mm / (2.0 * (r_out + 0.5)))
-            .to_degrees()
-            .clamp(6.0, 45.0);
-        extrude_arc_pad(
-            &format!("Sk_BrkPad_{comp_id}_0"),
-            r_out - 1.0,
-            r_out + dims.pad_thk_mm,
-            ang,
-            half_ang,
-            x_pad,
-            dims.pad_h_mm,
-            "join",
-            &bname,
-        )?;
-        cut_pad_vent_hole(
-            &bname,
-            ang,
-            x_pad + 16.0,
-            r_out,
-            dims.pad_thk_mm,
-        )?;
         let cap_t = (dims.base_thk_mm * 0.8).max(10.0);
         let cap_x = if dir == "+X" {
-            slot.end_mm()
+            slot.end_mm() - 2.0
         } else {
-            slot.start_mm - cap_t
+            slot.start_mm - cap_t + 2.0
         };
+        let r_pad_out = r_out + dims.pad_thk_mm;
         if dims.is_pipe {
             let col_name = format!("{bname}_col_0");
             cmd(
                 "solid.cylinder",
                 json!({
                     "radius": dims.col_od_mm * 0.5,
-                    "height": col_h + 2.0,
-                    "base": [x_col0 - 1.0, d[1] * r_center, d[2] * r_center],
+                    "height": col_h + 6.0,
+                    "base": [x_col0 - 3.0, d[1] * r_center, d[2] * r_center],
                     "axis": [1.0, 0.0, 0.0],
                     "operation": "new",
                     "body_name": col_name,
@@ -157,8 +137,8 @@ pub(super) fn build_bracket(
                 "solid.cylinder",
                 json!({
                     "radius": (dims.col_od_mm * 0.5 - dims.web_thk_mm).max(1.0),
-                    "height": col_h + 4.0,
-                    "base": [x_col0 - 2.0, d[1] * r_center, d[2] * r_center],
+                    "height": col_h + 8.0,
+                    "base": [x_col0 - 4.0, d[1] * r_center, d[2] * r_center],
                     "axis": [1.0, 0.0, 0.0],
                     "operation": "cut",
                     "targets": [col_name],
@@ -166,7 +146,6 @@ pub(super) fn build_bracket(
             )?;
             // NB/T 47065.4-2018 表 3：B 型钢管顶部承压托盘取标准尺寸 d3（pad_w_mm）
             let cap_half = (dims.pad_w_mm * 0.5).max(dims.col_od_mm * 0.5 + 12.0);
-            let r_pad_out = r_out + dims.pad_thk_mm;
             radial_box_yz(
                 &format!("Sk_BrkCap_{comp_id}_0"),
                 (r_center - cap_half).max(arc_chord_r(r_pad_out, cap_half) - 3.0),
@@ -190,15 +169,21 @@ pub(super) fn build_bracket(
                 }),
             )?;
         } else {
-            // NB/T 47065.4-2018 图 1/图 2：A 型左右双斜切梯形筋板（按标准 b2 间距布置，顶边收窄避让筒体边角）
+            // NB/T 47065.4-2018 图 1/图 2：A 型左右双斜切梯形筋板（钳位在底板宽内，两端分别叠入底板与垫板区域）
             let side_s = if dims.web_spacing_mm > 10.0 {
-                (dims.web_spacing_mm * 0.5).min(dims.pad_w_mm * 0.45)
+                dims.web_spacing_mm * 0.5
             } else {
                 hb * 0.72
+            }
+            .min(hb - dims.web_thk_mm * 0.5 - 2.0)
+            .min(dims.pad_w_mm * 0.45)
+            .max(18.0);
+            let rib_x_bot = if dir == "+X" { x_col0 - 3.0 } else { x_col0 - 2.0 };
+            let rib_x_top = if dir == "+X" {
+                x_col0 + col_h + 2.0
+            } else {
+                x_col0 + col_h + 3.0
             };
-            let rib_x_bot = x_col0 - 1.0;
-            let rib_x_top = x_col0 + col_h + 1.0;
-            let r_pad_out = r_out + dims.pad_thk_mm;
             let r_rib_in = arc_chord_r(r_pad_out, side_s + dims.web_thk_mm * 0.5) - 3.0;
             let r_rib_bot = r_center + hl * 0.88;
             let r_rib_top = (r_pad_out - 2.0 + dims.base_l_mm * 0.65).min(r_rib_bot - 12.0);
@@ -217,12 +202,15 @@ pub(super) fn build_bracket(
                     &bname,
                 )?;
             }
+            let cap_half_s = (side_s + dims.web_thk_mm * 0.5).max(hb * 0.78);
+            let cap_r_in = (arc_chord_r(r_pad_out, cap_half_s) - 2.0).max(r_out + 1.0);
+            let cap_r_out = (r_rib_top + 4.0).min(r_center + hl);
             radial_box_yz(
                 &format!("Sk_BrkCap_{comp_id}_0"),
-                r_center - hl * 0.78,
-                r_center + hl * 0.78,
-                -hb * 0.78,
-                hb * 0.78,
+                cap_r_in,
+                cap_r_out,
+                -cap_half_s,
+                cap_half_s,
                 ang,
                 cap_x,
                 cap_t,
@@ -230,6 +218,28 @@ pub(super) fn build_bracket(
                 &bname,
             )?;
         }
+        // 弧形贴壁垫板放在立柱/筋板与托盘之后加入，确保物理相交无分离警告
+        let half_ang = (dims.pad_w_mm / (2.0 * (r_out + 0.5)))
+            .to_degrees()
+            .clamp(6.0, 45.0);
+        extrude_arc_pad(
+            &format!("Sk_BrkPad_{comp_id}_0"),
+            r_out - 1.0,
+            r_out + dims.pad_thk_mm,
+            ang,
+            half_ang,
+            x_pad,
+            dims.pad_h_mm,
+            "join",
+            &bname,
+        )?;
+        cut_pad_vent_hole(
+            &bname,
+            ang,
+            x_pad + 16.0,
+            r_out,
+            dims.pad_thk_mm,
+        )?;
         // NB/T 47065.4-2018 地脚螺栓孔：
         // - B 型（图 3）：沿切向对称 2-φd5，中心距 d4（±bolt_offset_mm）；
         // - A 型（图 1/2）：双筋板居中 1-φd，距底板外缘 s1（bolt_offset_mm）。
@@ -268,6 +278,7 @@ pub(super) fn build_bracket(
             )?;
         }
     }
+    let mut extra_bodies: Vec<String> = Vec::new();
     if count > 1 {
         let rep = cmd(
             "solid.pattern.circular",
@@ -281,24 +292,12 @@ pub(super) fn build_bracket(
                 "body_name_start": 1,
             }),
         )?;
-        let mut brk_tools: Vec<String> = Vec::new();
         if let Some(arr) = rep.get("created_bodies").and_then(|v| v.as_array()) {
             for v in arr {
                 if let Some(n) = v.as_str() {
-                    brk_tools.push(n.to_string());
+                    extra_bodies.push(n.to_string());
                 }
             }
-        }
-        if !brk_tools.is_empty() {
-            let _ = cmd(
-                "solid.combine",
-                json!({
-                    "target": bname,
-                    "tools": brk_tools,
-                    "operation": "join",
-                    "keep_tools": false,
-                }),
-            );
         }
     }
     params.insert("bracket_model".into(), json!(model));
@@ -310,6 +309,7 @@ pub(super) fn build_bracket(
     Ok((
         cname,
         bname,
+        extra_bodies,
         format!("{count}×{model} H={:.0}", dims.height_mm),
     ))
 }

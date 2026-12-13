@@ -167,7 +167,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         preview,
     };
 
-    let (comp_name, body, summary_spec) = match stype.as_str() {
+    let (comp_name, body, extra_bodies, summary_spec) = match stype.as_str() {
         "ear_lug" => ear_lug::build_ear_lug(&ctx, &mut params)?,
         "skirt" => skirt::build_skirt(&ctx, &mut params)?,
         "leg" => leg::build_leg(&ctx, &mut params)?,
@@ -177,9 +177,12 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     };
 
     if !preview {
+        let mut all_bodies = Vec::with_capacity(1 + extra_bodies.len());
+        all_bodies.push(body.clone());
+        all_bodies.extend(extra_bodies);
         cmd(
             "material.assign",
-            json!({ "bodies": [body], "material": host_material }),
+            json!({ "bodies": all_bodies, "material": host_material }),
         )?;
     }
 

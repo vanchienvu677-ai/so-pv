@@ -135,13 +135,13 @@ pub(super) fn build_safety_valve(
                 "body_name": cap_b,
             }),
         )?;
-        // 阀盖内腔（弹簧室），保留顶部 20 mm 壁厚
+        // 阀盖内腔（弹簧室），保留顶部 20 mm 壁厚，底部下延 2 mm 与阀腔底面贯通防止形成封闭空腔
         cmd(
             "solid.cylinder",
             json!({
                 "radius": in_r * 1.02,
-                "height": bonnet_h - 20.0,
-                "base": pt(sv.inlet_to_center_mm - 9.0),
+                "height": bonnet_h - 17.0,
+                "base": pt(sv.inlet_to_center_mm - 12.0),
                 "axis": d,
                 "operation": "cut",
                 "targets": [bonnet],
