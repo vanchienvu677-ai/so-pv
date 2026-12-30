@@ -6,7 +6,12 @@
 //! - `GB/T 12243-2021` 弹簧直接载荷式安全阀（DN25~DN150，PN16/PN40）；
 //! - `GB/T 567.1-2012` 爆破片安全装置（DN25~DN200，PN16/PN40）；
 //! - `HG/T 21584-1995` / `HG/T 21588-1995` 磁翻板与玻璃板液位计；
-//! - `SY/T 0511.1-2010` 储罐呼吸阀与 `GB/T 13347-2010` 管道阻火器；
+//! - `SY/T 0511.1-2010` 储罐呼吸阀与 `GB 5908-2024`《阻火器》；
+//!
+//! 注意：上述标准为产品/技术条件标准，不含外形尺寸与重量表；本文件中的
+//! `inlet_to_center_mm`、`outlet_to_center_mm`、`unit_weight_kg`、`holder_height_mm`、
+//! `assembly_weight_kg`、`total_height_mm`、`outer_dia_mm` 为厂家样本/估算值（待核），
+//! 不得作为原表尺寸引用。
 //! - `SH/T 3007-2014` 储罐量油孔/透光孔/清扫孔。
 
 use serde::Serialize;
@@ -309,6 +314,7 @@ pub struct SafetyValveStandardRecord {
     pub standard: &'static str,
 }
 
+/// 安全阀外形/重量为厂家样本估算值（待核）；GB/T 12243-2021 仅规定技术条件，不含尺寸重量表。
 pub const SAFETY_VALVE_STANDARDS: &[SafetyValveStandardRecord] = &[
     SafetyValveStandardRecord {
         inlet_dn_mm: 25,
@@ -443,6 +449,7 @@ pub struct RuptureDiscStandardRecord {
     pub standard: &'static str,
 }
 
+/// 爆破片装置外形/重量为厂家样本估算值（待核）；GB/T 567.1-2012 不含尺寸重量表。
 pub const RUPTURE_DISC_STANDARDS: &[RuptureDiscStandardRecord] = &[
     RuptureDiscStandardRecord {
         dn_mm: 25,
@@ -531,6 +538,7 @@ pub struct BreatherArrestorRecord {
     pub standard: &'static str,
 }
 
+/// 呼吸阀/阻火器外形/重量为厂家样本估算值（待核）；SY/T 0511.1-2010 与 GB 5908-2024《阻火器》不含尺寸重量表。
 pub const BREATHER_ARRESTOR_STANDARDS: &[BreatherArrestorRecord] = &[
     BreatherArrestorRecord {
         device_kind: "BREATHER",
@@ -586,7 +594,7 @@ pub const BREATHER_ARRESTOR_STANDARDS: &[BreatherArrestorRecord] = &[
         total_height_mm: 180.0,
         outer_dia_mm: 185.0,
         unit_weight_kg: 9.5,
-        standard: "GB/T 13347-2010",
+        standard: "GB 5908-2024",
     },
     BreatherArrestorRecord {
         device_kind: "ARRESTOR",
@@ -594,7 +602,7 @@ pub const BREATHER_ARRESTOR_STANDARDS: &[BreatherArrestorRecord] = &[
         total_height_mm: 210.0,
         outer_dia_mm: 235.0,
         unit_weight_kg: 15.0,
-        standard: "GB/T 13347-2010",
+        standard: "GB 5908-2024",
     },
     BreatherArrestorRecord {
         device_kind: "ARRESTOR",
@@ -602,7 +610,7 @@ pub const BREATHER_ARRESTOR_STANDARDS: &[BreatherArrestorRecord] = &[
         total_height_mm: 240.0,
         outer_dia_mm: 280.0,
         unit_weight_kg: 22.0,
-        standard: "GB/T 13347-2010",
+        standard: "GB 5908-2024",
     },
     BreatherArrestorRecord {
         device_kind: "ARRESTOR",
@@ -610,7 +618,7 @@ pub const BREATHER_ARRESTOR_STANDARDS: &[BreatherArrestorRecord] = &[
         total_height_mm: 290.0,
         outer_dia_mm: 365.0,
         unit_weight_kg: 38.5,
-        standard: "GB/T 13347-2010",
+        standard: "GB 5908-2024",
     },
     BreatherArrestorRecord {
         device_kind: "ARRESTOR",
@@ -618,7 +626,7 @@ pub const BREATHER_ARRESTOR_STANDARDS: &[BreatherArrestorRecord] = &[
         total_height_mm: 340.0,
         outer_dia_mm: 445.0,
         unit_weight_kg: 62.0,
-        standard: "GB/T 13347-2010",
+        standard: "GB 5908-2024",
     },
     BreatherArrestorRecord {
         device_kind: "COMBINED",

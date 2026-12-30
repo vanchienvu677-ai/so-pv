@@ -3,7 +3,7 @@
 //! 覆盖标准：
 //! - `HG/T 21529 / 21530 / 21531-2014` 钢制手孔（DN150 / 250）
 //! - `GB/T 25198-2023` 封头推荐直边高度、最小成形厚度参考与 2:1 EHA 内面积/容积参考表
-//! - `NB/T 47065.5-2018` 刚性环支座（A/B 型关键档位，数据与 `huyang-pv/rigid_ring.rs` 核对一致）
+//! - `NB/T 47065.5-2018` 刚性环支座（A/B 型全 38 档，表 3/表 4）
 //! - `HG/T 21574-2018` 表 10.0.2 AXA/AXB/AXC 轴式吊耳（10t ~ 300t 共 12 档）
 
 #[cfg(test)]
@@ -18,8 +18,10 @@ pub struct HandholeDims {
     pub pipe_wall_mm: f64,
     pub flange_od_mm: f64,
     pub flange_thk_mm: f64,
+    /// 盖板厚度 b1（不是盖板凸台厚度 b2）
     pub cover_thk_mm: f64,
     pub bolt_circle_mm: f64,
+    /// 螺栓孔直径（按 M 规格取孔，不是表 2.0.3 的 b2）
     pub bolt_hole_mm: f64,
     pub bolt_count: u32,
     pub bolt_dia_mm: f64,
@@ -110,7 +112,7 @@ pub fn handhole_dims(standard: &str, dn: f64, rating: &str) -> HandholeDims {
                 6.5,
                 350.0,
                 12.0,
-                10.0,
+                8.0,
                 320.0,
                 18.0,
                 12,
@@ -127,7 +129,7 @@ pub fn handhole_dims(standard: &str, dn: f64, rating: &str) -> HandholeDims {
                 4.5,
                 235.0,
                 10.0,
-                8.0,
+                6.0,
                 205.0,
                 18.0,
                 8,
@@ -141,6 +143,7 @@ pub fn handhole_dims(standard: &str, dn: f64, rating: &str) -> HandholeDims {
 
     if std_u.contains("21533") {
         // HG/T 21533-2014 表 2.0.3 常压快开手孔（GF 槽平面，压紧横杆 + 1×M16×130 活节螺栓，无周边螺栓孔）
+        // 原表仅给 b=8/10（记入 cover_thk）与 D/H1/H2；flange_thk=10/12 为建模派生值，无原表依据。
         return match snap_dn as u32 {
             250 => hh!(
                 "HG/T 21533-2014",
@@ -181,6 +184,8 @@ pub fn handhole_dims(standard: &str, dn: f64, rating: &str) -> HandholeDims {
 
     if std_u.contains("21534") {
         // HG/T 21534-2014 表 2.0.3 旋柄快开手孔（PN2.5，TG 榫槽面，中央丝杠压紧，无周边螺栓孔）
+        // 原表列：D=195/300、s=10/14、b=20/24（盖厚）、H1=110/130、H2≈170/227；
+        // pipe_od=170/278 与 flange_thk=16/20 为建模派生值（原表未列筒体外径/法兰厚），无原表依据。
         return match snap_dn as u32 {
             250 => hh!(
                 "HG/T 21534-2014",
@@ -221,6 +226,7 @@ pub fn handhole_dims(standard: &str, dn: f64, rating: &str) -> HandholeDims {
 
     if std_u.contains("21535") {
         // HG/T 21535-2014 表 2.0.3 回转盖快开手孔（PN6，FS/TG，4×M20/M24 活节螺栓）
+        // 原表列 D/D1/D2/b/b1/b2/H1 均按表；h2=90/100 为建模派生值（原表无 H2 列），无原表依据。
         return match snap_dn as u32 {
             250 => hh!(
                 "HG/T 21535-2014",
@@ -230,7 +236,7 @@ pub fn handhole_dims(standard: &str, dn: f64, rating: &str) -> HandholeDims {
                 8.0,
                 396.0,
                 22.0,
-                26.0,
+                24.0,
                 350.0,
                 26.0,
                 4,
@@ -247,7 +253,7 @@ pub fn handhole_dims(standard: &str, dn: f64, rating: &str) -> HandholeDims {
                 6.0,
                 270.0,
                 18.0,
-                20.0,
+                18.0,
                 230.0,
                 22.0,
                 4,
@@ -269,8 +275,8 @@ pub fn handhole_dims(standard: &str, dn: f64, rating: &str) -> HandholeDims {
                 273.0,
                 14.0,
                 470.0,
-                44.0,
                 46.0,
+                44.0,
                 400.0,
                 36.0,
                 12,
@@ -287,8 +293,8 @@ pub fn handhole_dims(standard: &str, dn: f64, rating: &str) -> HandholeDims {
             273.0,
             10.0,
             450.0,
-            36.0,
             38.0,
+            36.0,
             385.0,
             33.0,
             12,
@@ -301,11 +307,10 @@ pub fn handhole_dims(standard: &str, dn: f64, rating: &str) -> HandholeDims {
 
     if std_u.contains("21531") {
         // HG/T 21531-2014 带颈对焊法兰手孔（PN25 / PN40 / PN63）。
-        let std_label = "HG/T 21531-2014";
         if rat_u.contains("63") {
             // PN63 仅覆盖 DN150（M30 螺栓孔 Φ33）
             return hh!(
-                std_label,
+                "HG/T 21531-2014",
                 150.0,
                 "PN63",
                 159.0,
@@ -323,9 +328,9 @@ pub fn handhole_dims(standard: &str, dn: f64, rating: &str) -> HandholeDims {
             );
         }
         if rat_u.contains("40") {
-            // PN40 仅覆盖 DN150（M24 螺栓孔 Φ26）
+            // PN40 仅覆盖 DN150（M24 螺栓孔 Φ26，表 2.0.3 RF 突面螺柱 M24×140）
             return hh!(
-                std_label,
+                "HG/T 21531-2014",
                 150.0,
                 "PN40",
                 159.0,
@@ -337,14 +342,14 @@ pub fn handhole_dims(standard: &str, dn: f64, rating: &str) -> HandholeDims {
                 26.0,
                 8,
                 24.0,
-                125.0,
+                140.0,
                 190.0,
                 94.0
             );
         }
         return match snap_dn as u32 {
             250 => hh!(
-                std_label,
+                "HG/T 21531-2014",
                 250.0,
                 "PN25",
                 273.0,
@@ -361,7 +366,7 @@ pub fn handhole_dims(standard: &str, dn: f64, rating: &str) -> HandholeDims {
                 98.0
             ),
             200 => hh!(
-                std_label,
+                "HG/T 21531-2014",
                 200.0,
                 "PN25",
                 219.1,
@@ -378,7 +383,7 @@ pub fn handhole_dims(standard: &str, dn: f64, rating: &str) -> HandholeDims {
                 96.0
             ),
             _ => hh!(
-                std_label,
+                "HG/T 21531-2014",
                 150.0,
                 "PN25",
                 159.0,
@@ -565,29 +570,21 @@ pub fn handhole_dims(standard: &str, dn: f64, rating: &str) -> HandholeDims {
     }
 }
 
-/// GB/T 25198-2023 封头推荐直边高度 h2（mm），按公称直径 DN 与名义厚度 δn 分 25 / 40 / 50 mm 三档：
+/// GB/T 25198-2023 5.1.2 封头推荐直边高度 h2（mm）：
 /// - 球冠形封头（SDH）与半球形封头（HHA）默认无直边（0 mm）；
-/// - 椭圆形（EHA/EHB）、碟形（THA/THB）等带直边封头：
-///   - DN ≤ 2000 且 δn ≤ 26 mm → 25 mm；
-///   - DN ≤ 2000 且 δn > 26 mm，或 DN > 2000 且 δn ≤ 40 mm → 40 mm；
-///   - DN > 2000 且 δn > 40 mm → 50 mm。
+/// - 椭圆形（EHA/EHB）、碟形（THA/THB）等带直边封头：D ≤ 2000 → 25 mm；D > 2000 → 40 mm；
+///   设计时可另行规定（原表无 50 mm 档与厚度分档）。
 #[cfg(test)]
 pub fn recommended_straight_flange_mm(
     head_type: &str,
     diameter_mm: f64,
-    thickness_mm: f64,
+    _thickness_mm: f64,
 ) -> f64 {
     match head_type.trim().to_ascii_uppercase().as_str() {
         "SDH" | "HHA" | "SPHERICAL" => 0.0,
         _ => {
             if diameter_mm <= 2000.0 {
-                if thickness_mm > 26.0 {
-                    40.0
-                } else {
-                    25.0
-                }
-            } else if thickness_mm > 40.0 {
-                50.0
+                25.0
             } else {
                 40.0
             }
@@ -641,10 +638,10 @@ pub struct RingSupportDims {
     pub mass_kg: f64,
 }
 
-/// NB/T 47065.5-2018 刚性环支座（A 型轻型 / B 型重型，DN600~DN4000，与 `huyang-pv/rigid_ring.rs` 一致）。
+/// NB/T 47065.5-2018 刚性环支座（A 型轻型 / B 型重型，表 3/表 4 全 38 档 DN600~DN8000）。
 pub fn ring_support_dims(series: &str, di_mm: f64) -> RingSupportDims {
     let is_b = series.trim().eq_ignore_ascii_case("B");
-    // (dn, ring_w, H, delta_c, ear_count, bolt_m, mass_kg)
+    // (dn, ring_w, H, delta_c, ear_count, bolt_m, mass_kg)，NB/T 47065.5-2018 表 3/表 4 全 38 档（DN600~8000 每 200 一档）
     let table: &[(f64, f64, f64, f64, u32, u32, f64)] = if is_b {
         &[
             (600.0, 130.0, 340.0, 18.0, 2, 24, 150.0),
@@ -661,11 +658,29 @@ pub fn ring_support_dims(series: &str, di_mm: f64) -> RingSupportDims {
             (2800.0, 280.0, 730.0, 38.0, 4, 36, 2417.0),
             (3000.0, 300.0, 770.0, 40.0, 4, 36, 2873.0),
             (3200.0, 310.0, 800.0, 42.0, 4, 36, 3273.0),
+            (3400.0, 330.0, 840.0, 44.0, 4, 36, 3830.0),
             (3600.0, 350.0, 870.0, 46.0, 4, 42, 4435.0),
+            (3800.0, 370.0, 900.0, 48.0, 4, 42, 5137.0),
             (4000.0, 390.0, 950.0, 50.0, 4, 42, 5906.0),
+            (4200.0, 370.0, 620.0, 36.0, 8, 42, 4565.0),
+            (4400.0, 380.0, 630.0, 36.0, 8, 42, 4838.0),
+            (4600.0, 390.0, 640.0, 38.0, 8, 42, 5394.0),
+            (4800.0, 400.0, 650.0, 40.0, 8, 42, 5989.0),
             (5000.0, 410.0, 660.0, 42.0, 8, 42, 6625.0),
+            (5200.0, 415.0, 680.0, 42.0, 8, 42, 6938.0),
+            (5400.0, 425.0, 700.0, 46.0, 8, 42, 8007.0),
+            (5600.0, 430.0, 730.0, 48.0, 8, 42, 8755.0),
+            (5800.0, 440.0, 760.0, 50.0, 8, 42, 9637.0),
             (6000.0, 450.0, 790.0, 52.0, 8, 48, 10649.0),
+            (6200.0, 460.0, 820.0, 54.0, 8, 48, 11673.0),
+            (6400.0, 470.0, 840.0, 56.0, 8, 48, 12694.0),
+            (6600.0, 480.0, 870.0, 58.0, 8, 48, 13819.0),
+            (6800.0, 490.0, 900.0, 60.0, 8, 48, 15013.0),
             (7000.0, 500.0, 930.0, 64.0, 8, 56, 16960.0),
+            (7200.0, 510.0, 970.0, 68.0, 8, 56, 18896.0),
+            (7400.0, 520.0, 1010.0, 70.0, 8, 56, 20407.0),
+            (7600.0, 530.0, 1040.0, 72.0, 8, 64, 22060.0),
+            (7800.0, 540.0, 1070.0, 74.0, 8, 64, 23669.0),
             (8000.0, 550.0, 1150.0, 76.0, 8, 64, 25695.0),
         ]
     } else {
@@ -684,17 +699,36 @@ pub fn ring_support_dims(series: &str, di_mm: f64) -> RingSupportDims {
             (2800.0, 230.0, 600.0, 36.0, 4, 30, 1741.0),
             (3000.0, 255.0, 620.0, 38.0, 4, 30, 2137.0),
             (3200.0, 265.0, 640.0, 40.0, 4, 36, 2479.0),
+            (3400.0, 280.0, 670.0, 42.0, 4, 36, 2888.0),
             (3600.0, 300.0, 720.0, 44.0, 4, 36, 3423.0),
+            (3800.0, 320.0, 740.0, 46.0, 4, 36, 3976.0),
             (4000.0, 335.0, 820.0, 48.0, 4, 42, 4636.0),
+            (4200.0, 275.0, 570.0, 34.0, 8, 36, 3093.0),
+            (4400.0, 280.0, 580.0, 34.0, 8, 36, 3255.0),
+            (4600.0, 285.0, 590.0, 36.0, 8, 36, 3616.0),
+            (4800.0, 290.0, 600.0, 38.0, 8, 36, 3999.0),
             (5000.0, 300.0, 620.0, 40.0, 8, 42, 4539.0),
+            (5200.0, 310.0, 630.0, 42.0, 8, 42, 5055.0),
+            (5400.0, 320.0, 640.0, 44.0, 8, 42, 5609.0),
+            (5600.0, 330.0, 660.0, 46.0, 8, 42, 6233.0),
+            (5800.0, 340.0, 680.0, 48.0, 8, 42, 6896.0),
             (6000.0, 350.0, 700.0, 48.0, 8, 42, 7313.0),
+            (6200.0, 360.0, 720.0, 50.0, 8, 42, 8069.0),
+            (6400.0, 370.0, 740.0, 52.0, 8, 42, 8861.0),
+            (6600.0, 380.0, 760.0, 54.0, 8, 42, 9707.0),
+            (6800.0, 390.0, 780.0, 56.0, 8, 42, 10595.0),
             (7000.0, 400.0, 800.0, 58.0, 8, 42, 11582.0),
+            (7200.0, 410.0, 820.0, 60.0, 8, 42, 12582.0),
+            (7400.0, 420.0, 840.0, 62.0, 8, 42, 13632.0),
+            (7600.0, 430.0, 860.0, 64.0, 8, 42, 14745.0),
+            (7800.0, 440.0, 880.0, 66.0, 8, 42, 15916.0),
             (8000.0, 450.0, 900.0, 68.0, 8, 42, 17140.0),
         ]
     };
+    // 精确匹配标准档位；非标准中间直径取最接近档位（不再一律向上取档）。
     let hit = table
         .iter()
-        .find(|r| r.0 >= di_mm - 1e-6)
+        .min_by(|a, b| (a.0 - di_mm).abs().total_cmp(&(b.0 - di_mm).abs()))
         .unwrap_or_else(|| table.last().unwrap());
     RingSupportDims {
         series: if is_b { "B" } else { "A" },
@@ -793,9 +827,9 @@ mod tests {
         assert_eq!(hh.bolt_count, 12);
 
         assert_eq!(recommended_straight_flange_mm("EHA", 1200.0, 12.0), 25.0);
-        assert_eq!(recommended_straight_flange_mm("EHA", 1200.0, 30.0), 40.0);
+        assert_eq!(recommended_straight_flange_mm("EHA", 1200.0, 30.0), 25.0);
         assert_eq!(recommended_straight_flange_mm("EHA", 2400.0, 24.0), 40.0);
-        assert_eq!(recommended_straight_flange_mm("EHA", 2400.0, 46.0), 50.0);
+        assert_eq!(recommended_straight_flange_mm("EHA", 2400.0, 46.0), 40.0);
         assert_eq!(recommended_straight_flange_mm("SDH", 1600.0, 16.0), 0.0);
         assert_eq!(recommended_straight_flange_mm("HHA", 2400.0, 20.0), 0.0);
         let eha = eha_ref_row(2400.0).unwrap();

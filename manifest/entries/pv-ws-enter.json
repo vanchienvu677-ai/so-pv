@@ -1,0 +1,15 @@
+{
+  "name": "pv-ws-enter",
+  "effect": "read",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "workspace": {
+        "type": "string"
+      }
+    },
+    "title": "进入压力容器工作区",
+    "x-solidcraft-dialog": false
+  },
+  "host_ui": false
+}

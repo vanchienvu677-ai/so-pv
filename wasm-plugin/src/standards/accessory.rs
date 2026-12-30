@@ -1,9 +1,15 @@
-//! 吊耳、视镜与安全附件标准（HG/T 21574-2018 / NB/T 47017-2011 / GB 4053.1/.3-2009，2025 版将于 2027-01-01 实施）。
+//! 吊耳、视镜与安全附件标准（HG/T 21574-2018 / NB/T 47017-2011 / GB 4053.1/.3-2025，2027-01-01 实施）。
 
 pub use crate::standards::data::fittings_safety_data::{
     elbow_bend_radius_mm, find_breather_arrestor, find_elbow, find_rupture_disc, find_safety_valve,
 };
 pub use crate::standards::data::parts_ext_data::ax_trunnion_lug_dims;
+pub use crate::standards::data::pipe_fittings_ext_data::{
+    find_pipe_cap, find_pipe_flange_gasket, find_reducer, find_spectacle_blind, find_tee,
+};
+pub use crate::standards::data::structural_steel_data::{
+    find_structural_steel, StructuralSteelSpec,
+};
 
 /// HG/T 21574-2018 吊耳（SP 表 9.0.2 / HP 表 8.0.2 / TPB 表 7.0.2）1:1 尺寸表。
 #[derive(Debug, Clone, Copy)]
@@ -35,9 +41,19 @@ pub struct LiftingLugDims {
 }
 
 pub fn lifting_lug_dims_for(style: &str, load_ton: f64) -> LiftingLugDims {
+    lifting_lug_dims_for_series(style, load_ton, None)
+}
+
+/// 按吊耳系列号（TPA/TPB-1~7、HP-1~6）显式选择；`series_no = None` 时按公称吊重升档选择。
+/// 表 7.0.2/8.0.2 中 15t 档各有两行（TPB-6/7、HP-5/6），需要 TPB-7/HP-6 时传 `Some(7)`/`Some(6)`。
+pub fn lifting_lug_dims_for_series(
+    style: &str,
+    load_ton: f64,
+    series_no: Option<u32>,
+) -> LiftingLugDims {
     let s_u = style.trim().to_ascii_uppercase();
     if s_u == "TPB" || s_u == "TPA" {
-        // HG/T 21574-2018 表 7.0.2 (load_t, S, D, L, R, L_TP, H_TP)，两侧斜边外扩倾角 β=20°
+        // HG/T 21574-2018 表 7.0.2 TPA/TPB-1~7 (load_t, S, D, L, R, L_TP, H_TP)，两侧斜边外扩倾角 β=20°
         const TPB: &[(f64, f64, f64, f64, f64, f64, f64)] = &[
             (1.0, 16.0, 50.0, 80.0, 50.0, 120.0, 60.0),
             (3.5, 18.0, 50.0, 140.0, 65.0, 220.0, 140.0),
@@ -45,11 +61,12 @@ pub fn lifting_lug_dims_for(style: &str, load_ton: f64) -> LiftingLugDims {
             (10.0, 32.0, 100.0, 140.0, 105.0, 400.0, 200.0),
             (12.5, 34.0, 100.0, 140.0, 105.0, 440.0, 220.0),
             (15.0, 42.0, 105.0, 150.0, 115.0, 500.0, 250.0),
+            (15.0, 44.0, 105.0, 150.0, 115.0, 560.0, 280.0),
         ];
-        let r = TPB
-            .iter()
-            .find(|r| load_ton <= r.0 + 1e-6)
-            .unwrap_or(TPB.last().unwrap());
+        let r = series_no
+            .and_then(|n| TPB.get(n.saturating_sub(1) as usize).copied())
+            .or_else(|| TPB.iter().find(|r| load_ton <= r.0 + 1e-6).copied())
+            .unwrap_or(*TPB.last().unwrap());
         let beta = 20.0_f64.to_radians();
         let dy = r.3 + r.4 * beta.sin();
         let bottom_w = 2.0 * (r.4 * beta.cos() + dy * beta.tan());
@@ -82,10 +99,10 @@ pub fn lifting_lug_dims_for(style: &str, load_ton: f64) -> LiftingLugDims {
             (15.0, 36.0, 100.0, 140.0, 105.0, 500.0, 250.0),
             (15.0, 38.0, 100.0, 140.0, 105.0, 560.0, 280.0),
         ];
-        let r = HP
-            .iter()
-            .find(|r| load_ton <= r.0 + 1e-6)
-            .unwrap_or(HP.last().unwrap());
+        let r = series_no
+            .and_then(|n| HP.get(n.saturating_sub(1) as usize).copied())
+            .or_else(|| HP.iter().find(|r| load_ton <= r.0 + 1e-6).copied())
+            .unwrap_or(*HP.last().unwrap());
         let beta = 20.0_f64.to_radians();
         let dy = r.3 + r.4 * beta.sin();
         let bottom_w = 2.0 * (r.4 * beta.cos() + dy * beta.tan());
@@ -157,7 +174,7 @@ pub fn lifting_lug_dims_for(style: &str, load_ton: f64) -> LiftingLugDims {
     }
 }
 
-/// NB/T 47017-2011 表 4 压力容器视镜（DN50 ~ DN200）1:1 尺寸表。
+/// NB/T 47017-2011 表 4 压力容器视镜（DN50/80/100/125/150/200）1:1 尺寸表。
 #[derive(Debug, Clone, Copy)]
 pub struct SightGlassDims {
     pub od_mm: f64,
@@ -193,14 +210,83 @@ pub fn sight_glass_dims_checked(dn: f64) -> Option<SightGlassDims> {
         })
 }
 
-pub fn sight_glass_dims(dn: f64) -> SightGlassDims {
-    sight_glass_dims_checked(dn).unwrap_or(SightGlassDims {
-        od_mm: 165.0,
-        bolt_circle_mm: 125.0,
-        pipe_od_mm: 110.0,
-        neck_height_mm: 157.0,
-        total_height_mm: 203.0,
-        bolt_count: 4,
-    })
+/// 按 NB/T 47017-2011 表 4 查表；未收录规格返回 `None`（禁止静默回退到其他 DN 尺寸）。
+pub fn sight_glass_dims(dn: f64) -> Option<SightGlassDims> {
+    sight_glass_dims_checked(dn)
+}
+
+/// 压力容器视镜完整标准记录（NB/T 47017-2011）。
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+pub struct SightGlassSpec {
+    pub standard: &'static str,
+    pub dn_mm: f64,
+    pub rating: &'static str,
+    /// 法兰外径 D（mm）
+    pub od_mm: f64,
+    /// 螺栓中心圆 K（mm）
+    pub bolt_circle_mm: f64,
+    /// 接管/短节外径 G（mm）
+    pub pipe_od_mm: f64,
+    /// 视镜总高 X（mm）
+    pub total_height_mm: f64,
+    /// 视镜玻璃直径 d_g（mm）
+    pub glass_dia_mm: f64,
+    /// 视镜玻璃厚度 δ_g（mm）
+    pub glass_thk_mm: f64,
+    /// 螺栓规格（如 "M12" / "M16" / "M20"）
+    pub bolt_spec: &'static str,
+    /// 螺栓孔径 L（mm）
+    pub bolt_hole_mm: f64,
+    /// 螺栓数量 n
+    pub bolt_count: u32,
+    /// 参考单套理论质量（kg）
+    pub unit_weight_kg: f64,
+}
+
+/// NB/T 47017-2011（PN0.6/1.0/1.6/2.5，DN50~DN200）压力容器视镜全表。
+/// 注：已移除不存在年号的 HG/T 21619-2020 误录行（化工视镜现行标准为 HG/T 21619-1986，待正版原图核校后再补）。
+pub const SIGHT_GLASS_SPECS: &[SightGlassSpec] = &[
+    // ── NB/T 47017-2011 压力容器视镜（PN0.6）──
+    SightGlassSpec { standard: "NB/T 47017-2011", dn_mm: 50.0, rating: "PN0.6", od_mm: 115.0, bolt_circle_mm: 85.0, pipe_od_mm: 80.0, total_height_mm: 175.0, glass_dia_mm: 65.0, glass_thk_mm: 12.0, bolt_spec: "M12", bolt_hole_mm: 14.0, bolt_count: 4, unit_weight_kg: 3.1 },
+    SightGlassSpec { standard: "NB/T 47017-2011", dn_mm: 80.0, rating: "PN0.6", od_mm: 165.0, bolt_circle_mm: 125.0, pipe_od_mm: 110.0, total_height_mm: 203.0, glass_dia_mm: 100.0, glass_thk_mm: 15.0, bolt_spec: "M16", bolt_hole_mm: 18.0, bolt_count: 4, unit_weight_kg: 6.2 },
+    SightGlassSpec { standard: "NB/T 47017-2011", dn_mm: 100.0, rating: "PN0.6", od_mm: 200.0, bolt_circle_mm: 160.0, pipe_od_mm: 135.0, total_height_mm: 259.0, glass_dia_mm: 125.0, glass_thk_mm: 18.0, bolt_spec: "M16", bolt_hole_mm: 18.0, bolt_count: 8, unit_weight_kg: 10.4 },
+    SightGlassSpec { standard: "NB/T 47017-2011", dn_mm: 125.0, rating: "PN0.6", od_mm: 220.0, bolt_circle_mm: 180.0, pipe_od_mm: 160.0, total_height_mm: 312.0, glass_dia_mm: 150.0, glass_thk_mm: 20.0, bolt_spec: "M16", bolt_hole_mm: 18.0, bolt_count: 8, unit_weight_kg: 14.2 },
+    SightGlassSpec { standard: "NB/T 47017-2011", dn_mm: 150.0, rating: "PN0.6", od_mm: 250.0, bolt_circle_mm: 210.0, pipe_od_mm: 185.0, total_height_mm: 312.0, glass_dia_mm: 175.0, glass_thk_mm: 22.0, bolt_spec: "M16", bolt_hole_mm: 18.0, bolt_count: 8, unit_weight_kg: 18.6 },
+    SightGlassSpec { standard: "NB/T 47017-2011", dn_mm: 200.0, rating: "PN0.6", od_mm: 315.0, bolt_circle_mm: 270.0, pipe_od_mm: 240.0, total_height_mm: 363.0, glass_dia_mm: 225.0, glass_thk_mm: 25.0, bolt_spec: "M20", bolt_hole_mm: 22.0, bolt_count: 8, unit_weight_kg: 31.5 },
+    // ── NB/T 47017-2011 压力容器视镜（PN1.0）──
+    SightGlassSpec { standard: "NB/T 47017-2011", dn_mm: 50.0, rating: "PN1.0", od_mm: 115.0, bolt_circle_mm: 85.0, pipe_od_mm: 80.0, total_height_mm: 175.0, glass_dia_mm: 65.0, glass_thk_mm: 12.0, bolt_spec: "M12", bolt_hole_mm: 14.0, bolt_count: 4, unit_weight_kg: 3.3 },
+    SightGlassSpec { standard: "NB/T 47017-2011", dn_mm: 80.0, rating: "PN1.0", od_mm: 165.0, bolt_circle_mm: 125.0, pipe_od_mm: 110.0, total_height_mm: 203.0, glass_dia_mm: 100.0, glass_thk_mm: 15.0, bolt_spec: "M16", bolt_hole_mm: 18.0, bolt_count: 4, unit_weight_kg: 6.6 },
+    SightGlassSpec { standard: "NB/T 47017-2011", dn_mm: 100.0, rating: "PN1.0", od_mm: 200.0, bolt_circle_mm: 160.0, pipe_od_mm: 135.0, total_height_mm: 259.0, glass_dia_mm: 125.0, glass_thk_mm: 20.0, bolt_spec: "M16", bolt_hole_mm: 18.0, bolt_count: 8, unit_weight_kg: 11.2 },
+    SightGlassSpec { standard: "NB/T 47017-2011", dn_mm: 125.0, rating: "PN1.0", od_mm: 220.0, bolt_circle_mm: 180.0, pipe_od_mm: 160.0, total_height_mm: 312.0, glass_dia_mm: 150.0, glass_thk_mm: 22.0, bolt_spec: "M16", bolt_hole_mm: 18.0, bolt_count: 8, unit_weight_kg: 15.5 },
+    SightGlassSpec { standard: "NB/T 47017-2011", dn_mm: 150.0, rating: "PN1.0", od_mm: 250.0, bolt_circle_mm: 210.0, pipe_od_mm: 185.0, total_height_mm: 312.0, glass_dia_mm: 175.0, glass_thk_mm: 25.0, bolt_spec: "M16", bolt_hole_mm: 18.0, bolt_count: 8, unit_weight_kg: 20.4 },
+    SightGlassSpec { standard: "NB/T 47017-2011", dn_mm: 200.0, rating: "PN1.0", od_mm: 315.0, bolt_circle_mm: 270.0, pipe_od_mm: 240.0, total_height_mm: 378.0, glass_dia_mm: 225.0, glass_thk_mm: 30.0, bolt_spec: "M20", bolt_hole_mm: 22.0, bolt_count: 8, unit_weight_kg: 36.8 },
+    // ── NB/T 47017-2011 压力容器视镜（PN1.6）──
+    SightGlassSpec { standard: "NB/T 47017-2011", dn_mm: 50.0, rating: "PN1.6", od_mm: 125.0, bolt_circle_mm: 95.0, pipe_od_mm: 80.0, total_height_mm: 182.0, glass_dia_mm: 65.0, glass_thk_mm: 15.0, bolt_spec: "M12", bolt_hole_mm: 14.0, bolt_count: 4, unit_weight_kg: 3.9 },
+    SightGlassSpec { standard: "NB/T 47017-2011", dn_mm: 80.0, rating: "PN1.6", od_mm: 175.0, bolt_circle_mm: 135.0, pipe_od_mm: 110.0, total_height_mm: 210.0, glass_dia_mm: 100.0, glass_thk_mm: 18.0, bolt_spec: "M16", bolt_hole_mm: 18.0, bolt_count: 8, unit_weight_kg: 7.8 },
+    SightGlassSpec { standard: "NB/T 47017-2011", dn_mm: 100.0, rating: "PN1.6", od_mm: 210.0, bolt_circle_mm: 170.0, pipe_od_mm: 135.0, total_height_mm: 268.0, glass_dia_mm: 125.0, glass_thk_mm: 22.0, bolt_spec: "M16", bolt_hole_mm: 18.0, bolt_count: 8, unit_weight_kg: 13.4 },
+    SightGlassSpec { standard: "NB/T 47017-2011", dn_mm: 125.0, rating: "PN1.6", od_mm: 240.0, bolt_circle_mm: 195.0, pipe_od_mm: 160.0, total_height_mm: 322.0, glass_dia_mm: 150.0, glass_thk_mm: 25.0, bolt_spec: "M20", bolt_hole_mm: 22.0, bolt_count: 8, unit_weight_kg: 19.2 },
+    SightGlassSpec { standard: "NB/T 47017-2011", dn_mm: 150.0, rating: "PN1.6", od_mm: 270.0, bolt_circle_mm: 225.0, pipe_od_mm: 185.0, total_height_mm: 326.0, glass_dia_mm: 175.0, glass_thk_mm: 30.0, bolt_spec: "M20", bolt_hole_mm: 22.0, bolt_count: 8, unit_weight_kg: 25.8 },
+    // ── NB/T 47017-2011 压力容器视镜（PN2.5）──
+    SightGlassSpec { standard: "NB/T 47017-2011", dn_mm: 50.0, rating: "PN2.5", od_mm: 135.0, bolt_circle_mm: 100.0, pipe_od_mm: 80.0, total_height_mm: 188.0, glass_dia_mm: 65.0, glass_thk_mm: 18.0, bolt_spec: "M16", bolt_hole_mm: 18.0, bolt_count: 4, unit_weight_kg: 4.8 },
+    SightGlassSpec { standard: "NB/T 47017-2011", dn_mm: 80.0, rating: "PN2.5", od_mm: 185.0, bolt_circle_mm: 145.0, pipe_od_mm: 110.0, total_height_mm: 218.0, glass_dia_mm: 100.0, glass_thk_mm: 22.0, bolt_spec: "M16", bolt_hole_mm: 18.0, bolt_count: 8, unit_weight_kg: 9.6 },
+    SightGlassSpec { standard: "NB/T 47017-2011", dn_mm: 100.0, rating: "PN2.5", od_mm: 225.0, bolt_circle_mm: 180.0, pipe_od_mm: 135.0, total_height_mm: 278.0, glass_dia_mm: 125.0, glass_thk_mm: 25.0, bolt_spec: "M20", bolt_hole_mm: 22.0, bolt_count: 8, unit_weight_kg: 16.5 },
+    SightGlassSpec { standard: "NB/T 47017-2011", dn_mm: 125.0, rating: "PN2.5", od_mm: 260.0, bolt_circle_mm: 210.0, pipe_od_mm: 160.0, total_height_mm: 334.0, glass_dia_mm: 150.0, glass_thk_mm: 30.0, bolt_spec: "M20", bolt_hole_mm: 22.0, bolt_count: 8, unit_weight_kg: 24.0 },
+];
+
+/// 按标准号（`NB/T 47017`）、DN 与压力等级查询视镜完整尺寸与单重。
+pub fn find_sight_glass_spec(_standard: &str, dn_mm: f64, rating: &str) -> Option<SightGlassSpec> {
+    let rat_norm = rating.trim().to_ascii_uppercase().replace(' ', "");
+    let rat_nb = match rat_norm.as_str() {
+        "PN6" | "0.6" => "PN0.6",
+        "PN10" | "1.0" => "PN1.0",
+        "PN16" | "1.6" => "PN1.6",
+        "PN25" | "2.5" => "PN2.5",
+        "" => "PN0.6",
+        other => other,
+    };
+    SIGHT_GLASS_SPECS
+        .iter()
+        .find(|r| r.rating == rat_nb && (r.dn_mm - dn_mm).abs() < 1e-6)
+        .copied()
 }
 

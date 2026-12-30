@@ -1,0 +1,167 @@
+{
+  "name": "pv-wizard-horizontal-tank",
+  "effect": "edit",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "vessel_preset": {
+        "type": "string",
+        "title": "设备样板",
+        "default": "horizontal_tank",
+        "x-solidcraft-section": "工艺参数",
+        "oneOf": [
+          {
+            "const": "horizontal_tank",
+            "title": "卧式双鞍座储罐",
+            "x-solidcraft-image": "images/wiz-horiz.png"
+          },
+          {
+            "const": "vertical_vessel",
+            "title": "立式缓冲罐（裙座）",
+            "x-solidcraft-image": "images/wiz-vert.png"
+          },
+          {
+            "const": "packed_tower",
+            "title": "填料塔器（裙座+平台梯子）",
+            "x-solidcraft-image": "images/wiz-tower.png"
+          },
+          {
+            "const": "bem_heat_exchanger",
+            "title": "BEM 固定管板换热器",
+            "x-solidcraft-image": "images/wiz-hx.png"
+          }
+        ]
+      },
+      "vessel_tag": {
+        "type": "string",
+        "title": "设备位号",
+        "default": "V-101"
+      },
+      "vessel_name": {
+        "type": "string",
+        "title": "设备名称",
+        "default": "卧式储罐"
+      },
+      "design_pressure_mpa": {
+        "type": "number",
+        "title": "设计压力 p (MPa)",
+        "default": 1.6
+      },
+      "design_temp_c": {
+        "type": "number",
+        "title": "设计温度 (°C)",
+        "default": 100
+      },
+      "medium_group": {
+        "type": "string",
+        "title": "TSG 21-2016 介质分组",
+        "default": "second",
+        "oneOf": [
+          {
+            "const": "first",
+            "title": "第一组介质（图 A-1）"
+          },
+          {
+            "const": "second",
+            "title": "第二组介质（图 A-2）"
+          }
+        ]
+      },
+      "diameter_mm": {
+        "type": "number",
+        "title": "筒体内径 Di (mm)",
+        "default": 2400,
+        "x-solidcraft-section": "主体尺寸"
+      },
+      "shell_length_mm": {
+        "type": "number",
+        "title": "筒节长度 L (mm)",
+        "default": 4000
+      },
+      "nominal_thickness_mm": {
+        "type": "number",
+        "title": "主体名义壁厚 δn (mm)",
+        "default": 14
+      },
+      "head_type": {
+        "type": "string",
+        "title": "封头型式",
+        "default": "EHA",
+        "oneOf": [
+          {
+            "const": "EHA",
+            "title": "EHA 2:1 标准椭圆封头",
+            "x-solidcraft-image": "images/head-eha.png"
+          },
+          {
+            "const": "THA",
+            "title": "THA 标准碟形封头",
+            "x-solidcraft-image": "images/head-tha.png"
+          },
+          {
+            "const": "EHS",
+            "title": "EHS 半球形封头",
+            "x-solidcraft-image": "images/head-ehs.png"
+          }
+        ]
+      },
+      "material": {
+        "$ref": "#/$defs/material_default_q345r"
+      },
+      "saddle_type": {
+        "type": "string",
+        "title": "鞍座型式 (NB/T 47065.1-2018)",
+        "default": "BI",
+        "oneOf": [
+          {
+            "const": "A",
+            "title": "A 型轻型鞍座",
+            "x-solidcraft-image": "images/saddle-a.png"
+          },
+          {
+            "const": "BI",
+            "title": "BI 型 120° 重型鞍座",
+            "x-solidcraft-image": "images/saddle-bi.png"
+          },
+          {
+            "const": "BII",
+            "title": "BII 型 150° 加强鞍座",
+            "x-solidcraft-image": "images/saddle-bii.png"
+          }
+        ],
+        "x-solidcraft-section": "支座与管口"
+      },
+      "saddle_a_mm": {
+        "type": "number",
+        "title": "鞍座距切线 A (mm)",
+        "description": "留空按 min(0.2·L, 0.5·Ri) 自动取值"
+      },
+      "saddle_material": {
+        "type": "string",
+        "title": "鞍座材质",
+        "enum": [
+          "Q235B",
+          "Q345R",
+          "S30408"
+        ],
+        "default": "Q235B"
+      },
+      "with_standard_nozzles": {
+        "type": "boolean",
+        "title": "附带标准管口包 (N1/N2/N3/M1)",
+        "default": true
+      },
+      "with_bolt_holes": {
+        "type": "boolean",
+        "title": "生成法兰标准螺栓孔",
+        "default": true
+      }
+    },
+    "x-solidcraft-icon": "icons/pv-wizard.svg",
+    "x-solidcraft-field-order": "declared",
+    "title": "整机样板向导",
+    "x-solidcraft-sections": "collapsible",
+    "x-solidcraft-submit-label": "一键生成整机模型"
+  },
+  "job": true
+}

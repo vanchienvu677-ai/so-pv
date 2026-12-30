@@ -1,0 +1,187 @@
+{
+  "name": "pv-export",
+  "effect": "read",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "kind": {
+        "type": "string",
+        "default": "bom",
+        "title": "导出内容",
+        "oneOf": [
+          {
+            "const": "bom",
+            "title": "BOM 设备明细表（含净下料与紧固件）"
+          },
+          {
+            "const": "nozzle_table",
+            "title": "管口清册与展开弧长表"
+          },
+          {
+            "const": "drawing_sheet",
+            "title": "2D 工程图三表合一（特性表+管口表+BOM）"
+          },
+          {
+            "const": "quote",
+            "title": "报价估算单（材料+外购件+制作费+管理/利润/税）"
+          },
+          {
+            "const": "labels",
+            "title": "零件标签（CSV + A4 可打印 HTML）"
+          },
+          {
+            "const": "print_pack",
+            "title": "A4 打印报告（特性表+BOM+管口+报价+标签）"
+          }
+        ],
+        "x-solidcraft-section": "导出范围"
+      },
+      "include_fasteners": {
+        "type": "boolean",
+        "title": "自动派生管口配对垫片与紧固件",
+        "default": true,
+        "x-solidcraft-section": "导出范围"
+      },
+      "include_nozzle_table": {
+        "type": "boolean",
+        "title": "打印包包含管口表",
+        "default": true,
+        "x-solidcraft-visible-when": {
+          "field": "kind",
+          "eq": "print_pack"
+        },
+        "x-solidcraft-section": "打印包内容"
+      },
+      "include_quote": {
+        "type": "boolean",
+        "title": "打印包包含报价估算",
+        "default": true,
+        "x-solidcraft-visible-when": {
+          "field": "kind",
+          "eq": "print_pack"
+        },
+        "x-solidcraft-section": "打印包内容"
+      },
+      "include_labels": {
+        "type": "boolean",
+        "title": "打印包包含零件标签页",
+        "default": true,
+        "x-solidcraft-visible-when": {
+          "field": "kind",
+          "eq": "print_pack"
+        },
+        "x-solidcraft-section": "打印包内容"
+      },
+      "material_price_per_kg": {
+        "type": "number",
+        "title": "主材单价（元/kg）",
+        "description": "筒体、封头、接管、支座等按重量计取的材料单价",
+        "default": 6.0,
+        "minimum": 0,
+        "x-solidcraft-visible-when": {
+          "field": "kind",
+          "in": [
+            "quote",
+            "print_pack"
+          ]
+        },
+        "x-solidcraft-section": "报价参数"
+      },
+      "purchased_price_per_kg": {
+        "type": "number",
+        "title": "外购件单价（元/kg）",
+        "description": "法兰、垫片、紧固件、外购传动件按重量计取的单价",
+        "default": 18.0,
+        "minimum": 0,
+        "x-solidcraft-visible-when": {
+          "field": "kind",
+          "in": [
+            "quote",
+            "print_pack"
+          ]
+        },
+        "x-solidcraft-section": "报价参数"
+      },
+      "fabrication_per_kg": {
+        "type": "number",
+        "title": "制作费（元/kg）",
+        "description": "非外购件按重量计取的制作/组焊费用",
+        "default": 4.0,
+        "minimum": 0,
+        "x-solidcraft-visible-when": {
+          "field": "kind",
+          "in": [
+            "quote",
+            "print_pack"
+          ]
+        },
+        "x-solidcraft-section": "报价参数"
+      },
+      "freight_yuan": {
+        "type": "number",
+        "title": "运费（元）",
+        "default": 0.0,
+        "minimum": 0,
+        "x-solidcraft-visible-when": {
+          "field": "kind",
+          "in": [
+            "quote",
+            "print_pack"
+          ]
+        },
+        "x-solidcraft-section": "报价参数"
+      },
+      "management_pct": {
+        "type": "number",
+        "title": "管理费率（%）",
+        "default": 10.0,
+        "minimum": 0,
+        "maximum": 100,
+        "x-solidcraft-visible-when": {
+          "field": "kind",
+          "in": [
+            "quote",
+            "print_pack"
+          ]
+        },
+        "x-solidcraft-section": "报价参数"
+      },
+      "profit_pct": {
+        "type": "number",
+        "title": "利润率（%）",
+        "default": 12.0,
+        "minimum": 0,
+        "maximum": 100,
+        "x-solidcraft-visible-when": {
+          "field": "kind",
+          "in": [
+            "quote",
+            "print_pack"
+          ]
+        },
+        "x-solidcraft-section": "报价参数"
+      },
+      "tax_pct": {
+        "type": "number",
+        "title": "税率（%）",
+        "default": 13.0,
+        "minimum": 0,
+        "maximum": 100,
+        "x-solidcraft-visible-when": {
+          "field": "kind",
+          "in": [
+            "quote",
+            "print_pack"
+          ]
+        },
+        "x-solidcraft-section": "报价参数"
+      }
+    },
+    "x-solidcraft-icon": "icons/pv-export.svg",
+    "title": "导出清册/报价/打印包",
+    "x-solidcraft-preview": false,
+    "x-solidcraft-submit-label": "生成报告",
+    "x-solidcraft-field-order": "declared",
+    "x-solidcraft-sections": "collapsible"
+  }
+}

@@ -1,0 +1,105 @@
+{
+  "name": "insert-cone",
+  "effect": "edit",
+  "input_schema": {
+    "type": "object",
+    "required": [
+      "large_diameter_mm",
+      "small_diameter_mm",
+      "nominal_thickness_mm"
+    ],
+    "properties": {
+      "diameter_basis": {
+        "$ref": "#/$defs/diameter_basis"
+      },
+      "large_diameter_mm": {
+        "type": "number",
+        "title": "大端直径 (mm)",
+        "default": 2500
+      },
+      "small_diameter_mm": {
+        "type": "number",
+        "title": "小端直径 (mm)",
+        "default": 1500
+      },
+      "nominal_thickness_mm": {
+        "type": "number",
+        "title": "名义壁厚 δn (mm)",
+        "default": 14
+      },
+      "half_apex_angle_deg": {
+        "type": "number",
+        "title": "锥体半顶角 α (°)",
+        "description": "常用 30°；若填写总长则按总长反算",
+        "default": 30
+      },
+      "length_mm": {
+        "type": "number",
+        "title": "总长 (mm)",
+        "description": "留空按半顶角自动计算"
+      },
+      "straight_flange_large_mm": {
+        "type": "number",
+        "title": "大端直边 (mm)",
+        "default": 40
+      },
+      "straight_flange_small_mm": {
+        "type": "number",
+        "title": "小端直边 (mm)",
+        "default": 25
+      },
+      "cone_type": {
+        "type": "string",
+        "title": "锥壳型式",
+        "default": "CHB",
+        "oneOf": [
+          {
+            "const": "CHA",
+            "title": "CHA 无折边锥壳",
+            "x-solidcraft-image": "images/cone-cha.png"
+          },
+          {
+            "const": "CHB",
+            "title": "CHB 单折边锥壳",
+            "x-solidcraft-image": "images/cone-chb.png"
+          },
+          {
+            "const": "CHC",
+            "title": "CHC 双折边锥壳",
+            "x-solidcraft-image": "images/cone-chc.png"
+          }
+        ]
+      },
+      "knuckle_radius_large_mm": {
+        "type": "number",
+        "title": "大端折边半径 rL (mm · GB/T 25198-2023)",
+        "description": "填 >0 生成平滑折边锥壳，半顶角 > 30° 推荐设置",
+        "default": 0
+      },
+      "knuckle_radius_small_mm": {
+        "type": "number",
+        "title": "小端折边半径 rS (mm · GB/T 25198-2023)",
+        "description": "填 >0 生成小端折边过渡圆弧",
+        "default": 0
+      },
+      "direction": {
+        "$ref": "#/$defs/direction"
+      },
+      "material": {
+        "$ref": "#/$defs/material_default_q345r"
+      },
+      "if_revision": {
+        "$ref": "#/$defs/if_revision"
+      },
+      "edit_id": {
+        "$ref": "#/$defs/edit_id"
+      }
+    },
+    "x-solidcraft-icon": "icons/insert-cone.svg",
+    "x-solidcraft-field-order": "declared",
+    "title": "锥段/锥封头",
+    "x-solidcraft-sections": "collapsible",
+    "x-solidcraft-submit-label": "生成 / 更新锥段"
+  },
+  "dialog_hook": true
+}

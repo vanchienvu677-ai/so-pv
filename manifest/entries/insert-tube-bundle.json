@@ -1,0 +1,212 @@
+{
+  "name": "insert-tube-bundle",
+  "effect": "edit",
+  "input_schema": {
+    "type": "object",
+    "required": [
+      "parent_id"
+    ],
+    "properties": {
+      "target_body": {
+        "$ref": "#/$defs/target_body"
+      },
+      "parent_id": {
+        "type": "string",
+        "title": "父壳程筒节 ID",
+        "x-solidcraft-section": "布管与换热管参数",
+        "x-solidcraft-choices": "hook"
+      },
+      "tube_od_mm": {
+        "type": "number",
+        "title": "换热管外径 (mm)",
+        "enum": [
+          10,
+          12,
+          14,
+          16,
+          19,
+          20,
+          22,
+          25,
+          30,
+          32,
+          35,
+          38,
+          45,
+          50,
+          55,
+          57
+        ],
+        "default": 25
+      },
+      "tube_wall_mm": {
+        "type": "number",
+        "title": "换热管壁厚 (mm)",
+        "default": 2.5
+      },
+      "tube_pitch_mm": {
+        "type": "number",
+        "title": "换热管中心距 (mm)",
+        "description": "留空按 GB/T 151-2026 最小中心距自动取值"
+      },
+      "layout_pattern": {
+        "type": "string",
+        "title": "布管排列方式",
+        "default": "triangular",
+        "oneOf": [
+          {
+            "const": "triangular",
+            "title": "正三角形排列 (30° · 高布管密度)",
+            "x-solidcraft-image": "images/tube-tri.png"
+          },
+          {
+            "const": "square",
+            "title": "正方形排列 (90° · 便于机械清洗)",
+            "x-solidcraft-image": "images/tube-sq.png"
+          }
+        ]
+      },
+      "tube_passes": {
+        "type": "integer",
+        "title": "管程数",
+        "enum": [
+          1,
+          2,
+          4
+        ],
+        "default": 2
+      },
+      "tubesheet_style": {
+        "type": "string",
+        "title": "管板型式（GB/T 151-2026 附录 L）",
+        "default": "non_flanged",
+        "x-solidcraft-section": "管板、折流板与公差",
+        "oneOf": [
+          {
+            "const": "non_flanged",
+            "title": "不兼作法兰型（图 L-2 · 贴合壳体内壁）",
+            "x-solidcraft-image": "images/ts-plain.png"
+          },
+          {
+            "const": "flanged",
+            "title": "延长部分兼作法兰型（图 L-1 · 配设备法兰螺栓孔）",
+            "x-solidcraft-image": "images/ts-extended.png"
+          }
+        ]
+      },
+      "flange_pn_mpa": {
+        "type": "number",
+        "title": "兼作法兰公称压力 PN (MPa)",
+        "enum": [
+          0.6,
+          1.0,
+          1.6,
+          2.5,
+          4.0
+        ],
+        "default": 1.6,
+        "description": "按 NB/T 47022/47021 查取管板外延法兰外径与螺栓孔"
+      },
+      "tubesheet_thickness_mm": {
+        "type": "number",
+        "title": "管板厚度 (mm)",
+        "description": "留空按壳径 3.5%（24~120 mm）估算"
+      },
+      "tube_projection_mm": {
+        "type": "number",
+        "title": "管头伸出长度 (mm)",
+        "description": "GB/T 151-2026 表 7-27：留空自动取 3/4/5 mm，平齐焊填 0（上限 5 mm）",
+        "minimum": 0,
+        "maximum": 5
+      },
+      "baffle_count": {
+        "type": "integer",
+        "title": "折流板数量",
+        "description": "留空按推荐跨距自动排布"
+      },
+      "baffle_thickness_mm": {
+        "type": "number",
+        "title": "折流板厚度 (mm)",
+        "description": "留空按 GB/T 151-2026 6×6 最小厚度矩阵自动取值"
+      },
+      "baffle_cut_pct": {
+        "type": "number",
+        "title": "折流板圆缺切口率 (%)",
+        "default": 25
+      },
+      "grade": {
+        "type": "string",
+        "title": "管孔制造级别 (GB/T 151-2026)",
+        "default": "I",
+        "oneOf": [
+          {
+            "const": "I",
+            "title": "I 级（较高精度管孔公差）"
+          },
+          {
+            "const": "II",
+            "title": "II 级（常规精度管孔公差）"
+          }
+        ]
+      },
+      "max_rendered_tubes": {
+        "type": "integer",
+        "title": "3D 实体渲染管数（0=全部）",
+        "description": "BOM 与换热面积按真实满布根数计算；默认 0 表示按真实满布根数全量生成 3D 管孔与换热管，如需大直径快速抽样可手动填入正整数。",
+        "default": 0,
+        "x-solidcraft-section": "渲染与材质"
+      },
+      "material": {
+        "$ref": "#/$defs/material_default_s30408_title_"
+      },
+      "if_revision": {
+        "$ref": "#/$defs/if_revision"
+      },
+      "edit_id": {
+        "$ref": "#/$defs/edit_id"
+      },
+      "stage": {
+        "type": "string",
+        "title": "建模阶段",
+        "default": "full",
+        "oneOf": [
+          {
+            "const": "full",
+            "title": "一次完成（小管束）"
+          },
+          {
+            "const": "plates",
+            "title": "首步：只做管板/折流板/拉杆"
+          },
+          {
+            "const": "tubes",
+            "title": "分步：追加一段换热管与管孔"
+          }
+        ]
+      },
+      "bundle_name": {
+        "type": "string",
+        "title": "首步返回的管束组件名",
+        "description": "stage=tubes 时必填，原样使用首步返回的 bundle_name"
+      },
+      "chunk_start": {
+        "type": "integer",
+        "title": "追加起始管号",
+        "description": "stage=tubes 时使用，0 起；每次从 next_start 继续"
+      },
+      "chunk_count": {
+        "type": "integer",
+        "title": "每步追加根数",
+        "default": 400,
+        "description": "建议 300~500，保证单步低于宿主 30 s 限制"
+      }
+    },
+    "x-solidcraft-icon": "icons/insert-tube-bundle.svg",
+    "x-solidcraft-field-order": "declared",
+    "title": "换热器管束",
+    "x-solidcraft-sections": "collapsible",
+    "x-solidcraft-submit-label": "生成 / 更新换热管束"
+  },
+  "dialog_hook": true,
+  "job": true
+}

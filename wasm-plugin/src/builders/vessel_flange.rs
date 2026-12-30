@@ -428,6 +428,17 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     params.insert("bolt_circle_mm".into(), json!(dims.bolt_circle_mm));
     params.insert("bolt_hole_mm".into(), json!(dims.bolt_hole_mm));
     params.insert("bolt_count".into(), json!(dims.bolt_count));
+    let bolt_count_note = if std_name.to_ascii_uppercase().contains("47023")
+        && (pn_mpa - 2.5).abs() < 0.06
+        && (dn - 2200.0).abs() < 0.5
+    {
+        Some(catalog::BOLT_COUNT_NOTE_47023_PN25_DN2200)
+    } else {
+        None
+    };
+    if let Some(note) = bolt_count_note {
+        params.insert("bolt_count_note".into(), json!(note));
+    }
     if !dims.bolt_spec.is_empty() {
         params.insert("bolt_spec".into(), json!(dims.bolt_spec));
     }
@@ -470,7 +481,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     });
 
     let (revision, _) = store::commit_or_preview(&mut doc)?;
-    Ok(json!({
+    let mut out = json!({
         "ok": true,
         "preview": preview,
         "kind": "vessel_flange",
@@ -484,5 +495,9 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         "body": body,
         "x_mm": x_abs,
         "data_revision": revision,
-    }))
+    });
+    if let Some(note) = bolt_count_note {
+        out["bolt_count_note"] = json!(note);
+    }
+    Ok(out)
 }

@@ -1,0 +1,33 @@
+{
+  "name": "pv-check-interference",
+  "effect": "read",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "min_nozzle_clearance_mm": {
+        "type": "number",
+        "title": "管口间最小净距阈值 (mm)",
+        "default": 50
+      },
+      "min_weld_clearance_mm": {
+        "type": "number",
+        "title": "管口距焊缝筛查阈值 (mm)",
+        "description": "留空按 max(3δn, 100 mm) 取值"
+      },
+      "min_saddle_clearance_mm": {
+        "type": "number",
+        "title": "管口距鞍座垫板最小净距 (mm)",
+        "default": 50
+      },
+      "insulation_thickness_mm": {
+        "type": "number",
+        "title": "保温层厚度覆写 (mm)",
+        "description": "留空取技术特性表已存保温层厚度"
+      }
+    },
+    "x-solidcraft-icon": "icons/pv-interference.svg",
+    "title": "干涉与规范校核",
+    "x-solidcraft-preview": false,
+    "x-solidcraft-submit-label": "执行干涉与规范校核"
+  }
+}

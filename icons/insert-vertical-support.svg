@@ -1,1 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M 23 8 L 41 8 A 3 3 0 0 1 44 11 L 44 37 A 3 3 0 0 1 41 40 L 23 40 A 3 3 0 0 1 20 37 L 20 11 A 3 3 0 0 1 23 8 Z"/><path d="M 20 28 L 10 28 L 10 40 L 20 40 M 44 28 L 54 28 L 54 40 L 44 40 M 14 40 L 14 54 M 50 40 L 50 54 M 8 54 L 56 54"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M 18 8 L 46 8 L 46 26 C 46 34 40 39 32 39 C 24 39 18 34 18 26 Z" fill="none" stroke="currentColor" stroke-width="2.4" />
+  <path d="M 18 26 L 46 26" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="3 2" />
+  <path d="M 18 28 L 13 51 L 51 51 L 46 28 C 46 34 40 39 32 39 C 24 39 18 34 18 28 Z" fill="none" stroke="currentColor" stroke-width="2.4" />
+  <path d="M 31 42 L 33 42 C 35.21 42 37 43.79 37 46 L 37 47 C 37 49.21 35.21 51 33 51 L 31 51 C 28.79 51 27 49.21 27 47 L 27 46 C 27 43.79 28.79 42 31 42 Z" fill="none" stroke="currentColor" stroke-width="1.8" />
+  <path d="M 18 16 L 10 16 L 10 24 L 18 28 Z" fill="none" stroke="currentColor" stroke-width="2" />
+  <path d="M 46 16 L 54 16 L 54 24 L 46 28 Z" fill="none" stroke="currentColor" stroke-width="2" />
+  <path d="M 9.5 51 L 54.5 51 C 55.33 51 56 51.67 56 52.5 L 56 55 C 56 55.83 55.33 56.5 54.5 56.5 L 9.5 56.5 C 8.67 56.5 8 55.83 8 55 L 8 52.5 C 8 51.67 8.67 51 9.5 51 Z" fill="none" stroke="currentColor" stroke-width="2.4" />
+</svg>

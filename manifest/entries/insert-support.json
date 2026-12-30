@@ -1,0 +1,196 @@
+{
+  "name": "insert-support",
+  "effect": "edit",
+  "input_schema": {
+    "type": "object",
+    "required": [
+      "parent_id",
+      "a_mm"
+    ],
+    "properties": {
+      "target_body": {
+        "$ref": "#/$defs/target_body_x_solidcraft_section_"
+      },
+      "parent_id": {
+        "type": "string",
+        "title": "父筒节 ID",
+        "x-solidcraft-choices": "hook"
+      },
+      "saddle_type": {
+        "type": "string",
+        "title": "支座型式",
+        "description": "按 NB/T 47065.1-2018 选型（A 轻型 / BI·BII 带垫板重型 / BIII·BIV 无垫板重型 / BV 弯制）",
+        "oneOf": [
+          {
+            "const": "A",
+            "title": "A 型（轻型 120° 带垫板）",
+            "x-solidcraft-image": "images/saddle-a.png"
+          },
+          {
+            "const": "BI",
+            "title": "BI 型（重型 120° 带垫板）",
+            "x-solidcraft-image": "images/saddle-bi.png"
+          },
+          {
+            "const": "BII",
+            "title": "BII 型（重型 150° 带垫板）",
+            "x-solidcraft-image": "images/saddle-bii.png"
+          },
+          {
+            "const": "BIII",
+            "title": "BIII 型（重型 120° 无垫板）",
+            "x-solidcraft-image": "images/saddle-bi.png"
+          },
+          {
+            "const": "BIV",
+            "title": "BIV 型（重型 150° 无垫板）",
+            "x-solidcraft-image": "images/saddle-bii.png"
+          },
+          {
+            "const": "BV",
+            "title": "BV 型（弯制 120° 无垫板）",
+            "x-solidcraft-image": "images/saddle-a.png"
+          }
+        ],
+        "default": "BI"
+      },
+      "pair_symmetric": {
+        "type": "boolean",
+        "title": "成对双鞍座（左固定 + 右滑动）",
+        "default": true
+      },
+      "end_kind": {
+        "type": "string",
+        "title": "端部型式",
+        "default": "fixed",
+        "oneOf": [
+          {
+            "const": "fixed",
+            "title": "固定端 (F)"
+          },
+          {
+            "const": "sliding",
+            "title": "滑动端 (S)"
+          }
+        ]
+      },
+      "ref_end": {
+        "type": "string",
+        "title": "轴向基准",
+        "default": "left_tl",
+        "oneOf": [
+          {
+            "const": "left_tl",
+            "title": "左切线 (left_tl)"
+          },
+          {
+            "const": "right_tl",
+            "title": "右切线 (right_tl)"
+          }
+        ]
+      },
+      "a_mm": {
+        "type": "number",
+        "title": "A：切线至支座中心线 (mm)",
+        "description": "需满足 A ≤ 0.2·L 且 A ≤ 0.5·Ri"
+      },
+      "wrap_angle_deg": {
+        "type": "number",
+        "title": "弧板包角 (°)",
+        "oneOf": [
+          {
+            "const": 120,
+            "title": "120° 包角",
+            "x-solidcraft-image": "images/wrap-120.png"
+          },
+          {
+            "const": 150,
+            "title": "150° 包角",
+            "x-solidcraft-image": "images/wrap-150.png"
+          }
+        ]
+      },
+      "material": {
+        "$ref": "#/$defs/material_default_q235b"
+      },
+      "use_standard_table": {
+        "type": "boolean",
+        "title": "按 NB/T 47065.1-2018 查表取值",
+        "default": true,
+        "x-solidcraft-section": "几何覆写"
+      },
+      "center_height_mm": {
+        "type": "number",
+        "title": "H：底板底面至筒体中心线 (mm)",
+        "description": "底板底面到筒体中心线；不是到底部切线",
+        "default": 1500,
+        "x-solidcraft-visible-when": {
+          "field": "use_standard_table",
+          "eq": false
+        }
+      },
+      "saddle_width_mm": {
+        "type": "number",
+        "title": "支座轴向宽度 (mm)",
+        "default": 300,
+        "x-solidcraft-visible-when": {
+          "field": "use_standard_table",
+          "eq": false
+        }
+      },
+      "web_thickness_mm": {
+        "type": "number",
+        "title": "腹板厚度 (mm)",
+        "default": 12,
+        "x-solidcraft-visible-when": {
+          "field": "use_standard_table",
+          "eq": false
+        }
+      },
+      "base_plate_thickness_mm": {
+        "type": "number",
+        "title": "底板厚度 (mm)",
+        "default": 20,
+        "x-solidcraft-visible-when": {
+          "field": "use_standard_table",
+          "eq": false
+        }
+      },
+      "base_width_mm": {
+        "type": "number",
+        "title": "底板宽度 (mm)",
+        "description": "横向（垂直于筒体轴）宽度，默认 2000",
+        "default": 2000,
+        "x-solidcraft-visible-when": {
+          "field": "use_standard_table",
+          "eq": false
+        }
+      },
+      "with_wear_plate": {
+        "type": "boolean",
+        "title": "带耐磨板"
+      },
+      "wear_plate_thickness_mm": {
+        "type": "number",
+        "title": "耐磨板厚度 (mm)",
+        "description": "留空取筒体名义壁厚 δn",
+        "x-solidcraft-visible-when": {
+          "field": "with_wear_plate",
+          "eq": true
+        }
+      },
+      "if_revision": {
+        "$ref": "#/$defs/if_revision"
+      },
+      "edit_id": {
+        "$ref": "#/$defs/edit_id"
+      }
+    },
+    "x-solidcraft-icon": "icons/insert-support.svg",
+    "x-solidcraft-field-order": "declared",
+    "title": "鞍式支座",
+    "x-solidcraft-sections": "collapsible",
+    "x-solidcraft-submit-label": "生成 / 更新鞍座"
+  },
+  "dialog_hook": true
+}

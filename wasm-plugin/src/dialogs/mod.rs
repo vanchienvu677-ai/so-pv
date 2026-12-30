@@ -15,15 +15,19 @@ use crate::schema::Document;
 use crate::store;
 use nozzle_flange::{patch_manhole, patch_nozzle, patch_repad, patch_vessel_flange};
 use serde_json::{json, Map, Value};
-use shell_head::{patch_cone, patch_delete, patch_head_common, patch_init, patch_tech_spec};
+use shell_head::{
+    patch_cone, patch_delete, patch_head_common, patch_init, patch_inspect, patch_shell,
+    patch_tech_spec,
+};
 use support_equip::{
-    patch_accessory, patch_coil, patch_internal, patch_stiffener, patch_support, patch_tube_bundle,
-    patch_vertical_support,
+    patch_accessory, patch_agitator, patch_coil, patch_internal, patch_stiffener, patch_support,
+    patch_tube_bundle, patch_vertical_support,
 };
 
 /// 纯函数分发器（便于无宿主单元测试）。
 pub fn patch_fields(entry: &str, values: &Value, doc: Option<&Document>) -> Value {
     let map = match entry {
+        "insert-shell" => patch_shell(values, doc),
         "insert-head" | "insert-dished-head" | "insert-spherical-head" => {
             patch_head_common(values, doc, false)
         }
@@ -40,9 +44,11 @@ pub fn patch_fields(entry: &str, values: &Value, doc: Option<&Document>) -> Valu
         "insert-internal" => patch_internal(values, doc),
         "insert-stiffener" => patch_stiffener(values, doc),
         "insert-coil" => patch_coil(values, doc),
+        "insert-agitator" => patch_agitator(values, doc),
         "pv-tech-spec" => patch_tech_spec(values, doc),
         "pv-init" => patch_init(values, doc),
         "pv-delete" => patch_delete(values, doc),
+        "pv-inspect" => patch_inspect(values, doc),
         _ => Map::new(),
     };
     Value::Object(map)
@@ -186,8 +192,24 @@ mod tests {
         assert_eq!(hh["dn"]["value"], json!(150.0));
         assert_eq!(hh["pressure_rating"]["choices"], json!(["PN6"]));
         assert_eq!(hh["pressure_rating"]["value"], json!("PN6"));
+        assert_eq!(hh["facing"]["visible"], json!(false));
         assert_eq!(hh["with_davit"]["visible"], json!(false));
         assert_eq!(hh["tag"]["value"], json!("H1"));
+
+        let mfm_mh = patch_fields(
+            "insert-manhole",
+            &json!({
+                "parent_id": "shell_1",
+                "standard": "HG/T 21518-2014",
+                "dn": 500,
+                "pressure_rating": "PN16",
+                "facing": "MFM"
+            }),
+            Some(&doc),
+        );
+        assert_eq!(mfm_mh["facing"]["visible"], json!(true));
+        assert!(mfm_mh["facing"]["hint"].as_str().unwrap().contains("-3.5"));
+        assert!(mfm_mh["projection_mm"]["hint"].as_str().unwrap().contains("MFM"));
 
         let vf_mh = patch_fields(
             "insert-manhole",
@@ -372,5 +394,214 @@ mod tests {
         // 4) parent_id 自动输出下拉 choices
         let nz = patch_fields("insert-nozzle", &json!({}), Some(&doc));
         assert_eq!(nz["parent_id"]["choices"], json!(["shell_1", "head_1"]));
+    }
+
+    #[test]
+    fn shell_edit_preview_and_nozzle_clearance_and_vertical_axial_ref() {
+        let mut doc = sample_doc();
+        doc.assembly_mut().attachments.push(Attachment {
+            id: "lining_1".into(),
+            kind: "lining".into(),
+            parent_id: Some("shell_1".into()),
+            component: Some("LINING_1".into()),
+            params: json!({ "cover_nozzles": true, "cover_heads": true })
+                .as_object()
+                .cloned()
+                .unwrap(),
+            extra: Map::new(),
+        });
+        doc.assembly_mut().attachments.push(Attachment {
+            id: "nozzle_2".into(),
+            kind: "nozzle_manhole".into(),
+            parent_id: Some("shell_1".into()),
+            component: Some("NOZZLE_N2_DN100".into()),
+            params: json!({
+                "tag": "N2",
+                "dn": 100.0,
+                "pipe_od_mm": 114.3,
+                "angle_deg": 0.0,
+                "axial_ref": "left_tl",
+                "axial_pos_mm": 1000.0,
+                "abs_x_mm": 1000.0
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: Map::new(),
+        });
+
+        // 1) insert-shell 编辑模式下修改内径/长度/壁厚应给出级联影响预览提示
+        let sh = patch_fields(
+            "insert-shell",
+            &json!({
+                "edit_id": "shell_1",
+                "diameter_mm": 1800.0,
+                "length_mm": 4500.0,
+                "nominal_thickness_mm": 16.0
+            }),
+            Some(&doc),
+        );
+        assert!(sh["diameter_mm"]["hint"]
+            .as_str()
+            .unwrap()
+            .contains("级联更新"));
+        assert!(sh["length_mm"]["hint"]
+            .as_str()
+            .unwrap()
+            .contains("联动重算"));
+        assert!(sh["nominal_thickness_mm"]["hint"]
+            .as_str()
+            .unwrap()
+            .contains("原位改壁厚"));
+
+        // 2) insert-nozzle 距环焊缝过近（50mm < max(3*12, 100)=100mm）应发出告警
+        let nz_close = patch_fields(
+            "insert-nozzle",
+            &json!({
+                "parent_id": "shell_1",
+                "dn": 100.0,
+                "angle_deg": 0.0,
+                "axial_ref": "left_tl",
+                "axial_pos_mm": 50.0
+            }),
+            Some(&doc),
+        );
+        assert!(nz_close["axial_pos_mm"]["hint"]
+            .as_str()
+            .unwrap()
+            .contains("环焊缝"));
+
+        // 3) 立式容器下 axial_ref 应给出下/上切线标高语义提示
+        doc.assembly_mut().orientation = "vertical".into();
+        let nz_vert = patch_fields(
+            "insert-nozzle",
+            &json!({ "parent_id": "shell_1", "dn": 100.0 }),
+            Some(&doc),
+        );
+        assert!(nz_vert["axial_ref"]["hint"]
+            .as_str()
+            .unwrap()
+            .contains("下切线"));
+    }
+
+    #[test]
+    fn patch_inspect_offers_target_row_choices_without_inline_row_patch() {
+        let doc = sample_doc();
+        let p = patch_fields("pv-inspect", &json!({}), Some(&doc));
+        assert!(p.get("row").is_none());
+        assert_eq!(
+            p["target_row"]["choices"],
+            json!(["ap_1", "shell_1", "head_1", "nozzle_1"])
+        );
+        assert_eq!(p["target_row"]["default"], json!("shell_1"));
+        assert!(p["target_row"]["hint"]
+            .as_str()
+            .unwrap()
+            .contains("shell_1"));
+
+        // 面板 select/press 事件携带 row（可为 null）时仍按有效行回显当前选中
+        let p_sel = patch_fields(
+            "pv-inspect",
+            &json!({
+                "panel": "vessel",
+                "event": "select",
+                "path": "/nozzles",
+                "row": "nozzle_1",
+                "value": null
+            }),
+            Some(&doc),
+        );
+        assert_eq!(p_sel["target_row"]["default"], json!("shell_1"));
+        assert!(p_sel["target_row"]["hint"]
+            .as_str()
+            .unwrap()
+            .contains("nozzle_1"));
+
+        let p_null = patch_fields(
+            "pv-inspect",
+            &json!({
+                "panel": "vessel",
+                "event": "press",
+                "path": "pv-inspect",
+                "row": null,
+                "value": null
+            }),
+            Some(&doc),
+        );
+        assert_eq!(p_null["target_row"]["default"], json!("shell_1"));
+    }
+
+    #[test]
+    fn patch_delete_prefers_panel_row_and_falls_back_when_invalid() {
+        let doc = sample_doc();
+        let p = patch_fields("pv-delete", &json!({ "row": "nozzle_1" }), Some(&doc));
+        assert_eq!(p["id"]["default"], json!("nozzle_1"));
+        assert_eq!(p["id"]["value"], json!("nozzle_1"));
+        assert!(p["id"]["hint"].as_str().unwrap().contains("附属件"));
+        assert_eq!(p["cascade_attachments"]["visible"], json!(false));
+
+        let p_invalid = patch_fields("pv-delete", &json!({ "row": "ghost_9" }), Some(&doc));
+        assert_eq!(p_invalid["id"]["default"], json!("nozzle_1"));
+    }
+
+    #[test]
+    fn manifest_schemas_support_host_hook_choices_and_panel_events() {
+        let raw = include_str!("../../../plugin.json");
+        let manifest: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let consts: Vec<&str> = manifest["$defs"]["pressure_rating"]["oneOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["const"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            consts,
+            vec![
+                "PN6",
+                "PN10",
+                "PN16",
+                "PN25",
+                "PN40",
+                "PN63",
+                "PN100",
+                "PN160",
+                "Class 150",
+                "Class 300",
+                "Class 600",
+                "Class 900",
+                "Class 1500",
+                "Class 2500"
+            ]
+        );
+
+        let entry = |name: &str| {
+            manifest["runtime"]["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["name"] == name)
+                .unwrap()
+                .clone()
+        };
+        let inspect = entry("pv-inspect");
+        assert_eq!(inspect["effect"], json!("edit"));
+        assert_eq!(inspect["dialog_hook"], json!(true));
+        let inspect_schema = &inspect["input_schema"];
+        assert_eq!(inspect_schema["additionalProperties"], json!(true));
+        let row_types: Vec<&str> = inspect_schema["properties"]["row"]["type"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t.as_str().unwrap())
+            .collect();
+        assert!(row_types.contains(&"string") && row_types.contains(&"null"));
+        assert_eq!(
+            inspect_schema["properties"]["target_row"]["x-solidcraft-choices"],
+            json!("hook")
+        );
+        for name in ["pv-init", "pv-tech-spec", "pv-delete"] {
+            let schema = &entry(name)["input_schema"];
+            assert_eq!(schema["additionalProperties"], json!(true), "{name}");
+        }
     }
 }

@@ -1,1 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M 8 18 L 56 18 M 8 46 L 56 46"/><path d="M 26 10 L 38 10 L 38 18 L 26 18 Z"/><path d="M 26 46 L 38 46 L 38 54 L 26 54 Z"/><path d="M 32 18 L 32 46" stroke-dasharray="4 4"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M 10 18 L 54 18 C 56.76 18 59 24.27 59 32 C 59 39.73 56.76 46 54 46 L 10 46 Z" fill="none" stroke="currentColor" stroke-width="2.4" />
+  <path d="M 15 32 C 15 39.73 12.76 46 10 46 C 7.24 46 5 39.73 5 32 C 5 24.27 7.24 18 10 18 C 12.76 18 15 24.27 15 32 Z" fill="none" stroke="currentColor" stroke-width="2.4" />
+  <path d="M 29 11 L 35 11 L 35 53 L 29 53 Z" fill="none" stroke="currentColor" stroke-width="2.2" />
+  <path d="M 24.5 8 L 39.5 8 C 40.33 8 41 8.67 41 9.5 L 41 12 C 41 12.83 40.33 13.5 39.5 13.5 L 24.5 13.5 C 23.67 13.5 23 12.83 23 12 L 23 9.5 C 23 8.67 23.67 8 24.5 8 Z" fill="none" stroke="currentColor" stroke-width="2.2" />
+  <path d="M 24.5 50.5 L 39.5 50.5 C 40.33 50.5 41 51.17 41 52 L 41 54.5 C 41 55.33 40.33 56 39.5 56 L 24.5 56 C 23.67 56 23 55.33 23 54.5 L 23 52 C 23 51.17 23.67 50.5 24.5 50.5 Z" fill="none" stroke="currentColor" stroke-width="2.2" />
+  <path d="M 35 13.5 C 39 20 39 44 35 50.5" fill="none" stroke="currentColor" stroke-width="2.2" />
+</svg>

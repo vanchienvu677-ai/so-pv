@@ -1,20 +1,12 @@
 {
-  "entry": "pv-adopt-confirm",
+  "entry": "pv-adopt",
+  "description": "确认收编手工建模的筒体、封头与管口进入容器装配清单",
   "design": "manual_modeled.sc",
   "params": {
-    "items": [
-      { "component": "筒体-1", "kind": "shell" },
-      {
-        "component": "end_cap",
-        "kind": "elliptical_head",
-        "params": { "material": "Q345R" }
-      },
-      {
-        "component": "N3",
-        "kind": "nozzle",
-        "params": { "pipe_thickness_mm": 6.0 }
-      }
-    ]
+    "action": "confirm",
+    "confirm_mode": "all",
+    "orientation": "horizontal",
+    "default_material": "Q345R"
   },
   "expect": {
     "reply": {

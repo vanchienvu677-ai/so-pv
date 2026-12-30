@@ -38,7 +38,7 @@ pub fn lookup(params: &Value) -> Result<Value, PluginError> {
             })?;
             let baffle_min = gb151_baffle_min_thickness_mm(shell_dn, span);
             let tie_rod = find_gb151_tie_rod(tube_od, shell_dn);
-            let hole_tol = find_gb151_tubesheet_hole_tolerance(tube_od, grade);
+            let hole_tol = find_gb151_tubesheet_hole_tolerance(tube_od, grade, span);
             Ok(json!({
                 "ok": true,
                 "kind": "hx_tube",
@@ -227,20 +227,54 @@ pub fn lookup(params: &Value) -> Result<Value, PluginError> {
         "pwht" => {
             let grade = lookup_text(params, "grade", "Q345R");
             let thk = num("thickness_mm", 34.0);
+            let design_temp_c = params.get("design_temp_c").and_then(|v| v.as_f64());
+            let stress_corrosion = params
+                .get("stress_corrosion")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let extreme_hazard = params
+                .get("extreme_hazard")
+                .and_then(|v| v.as_bool())
+                .unwrap_or_else(|| {
+                    params.get("toxicity_hazard").and_then(|v| v.as_str()) == Some("extreme")
+                });
+            let preheated_100c = params
+                .get("preheated_100c")
+                .or_else(|| params.get("preheat_100c"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let ctx = PwhtContext {
+                design_temp_c,
+                stress_corrosion,
+                extreme_hazard,
+                preheated_100c,
+            };
             let rule = gb150_pwht_rule(grade);
-            let required = gb150_pwht_required(grade, thk);
+            let required = gb150_pwht_required_with_context(grade, thk, ctx);
+            let threshold_mm = gb150_pwht_threshold_mm(grade, ctx);
             let conclusion = match required {
+                Some(true) if stress_corrosion => {
+                    "GB/T 150.4-2024 8.4.3 b) 设计文件注明有应力腐蚀，必须进行 PWHT"
+                }
+                Some(true) if extreme_hazard => {
+                    "GB/T 150.4-2024 8.4.3 c) 盛装毒性为极度危害介质的非合金钢/低合金钢制压力容器，必须进行 PWHT"
+                }
                 Some(true) => "必须进行焊后消除应力热处理 (PWHT)",
-                Some(false) => "按 GB/T 150.4-2024 表 4（非应力腐蚀/不预热口径）可免除 PWHT",
-                None => "未收录牌号，须按 GB/T 150.4-2024 表 4 原文人工核定",
+                Some(false) => "按 GB/T 150.4-2024 表 4 / 8.4.3 / 8.4.6（非应力腐蚀/不预热口径）可免除 PWHT",
+                None => "未收录牌号或缺少设计温度，须按 GB/T 150.4-2024 表 4 原文人工核定",
             };
             Ok(json!({
                 "ok": true,
                 "kind": "pwht",
-                "standard": "GB/T 150.4-2024 表 4",
+                "standard": "GB/T 150.4-2024 表 4 / 8.4.3 / 8.4.6",
                 "grade": grade,
                 "thickness_mm": thk,
+                "design_temp_c": design_temp_c,
+                "stress_corrosion": stress_corrosion,
+                "extreme_hazard": extreme_hazard,
+                "preheated_100c": preheated_100c,
                 "rule": rule,
+                "threshold_mm": threshold_mm,
                 "pwht_required": required,
                 "conclusion": conclusion,
             }))
@@ -351,9 +385,229 @@ pub fn lookup(params: &Value) -> Result<Value, PluginError> {
                 "unit_weight_kg": g.unit_weight_kg,
             }))
         }
+        "head" => {
+            let head_type = lookup_text(params, "head_type", "EHA");
+            let dn = num("dn", 2000.0);
+            let thk = num("thickness_mm", 12.0);
+            let h2_ov = params.get("h2_mm").and_then(|v| v.as_f64());
+            let grade = lookup_text(params, "grade", "Q345R");
+            let rho = params
+                .get("density_kg_m3")
+                .and_then(|v| v.as_f64())
+                .unwrap_or_else(|| density_kg_m3(grade));
+            let spec = head_standard_spec(head_type, dn, thk, h2_ov, rho).ok_or_else(|| {
+                crate::error::invalid(
+                    "head_type",
+                    format!("不支持的封头型式 {head_type}（支持 EHA / EHB / THA / SDH / HHA）或尺寸无效"),
+                )
+            })?;
+            Ok(json!({
+                "ok": true,
+                "kind": "head",
+                "record": spec,
+            }))
+        }
+        "repad" => {
+            let dn = num("dn", 150.0);
+            let thk = num("thickness_mm", 12.0);
+            let grade = lookup_text(params, "grade", "Q345R");
+            let rho = params
+                .get("density_kg_m3")
+                .and_then(|v| v.as_f64())
+                .unwrap_or_else(|| density_kg_m3(grade));
+            let spec = repad_standard_spec(dn, thk, rho).ok_or_else(|| {
+                crate::error::invalid(
+                    "dn",
+                    format!("未命中 NB/T 11025-2022 补强圈标准规格 DN{dn:.0}（支持 DN50~DN600 共 16 档）"),
+                )
+            })?;
+            Ok(json!({
+                "ok": true,
+                "kind": "repad",
+                "record": spec,
+            }))
+        }
+        "sight_glass" => {
+            let std = lookup_text(params, "standard", "NB/T 47017-2011");
+            let dn = num("dn", 100.0);
+            let rating = lookup_text(params, "rating", "PN1.0");
+            let spec = find_sight_glass_spec(std, dn, rating).ok_or_else(|| {
+                crate::error::invalid(
+                    "dn",
+                    format!("未命中视镜标准规格（{std} DN{dn:.0} {rating}）"),
+                )
+            })?;
+            Ok(json!({
+                "ok": true,
+                "kind": "sight_glass",
+                "record": spec,
+            }))
+        }
+        "structural_steel" => {
+            let desig = lookup_text(params, "designation", "[10");
+            let spec = find_structural_steel(desig).ok_or_else(|| {
+                crate::error::invalid(
+                    "designation",
+                    format!("未命中热轧型钢型号 {desig}（支持 GB/T 706 槽钢/工字钢/等边角钢 与 GB/T 11263 H型钢）"),
+                )
+            })?;
+            Ok(json!({
+                "ok": true,
+                "kind": "structural_steel",
+                "record": spec,
+            }))
+        }
+        "tee" => {
+            let dn = num("dn", 100.0).round().max(1.0) as u32;
+            let spec = find_tee(dn).ok_or_else(|| {
+                crate::error::invalid("dn", format!("未命中 GB/T 12459-2025 等径三通规格 DN{dn}"))
+            })?;
+            Ok(json!({
+                "ok": true,
+                "kind": "tee",
+                "record": spec,
+            }))
+        }
+        "reducer" => {
+            let large_dn = num("large_dn", 150.0).round().max(1.0) as u32;
+            let small_dn = num("small_dn", 100.0).round().max(1.0) as u32;
+            let spec = find_reducer(large_dn, small_dn).ok_or_else(|| {
+                crate::error::invalid(
+                    "large_dn",
+                    format!("未命中 GB/T 12459-2025 异径管规格 DN{large_dn}×DN{small_dn}"),
+                )
+            })?;
+            Ok(json!({
+                "ok": true,
+                "kind": "reducer",
+                "record": spec,
+            }))
+        }
+        "pipe_cap" => {
+            let dn = num("dn", 100.0).round().max(1.0) as u32;
+            let spec = find_pipe_cap(dn).ok_or_else(|| {
+                crate::error::invalid("dn", format!("未命中 GB/T 12459-2025 对焊管帽规格 DN{dn}"))
+            })?;
+            Ok(json!({
+                "ok": true,
+                "kind": "pipe_cap",
+                "record": spec,
+            }))
+        }
+        "spectacle_blind" => {
+            let dn = num("dn", 100.0).round().max(1.0) as u32;
+            let pn = num("pn_bar", 16.0).round().max(1.0) as u32;
+            let spec = find_spectacle_blind(dn, pn).ok_or_else(|| {
+                crate::error::invalid(
+                    "dn",
+                    format!("未命中 HG/T 21547-2016 8字盲板规格（DN{dn}, PN{pn}）"),
+                )
+            })?;
+            Ok(json!({
+                "ok": true,
+                "kind": "spectacle_blind",
+                "record": spec,
+            }))
+        }
+        "pipe_gasket" => {
+            let gkind = lookup_text(params, "gasket_kind", "SPIRAL_D");
+            let dn = num("dn", 100.0).round().max(1.0) as u32;
+            let pn = num("pn_bar", 16.0).round().max(1.0) as u32;
+            let spec = find_pipe_flange_gasket(gkind, dn, pn).ok_or_else(|| {
+                crate::error::invalid(
+                    "dn",
+                    format!("未命中管法兰垫片规格（{gkind}, DN{dn}, PN{pn}）"),
+                )
+            })?;
+            Ok(json!({
+                "ok": true,
+                "kind": "pipe_gasket",
+                "record": spec,
+            }))
+        }
+        "support_pad" => {
+            let stype = lookup_text(params, "support_type", "ear_lug").to_ascii_lowercase();
+            let model = lookup_text(params, "model", "B5");
+            let dn = num("dn", 1600.0);
+            match stype.as_str() {
+                "ear_lug" | "lug" => {
+                    let d = ear_lug_dims(model);
+                    Ok(json!({
+                        "ok": true,
+                        "kind": "support_pad",
+                        "standard": "NB/T 47065.3-2018",
+                        "support_type": "ear_lug",
+                        "model": model,
+                        "pad_width_mm": d.pad_width_mm,
+                        "pad_height_mm": d.pad_height_mm,
+                        "pad_thk_mm": d.pad_thk_mm,
+                        "base_width_mm": d.base_width_mm,
+                        "base_depth_mm": d.base_depth_mm,
+                        "base_thk_mm": d.base_thk_mm,
+                        "bolt_hole_mm": d.bolt_hole_mm,
+                    }))
+                }
+                "leg" | "leg_support" => {
+                    let d = leg_support_dims_for(model, dn);
+                    Ok(json!({
+                        "ok": true,
+                        "kind": "support_pad",
+                        "standard": "NB/T 47065.2-2018",
+                        "support_type": "leg_support",
+                        "model": model,
+                        "dn_mm": dn,
+                        "leg_count": d.count,
+                        "pad_width_mm": d.wear_w_mm,
+                        "pad_height_mm": d.wear_h_mm,
+                        "base_width_mm": d.base_width_mm,
+                        "base_thk_mm": d.base_thk_mm,
+                        "bolt_hole_mm": d.bolt_hole_mm,
+                    }))
+                }
+                "bracket" | "bracket_support" => {
+                    let d = bracket_support_dims(model, dn);
+                    Ok(json!({
+                        "ok": true,
+                        "kind": "support_pad",
+                        "standard": "NB/T 47065.4-2018",
+                        "support_type": "bracket_support",
+                        "model": model,
+                        "dn_mm": dn,
+                        "pad_width_mm": d.pad_w_mm,
+                        "pad_height_mm": d.pad_h_mm,
+                        "pad_thk_mm": d.pad_thk_mm,
+                        "base_l_mm": d.base_l_mm,
+                        "base_b_mm": d.base_b_mm,
+                        "base_thk_mm": d.base_thk_mm,
+                        "bolt_hole_mm": d.bolt_hole_mm,
+                    }))
+                }
+                "saddle" => {
+                    let d = saddle_standard_dims(dn, model);
+                    Ok(json!({
+                        "ok": true,
+                        "kind": "support_pad",
+                        "standard": "NB/T 47065.1-2018",
+                        "support_type": "saddle",
+                        "model": model,
+                        "dn_mm": dn,
+                        "wear_width_mm": d.wear_width_mm,
+                        "wear_thk_mm": d.wear_thk_mm,
+                        "base_width_mm": d.base_width_mm,
+                        "base_length_mm": d.saddle_width_mm,
+                        "base_thk_mm": d.base_thk_mm,
+                        "bolt_pitch_mm": d.bolt_pitch_mm,
+                    }))
+                }
+                _ => Err(crate::error::invalid(
+                    "support_type",
+                    format!("不支持的支座垫板类型 {stype}（支持 ear_lug / leg / bracket / saddle）"),
+                )),
+            }
+        }
         other => Err(crate::error::invalid(
             "kind",
-            format!("不支持的查询类型 {other}（支持 flange / vessel_gasket / hx_tube / elbow / safety_valve / rupture_disc / breather_arrestor / material / rigid_ring / handhole / ax_lug / pwht / skirt_chair / groove）"),
+            format!("不支持的查询类型 {other}（支持 flange / vessel_gasket / pipe_gasket / head / repad / sight_glass / structural_steel / tee / reducer / pipe_cap / spectacle_blind / support_pad / hx_tube / elbow / safety_valve / rupture_disc / breather_arrestor / material / rigid_ring / handhole / ax_lug / pwht / skirt_chair / groove）"),
         )),
     }
 }
@@ -495,9 +749,9 @@ mod lookup_tests {
         let bi4000 = saddle_standard_dims(4000.0, "BI");
         assert_eq!((bi4000.base_width_mm, bi4000.bolt_pitch_mm), (2940.0, 2660.0));
         let sm600 = saddle_standard_dims(600.0, "BI");
-        assert_eq!((sm600.rib_len_mm, sm600.rib_bottom_width_mm), (150.0, 190.0));
+        assert_eq!((sm600.rib_len_mm, sm600.rib_bottom_width_mm), (300.0, 150.0));
         let sm950 = saddle_standard_dims(950.0, "BI");
-        assert_eq!((sm950.rib_len_mm, sm950.rib_bottom_width_mm), (170.0, 220.0));
+        assert_eq!((sm950.rib_len_mm, sm950.rib_bottom_width_mm), (470.0, 170.0));
 
         // 2) 鞍座载荷表越界返回 None
         assert!(crate::standards::data::vcad_saddle_data::lookup_saddle_load("A", 4000.0).is_none());

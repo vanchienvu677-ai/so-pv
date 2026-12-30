@@ -154,7 +154,9 @@ pub(super) fn build_sight_glass(
 
     let dn = input.dn.unwrap_or(80.0);
     crate::standards::spec::validate_sight_glass_dn(dn)?;
-    let sdims = catalog::sight_glass_dims(dn);
+    let sdims = catalog::sight_glass_dims(dn).ok_or_else(|| {
+        crate::error::invalid("dn", format!("NB/T 47017-2011 表 4 无 DN{dn:.0} 视镜规格"))
+    })?;
     control::progress(0.2, &format!("创建带颈视镜 {id}：NB/T 47017-2011 DN{dn:.0}"));
     let (_cid, cname, bname) = create_component(&format!("SIGHT_GLASS_DN{dn:.0}"))?;
     let base_pt = mount_base;

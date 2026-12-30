@@ -10,8 +10,11 @@ pub use crate::standards::data::materials_data::{
     find_vent_hole_boss, is_crmo_steel, lining_flange_bolt_extra_mm, lining_spec, lookup_lining,
     lookup_material,
 };
+#[allow(unused_imports)]
 pub use crate::standards::data::process_rules_data::{
-    find_skirt_chair_dim, gb150_pwht_required, gb150_pwht_rule, recommend_gb985_groove, PwhtRule,
+    find_skirt_chair_dim, gb150_pwht_required, gb150_pwht_required_with_context,
+    gb150_pwht_required_with_temp, gb150_pwht_rule, gb150_pwht_threshold_mm,
+    recommend_gb985_groove, PwhtContext, PwhtRule,
 };
 
 /// 图号牌号 → 宿主内置材质名（全系金属、复合板与钢衬牌号统一走 `materials_data`）。

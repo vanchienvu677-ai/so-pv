@@ -110,6 +110,14 @@ pub const MATERIALS: &[MaterialInfo] = &[
         is_crmo: false,
     },
     MaterialInfo {
+        grade: "Q420R",
+        category: "低合金容器钢",
+        standard: "GB/T 713.2-2023",
+        density_kg_m3: 7850.0,
+        host_material: "Steel",
+        is_crmo: false,
+    },
+    MaterialInfo {
         grade: "Q355B",
         category: "低合金结构钢",
         standard: "GB/T 1591-2018",
@@ -127,8 +135,8 @@ pub const MATERIALS: &[MaterialInfo] = &[
     },
     MaterialInfo {
         grade: "16MNR",
-        category: "低合金容器钢",
-        standard: "GB/T 713.2-2023",
+        category: "低合金容器钢(历史兼容别名,现行Q345R)",
+        standard: "GB/T 713.2-2023 (历史兼容别名)",
         density_kg_m3: 7850.0,
         host_material: "Steel",
         is_crmo: false,
@@ -154,6 +162,14 @@ pub const MATERIALS: &[MaterialInfo] = &[
         grade: "09MNNIDR",
         category: "低温容器钢(-70℃)",
         standard: "GB/T 713.3-2023",
+        density_kg_m3: 7850.0,
+        host_material: "Steel",
+        is_crmo: false,
+    },
+    MaterialInfo {
+        grade: "08NI3DR",
+        category: "3.5Ni低温容器钢(-100℃)",
+        standard: "GB/T 713.4-2023",
         density_kg_m3: 7850.0,
         host_material: "Steel",
         is_crmo: false,
@@ -447,7 +463,7 @@ pub const MATERIALS: &[MaterialInfo] = &[
     MaterialInfo {
         grade: "5083",
         category: "防锈铝合金",
-        standard: "GB/T 3880.2-2023",
+        standard: "GB/T 3880.2-2024",
         density_kg_m3: 2660.0,
         host_material: "Aluminum",
         is_crmo: false,
@@ -455,7 +471,7 @@ pub const MATERIALS: &[MaterialInfo] = &[
     MaterialInfo {
         grade: "3003",
         category: "防锈铝合金",
-        standard: "GB/T 3880.2-2023",
+        standard: "GB/T 3880.2-2024",
         density_kg_m3: 2730.0,
         host_material: "Aluminum",
         is_crmo: false,
@@ -650,7 +666,7 @@ pub const LININGS: &[LiningSpec] = &[
     LiningSpec {
         code: "BRICK",
         name_cn: "耐酸砖/辉绿岩板衬里",
-        standard: "HG/T 20676-2014",
+        standard: "HG/T 20676-1990",
         default_thickness_mm: 65.0,
         density_kg_m3: 2450.0,
         max_temp_c: 180.0,

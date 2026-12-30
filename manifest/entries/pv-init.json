@@ -1,0 +1,42 @@
+{
+  "name": "pv-init",
+  "effect": "edit",
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": true,
+    "properties": {
+      "if_revision": {
+        "$ref": "#/$defs/if_revision"
+      },
+      "orientation": {
+        "type": "string",
+        "title": "设备布置型式",
+        "default": "horizontal",
+        "oneOf": [
+          {
+            "const": "horizontal",
+            "title": "卧式容器（沿 +X 轴）",
+            "x-solidcraft-image": "images/wiz-horiz.png"
+          },
+          {
+            "const": "vertical",
+            "title": "立式容器/塔器（沿 +Z 轴）",
+            "x-solidcraft-image": "images/wiz-vert.png"
+          }
+        ]
+      },
+      "confirm_rotate": {
+        "type": "boolean",
+        "title": "确认旋转已有模型",
+        "description": "当画布已有构件且切换卧式/立式时，必须勾选此项才会整体旋转全部受管几何体",
+        "default": false
+      }
+    },
+    "x-solidcraft-icon": "icons/pv-init.svg",
+    "title": "初始化设备",
+    "x-solidcraft-sections": "collapsible",
+    "x-solidcraft-preview": false,
+    "x-solidcraft-submit-label": "初始化设备"
+  },
+  "dialog_hook": true
+}

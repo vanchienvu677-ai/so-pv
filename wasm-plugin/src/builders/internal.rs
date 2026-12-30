@@ -9,7 +9,7 @@ use crate::catalog;
 use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
 use crate::error::invalid;
-use crate::core::cad_ops::{create_component, hex_nut_dims_mm, join_hex_nut, ortho_basis};
+use crate::core::cad_ops::create_component;
 use crate::core::pipeline::radial_dir;
 use crate::parent_resolve::{resolve_axial_x, resolve_parent};
 use crate::schema::Attachment;
@@ -41,6 +41,18 @@ struct InternalInput {
     #[serde(default)]
     with_vent_hole: Option<bool>,
     #[serde(default)]
+    lining_layers: Option<u32>,
+    #[serde(default)]
+    base_layer_thickness_mm: Option<f64>,
+    #[serde(default)]
+    corner_fillet_r_mm: Option<f64>,
+    #[serde(default)]
+    nozzle_fillet_r_mm: Option<f64>,
+    #[serde(default)]
+    cover_heads: Option<bool>,
+    #[serde(default)]
+    cover_nozzles: Option<bool>,
+    #[serde(default)]
     material: Option<String>,
     #[serde(default)]
     if_revision: Option<u64>,
@@ -70,7 +82,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     }
 
     let mut doc = store::open(input.if_revision)?;
-    let (parent, _) = resolve_parent(
+    let (parent, slots) = resolve_parent(
         &doc,
         &input.parent_id,
         &["shell"],
@@ -99,6 +111,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     params.insert("angle_deg".into(), json!(input.angle_deg));
     params.insert("material".into(), json!(grade));
 
+    let mut assign_bodies: Vec<String> = Vec::new();
     let (comp_name, body, spec_str) = match itype.as_str() {
         "demister" => {
             // HG/T 21618-1998 丝网除沫器：丝网垫 + 底部支承圈 + 上下压紧格栅条（单张 YZ DXF 一次挤出）
@@ -749,167 +762,45 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             (cname, bname, format!("受液盘 Ø{d_col:.0}×H{h:.0}"))
         }
         "lining" => {
-            // HG/T 4088-2024 / HG/T 20677-2013 钢衬防腐内衬层 + 可选壳体 Φ6 检漏/排气孔及检漏短管
             let raw_lin = input
                 .lining_material
                 .as_deref()
                 .or(input.material.as_deref())
-                .unwrap_or("PTFE");
-            let lspec = crate::standards::data::materials_data::lookup_lining(raw_lin)
-                .or_else(|| crate::standards::data::materials_data::lining_spec(raw_lin))
-                .ok_or_else(|| {
-                    invalid(
-                        "lining_material",
-                        format!("未识别的衬里材料 {raw_lin}；支持 PTFE/PFA/FEP/PO/UHMWPE/PP/NR/IIR/EPDM/GLASS_FLAKE/GLASS/BRICK/GRAPHITE/AL2O3"),
-                    )
-                })?;
-            let lin_thk = input
-                .thickness_mm
-                .unwrap_or(lspec.default_thickness_mm)
-                .clamp(1.0, 100.0);
-            let lin_len = input
-                .lining_length_mm
-                .or(input.height_mm)
-                .unwrap_or(parent.slot.length_mm)
-                .clamp(50.0, parent.slot.length_mm);
-            let x_start = (x_abs - lin_len * 0.5).max(parent.slot.start_mm);
-            let with_vent = input.with_vent_hole.unwrap_or(lspec.vent_hole_allowed);
-            let boss_spec = crate::standards::data::materials_data::find_vent_hole_boss(lspec.code);
-            if with_vent && !lspec.vent_hole_allowed {
-                return Err(invalid(
-                    "with_vent_hole",
-                    format!("{}（{}）严禁在壳体开设通气检漏孔（工艺红线）", lspec.name_cn, lspec.code),
-                ));
-            }
-            control::progress(
-                0.25,
-                &format!("创建防腐内衬 {id}：{} δ{lin_thk:.1}×L{lin_len:.0}", lspec.code),
-            );
-            let (_cid, cname, bname) = create_component(&format!("LINING_{}_DN{di:.0}", lspec.code))?;
-            let r_out_lin = di * 0.5;
-            let r_in_lin = (r_out_lin - lin_thk).max(20.0);
-            cmd(
-                "solid.cylinder",
-                json!({
-                    "radius": r_out_lin,
-                    "height": lin_len,
-                    "base": [x_start, 0.0, 0.0],
-                    "axis": [1.0, 0.0, 0.0],
-                    "operation": "new",
-                    "body_name": bname,
-                }),
-            )?;
-            cmd(
-                "solid.cylinder",
-                json!({
-                    "radius": r_in_lin,
-                    "height": lin_len + 20.0,
-                    "base": [x_start - 10.0, 0.0, 0.0],
-                    "axis": [1.0, 0.0, 0.0],
-                    "operation": "cut",
-                    "targets": [bname],
-                }),
-            )?;
-            // 可选壳体通气检漏短管 + 正六角 M10 检漏丝堵（严格按 HG/T 4088-2024 `boss_spec` 参数建模）
-            if !preview && with_vent {
-                let vd = radial_dir(input.angle_deg);
-                let r_lin_out = di * 0.5;
-                let boss_b = format!("{bname}_vent");
-                let (boss_od, boss_wall, boss_h, has_plug): (f64, f64, f64, bool) =
-                    match lspec.code {
-                        "PTFE" | "PFA" | "FEP" | "ETFE" | "PVDF" | "ECTFE" => {
-                            (18.0, 4.0, 35.0, true)
-                        }
-                        "PO" | "HDPE" | "UHMWPE" | "PP" | "PVC" | "CPVC" => {
-                            (14.0, 3.0, 25.0, false)
-                        }
-                        _ => (16.0, 3.5, 30.0, false),
-                    };
-                let boss_r = boss_od * 0.5;
-                let hole_r = boss_spec
-                    .map(|bs| (bs.hole_dia_mm * 0.5).max(2.0))
-                    .unwrap_or((boss_r - boss_wall).max(2.5));
-                let vent_x = x_start + lin_len * 0.5;
-                cmd(
-                    "solid.cylinder",
-                    json!({
-                        "radius": boss_r,
-                        "height": t_shell + boss_h + 1.0,
-                        "base": [vent_x, vd[1] * (r_lin_out - 1.0), vd[2] * (r_lin_out - 1.0)],
-                        "axis": vd,
-                        "operation": "new",
-                        "body_name": boss_b,
-                    }),
-                )?;
-                cmd(
-                    "solid.cylinder",
-                    json!({
-                        "radius": hole_r,
-                        "height": t_shell + boss_h + 10.0,
-                        "base": [vent_x, vd[1] * (r_lin_out - 4.0), vd[2] * (r_lin_out - 4.0)],
-                        "axis": vd,
-                        "operation": "cut",
-                        "targets": [boss_b],
-                    }),
-                )?;
-                if has_plug {
-                    let (plug_s, plug_h) = hex_nut_dims_mm(10.0);
-                    let (vu, vv) = ortho_basis(vd);
-                    let r_tip = r_lin_out + t_shell + boss_h;
-                    join_hex_nut(
-                        &format!("Sk_VentPlug_{_cid}"),
-                        [vent_x, vd[1] * r_tip, vd[2] * r_tip],
-                        vd,
-                        vu,
-                        vv,
-                        plug_s,
-                        plug_h,
-                        &boss_b,
-                    )?;
-                }
-                cmd(
-                    "solid.combine",
-                    json!({
-                        "target": bname,
-                        "tools": [boss_b],
-                        "operation": "join",
-                        "keep_tools": false,
-                    }),
-                )?;
-            }
-            let area_m2 = std::f64::consts::PI * di * lin_len * 1e-6;
-            let mass_kg = area_m2 * (lin_thk * 1e-3) * lspec.density_kg_m3;
-            params.insert("standard".into(), json!(lspec.standard));
-            params.insert("lining_code".into(), json!(lspec.code));
-            params.insert("lining_name".into(), json!(lspec.name_cn));
-            params.insert("thickness_mm".into(), json!(lin_thk));
-            params.insert("lining_length_mm".into(), json!(lin_len));
-            params.insert("lining_area_m2".into(), json!((area_m2 * 100.0).round() / 100.0));
-            params.insert("mass_kg".into(), json!((mass_kg * 10.0).round() / 10.0));
-            params.insert("with_vent_hole".into(), json!(with_vent));
-            params.insert("vacuum_safe".into(), json!(lspec.vacuum_safe));
-            params.insert("max_temp_c".into(), json!(lspec.max_temp_c));
-            if let Some(bs) = boss_spec {
-                params.insert("vent_hole_boss".into(), json!(bs.boss_spec));
-            }
-            (
-                cname,
-                bname,
-                format!(
-                    "{} {} δ{lin_thk:.1}×L{lin_len:.0}{}",
-                    lspec.standard,
-                    lspec.code,
-                    if with_vent { " (含Φ6检漏孔)" } else { "" }
-                ),
-            )
+                .unwrap_or("PTFE")
+                .to_string();
+            let cfg = crate::builders::lining::LiningBuildConfig {
+                id: id.clone(),
+                parent_id: input.parent_id.clone(),
+                x_abs,
+                angle_deg: input.angle_deg,
+                raw_lining_material: raw_lin,
+                thickness_mm: input.thickness_mm,
+                lining_length_mm: input.lining_length_mm.or(input.height_mm),
+                with_vent_hole: input.with_vent_hole,
+                lining_layers: input.lining_layers,
+                base_layer_thickness_mm: input.base_layer_thickness_mm,
+                corner_fillet_r_mm: input.corner_fillet_r_mm,
+                nozzle_fillet_r_mm: input.nozzle_fillet_r_mm,
+                cover_heads: input.cover_heads,
+                cover_nozzles: input.cover_nozzles,
+                preview,
+            };
+            let out = crate::builders::lining::build_lining(&doc, &parent, &slots, &cfg, &mut params)?;
+            assign_bodies = out.all_bodies;
+            (out.component_name, out.primary_body, out.spec_str)
         }
         _ => unreachable!(),
     };
 
     if !preview {
+        let mat_bodies: Vec<String> = if assign_bodies.is_empty() {
+            vec![body.clone()]
+        } else {
+            assign_bodies
+        };
         cmd(
             "material.assign",
-            json!({ "bodies": [body], "material": host_material }),
+            json!({ "bodies": mat_bodies, "material": host_material }),
         )?;
     }
 

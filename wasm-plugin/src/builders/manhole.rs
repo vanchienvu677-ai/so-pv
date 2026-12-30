@@ -17,7 +17,8 @@ use crate::core::cad_ops::{
     cut_bolt_circle_pattern, hex_nut_dims_mm, safe_u_handle_center_offset, washer_dims_mm,
 };
 use crate::standards::manhole::{
-    manhole_attachment_specs, ManholeHandleSpec, ManholeMechanismSpec,
+    manhole_attachment_specs, manhole_facing_delta_mm, manhole_supports_mfm_tg, ManholeHandleSpec,
+    ManholeMechanismSpec,
 };
 use crate::core::pipeline::radial_dir;
 use crate::craft::plugin::control;
@@ -38,6 +39,8 @@ struct ManholeInput {
     dn: Option<f64>,
     #[serde(default)]
     pressure_rating: Option<String>,
+    #[serde(default)]
+    facing: Option<String>,
     #[serde(default)]
     tag: Option<String>,
     #[serde(default)]
@@ -900,7 +903,33 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     let std_u = std_name.to_ascii_uppercase();
     crate::standards::spec::validate_manhole_spec(&std_name, dn, &rating)?;
 
-    let mdims = catalog::manhole_dims(&std_name, dn, &rating);
+    let supports_mfm_tg = manhole_supports_mfm_tg(&std_name);
+    let facing = if supports_mfm_tg {
+        let raw_f = input.facing.as_deref().unwrap_or("RF").trim().to_ascii_uppercase();
+        if raw_f.contains("MFM") || raw_f.contains("凹凸") {
+            "MFM".to_string()
+        } else if raw_f.contains("TG") || raw_f.contains("榫槽") {
+            "TG".to_string()
+        } else {
+            "RF".to_string()
+        }
+    } else {
+        "RF".to_string()
+    };
+    let (cover_delta, h2_delta) = if supports_mfm_tg {
+        manhole_facing_delta_mm(&facing)
+    } else {
+        (0.0, 0.0)
+    };
+    let mut mdims = catalog::manhole_dims(&std_name, dn, &rating);
+    if cover_delta.abs() > 0.01 {
+        mdims.cover_thk_mm = (mdims.cover_thk_mm + cover_delta).max(10.0);
+    }
+    if h2_delta.abs() > 0.01
+        && (std_u.contains("21522") || std_u.contains("21523") || std_u.contains("21524"))
+    {
+        mdims.davit_h3_mm = (mdims.davit_h3_mm + h2_delta).max(120.0);
+    }
     let od = mdims.pipe_od_mm;
     let std_neck = catalog::manhole_std_neck(&std_name, dn, &rating);
     let wall = input
@@ -1125,6 +1154,19 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             "new",
             &body,
         )?;
+        if preview {
+            extrude_ellipse(
+                &format!("{body}_el_prev_flg"),
+                pt_along(flange_bottom_z),
+                u,
+                v,
+                rx_flg,
+                ry_flg,
+                mdims.flange_thk_mm + mdims.cover_thk_mm + 4.0,
+                "join",
+                &body,
+            )?;
+        }
         if !preview {
             extrude_ellipse(
                 &format!("{body}_el_neck_i"),
@@ -1374,6 +1416,21 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 "body_name": body,
             }),
         )?;
+
+        if preview {
+            // 实时预览轻量包络：补 1 步法兰+盖板外径包络盘，300 ms 内核对人孔方位与高度 H1
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": mdims.flange_od_mm / 2.0,
+                    "height": mdims.flange_thk_mm + mdims.cover_thk_mm + 4.0,
+                    "base": pt_along(flange_bottom_z),
+                    "axis": axis,
+                    "operation": "join",
+                    "targets": [body],
+                }),
+            )?;
+        }
 
         if !preview {
             // 1a) 带颈对焊（WN）与带颈平焊（SO）的标准锥颈（轮毂），紧贴法兰背面（flange_bottom_z）向下延伸
@@ -2166,6 +2223,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     params.insert("bolt_dia_mm".into(), json!(mdims.bolt_dia_mm));
     params.insert("bolt_len_mm".into(), json!(mdims.bolt_len_mm));
     params.insert("pressure_rating".into(), json!(rating));
+    params.insert("facing".into(), json!(facing));
     params.insert("flange_type".into(), json!(flange_type));
     params.insert("with_davit".into(), json!(with_davit));
     params.insert("axial_ref".into(), json!(axial_ref));
@@ -2252,6 +2310,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         "id": id,
         "tag": tag,
         "standard": std_name,
+        "facing": facing,
         "dn": dn,
         "parent_id": input.parent_id,
         "component": comp_name,

@@ -672,22 +672,48 @@ fn managed_ids(doc: &crate::schema::Document) -> (HashSet<String>, HashSet<Strin
     (names, bodies)
 }
 
+/// 分批调用宿主 `inspect.measure`，按实体名返回单件测量结果；单批 128 个实体。
+fn measure_bodies_batched(bodies: &[String]) -> HashMap<String, Value> {
+    const MEASURE_CHUNK: usize = 128;
+    let mut out = HashMap::new();
+    for chunk in bodies.chunks(MEASURE_CHUNK) {
+        let req: Vec<String> = chunk.to_vec();
+        if let Ok(reply) = store::cmd("inspect.measure", json!({ "bodies": req })) {
+            if let Some(arr) = reply.get("bodies").and_then(Value::as_array) {
+                for (idx, item) in arr.iter().enumerate() {
+                    let key = item
+                        .get("name")
+                        .or_else(|| item.get("body"))
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                        .or_else(|| req.get(idx).cloned());
+                    if let Some(name) = key {
+                        out.insert(name, item.clone());
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 pub fn scan() -> Result<Value, crate::craft::plugin::types::PluginError> {
-    let snap = store::load()?;
-    let (managed_names, managed_bodies) =
-        snap.document.as_ref().map(managed_ids).unwrap_or_default();
+    let (managed_names, managed_bodies) = store::with_document(|doc| {
+        doc.map(managed_ids).unwrap_or_default()
+    })
+    .unwrap_or_default();
     let live = live_components()?;
 
-    let mut candidates: Vec<Value> = Vec::new();
-    let mut unmanaged: Vec<Value> = Vec::new();
-    let mut scanned = 0usize;
+    let available_calls = store::effective_host_call_limit()
+        .saturating_sub(store::host_calls_used() + ADOPT_HOST_RESERVE);
+    // 预留 1 次批量 inspect.measure 调用（<=96 个实体只需一批）。
+    let max_bodies = SCAN_BODY_CAP.min(available_calls.saturating_sub(1) as usize);
+
+    let mut targets: Vec<(String, String)> = Vec::new();
     let mut managed_skipped = 0usize;
     let mut truncated = false;
-
     for comp in &live {
-        if scanned >= SCAN_BODY_CAP
-            || store::host_calls_used() + ADOPT_HOST_RESERVE >= store::HOST_CALL_LIMIT
-        {
+        if targets.len() >= max_bodies {
             truncated = true;
             break;
         }
@@ -698,50 +724,54 @@ pub fn scan() -> Result<Value, crate::craft::plugin::types::PluginError> {
             continue;
         }
         for body in &comp.bodies {
-            if scanned >= SCAN_BODY_CAP
-                || store::host_calls_used() + ADOPT_HOST_RESERVE >= store::HOST_CALL_LIMIT
-            {
+            if targets.len() >= max_bodies {
                 truncated = true;
                 break;
             }
-            let faces_reply = store::cmd("model.faces", json!({ "body": body }))?;
-            let measure = store::cmd("inspect.measure", json!({ "bodies": [body] }))
-                .ok()
-                .and_then(|m| {
-                    m.get("bodies")
-                        .and_then(|v| v.as_array())
-                        .and_then(|a| a.first())
-                        .cloned()
-                });
-            let bbox: Option<[f64; 6]> = measure.as_ref().and_then(|m| {
-                let min = vec3(m.get("bbox").and_then(|b| b.get("min")));
-                let max = vec3(m.get("bbox").and_then(|b| b.get("max")));
-                min.zip(max)
-                    .map(|(a, b)| [a[0], a[1], a[2], b[0], b[1], b[2]])
-            });
-            scanned += 1;
-            match classify(&faces_reply, bbox, &comp.name) {
-                Some(g) => {
-                    candidates.push(json!({
-                        "component": comp.name,
-                        "body": body,
-                        "kind": g.kind,
-                        "confidence": (g.confidence * 100.0).round() / 100.0,
-                        "params": g.params,
-                        "missing": g.missing,
-                        "signals": g.signals,
-                        "center_mm": g.center,
-                    }));
-                }
-                None => {
-                    let parsed = parse_faces(&faces_reply);
-                    let kinds: Vec<&str> = parsed.iter().map(|f| f.surface.as_str()).collect();
-                    unmanaged.push(json!({
-                        "component": comp.name,
-                        "body": body,
-                        "surface_kinds": kinds,
-                    }));
-                }
+            targets.push((comp.name.clone(), body.clone()));
+        }
+        if truncated {
+            break;
+        }
+    }
+
+    let body_names: Vec<String> = targets.iter().map(|(_, b)| b.clone()).collect();
+    let measured = measure_bodies_batched(&body_names);
+    let mut candidates: Vec<Value> = Vec::new();
+    let mut unmanaged: Vec<Value> = Vec::new();
+    let mut scanned = 0usize;
+
+    for (comp_name, body) in &targets {
+        let faces_reply = store::cmd("model.faces", json!({ "body": body }))?;
+        let measure = measured.get(body);
+        let bbox: Option<[f64; 6]> = measure.and_then(|m| {
+            let min = vec3(m.get("bbox").and_then(|b| b.get("min")));
+            let max = vec3(m.get("bbox").and_then(|b| b.get("max")));
+            min.zip(max)
+                .map(|(a, b)| [a[0], a[1], a[2], b[0], b[1], b[2]])
+        });
+        scanned += 1;
+        match classify(&faces_reply, bbox, comp_name) {
+            Some(g) => {
+                candidates.push(json!({
+                    "component": comp_name,
+                    "body": body,
+                    "kind": g.kind,
+                    "confidence": (g.confidence * 100.0).round() / 100.0,
+                    "params": g.params,
+                    "missing": g.missing,
+                    "signals": g.signals,
+                    "center_mm": g.center,
+                }));
+            }
+            None => {
+                let parsed = parse_faces(&faces_reply);
+                let kinds: Vec<&str> = parsed.iter().map(|f| f.surface.as_str()).collect();
+                unmanaged.push(json!({
+                    "component": comp_name,
+                    "body": body,
+                    "surface_kinds": kinds,
+                }));
             }
         }
     }
@@ -756,9 +786,29 @@ pub fn scan() -> Result<Value, crate::craft::plugin::types::PluginError> {
         "note": if truncated {
             "实体较多，本次仅扫描前 96 件；请分批收编后再跑一次"
         } else {
-            "识别为只读分析，未写入任何数据；确认清单请走 pv-adopt-confirm"
+            "识别为只读分析，未写入任何数据；如需纳管请将 action 切换为 confirm 并提交"
         },
     }))
+}
+
+/// `pv-adopt` 统一调度入口（兼容桌面端单入口合并）：
+/// `action == "confirm"`（或传入非空 `items`）走收编落库，默认 `"scan"` 走只读扫描。
+pub fn dispatch(raw: &Value) -> Result<Value, crate::craft::plugin::types::PluginError> {
+    let action = raw
+        .get("action")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    let has_items = raw
+        .get("items")
+        .and_then(Value::as_array)
+        .map(|a| !a.is_empty())
+        .unwrap_or(false);
+    if action.eq_ignore_ascii_case("confirm") || has_items {
+        confirm(raw)
+    } else {
+        scan()
+    }
 }
 
 // ---------- 确认入口（pv-adopt-confirm，写存储） ----------
@@ -1213,14 +1263,14 @@ pub fn scan_conflicts(
         .iter()
         .map(|s| s.end_mm())
         .fold(f64::NEG_INFINITY, f64::max);
-    let snap = store::load()?;
-    let (managed_names, managed_bodies) =
-        snap.document.as_ref().map(managed_ids).unwrap_or_default();
+    let (managed_names, managed_bodies) = store::with_document(|doc| {
+        doc.map(managed_ids).unwrap_or_default()
+    })
+    .unwrap_or_default();
     let live = live_components()?;
-    let mut conflicts = Vec::new();
-    let mut checked = 0usize;
+    let mut targets: Vec<(String, String)> = Vec::new();
     for comp in &live {
-        if checked >= CONFLICT_SCAN_CAP {
+        if targets.len() >= CONFLICT_SCAN_CAP {
             break;
         }
         if managed_names.contains(&comp.name)
@@ -1229,36 +1279,33 @@ pub fn scan_conflicts(
             continue;
         }
         for body in &comp.bodies {
-            if checked >= CONFLICT_SCAN_CAP {
+            if targets.len() >= CONFLICT_SCAN_CAP {
                 break;
             }
-            checked += 1;
-            let Some(measure) = store::cmd("inspect.measure", json!({ "bodies": [body] }))
-                .ok()
-                .and_then(|m| {
-                    m.get("bodies")
-                        .and_then(|v| v.as_array())
-                        .and_then(|a| a.first())
-                        .cloned()
-                })
-            else {
-                continue;
-            };
-            let Some(min) = vec3(measure.get("bbox").and_then(|b| b.get("min"))) else {
-                continue;
-            };
-            let Some(max) = vec3(measure.get("bbox").and_then(|b| b.get("max"))) else {
-                continue;
-            };
-            if max[axis_idx] >= env_start && min[axis_idx] <= env_end {
-                conflicts.push(json!({
-                    "component": comp.name,
-                    "body": body,
-                    bbox_key: [min[axis_idx], max[axis_idx]],
-                    env_key: [env_start, env_end],
-                    "note": "未纳管实体与受管串联包络轴向重叠；插件不处理，如需纳管请跑 pv-adopt",
-                }));
-            }
+            targets.push((comp.name.clone(), body.clone()));
+        }
+    }
+    let body_names: Vec<String> = targets.iter().map(|(_, b)| b.clone()).collect();
+    let measured = measure_bodies_batched(&body_names);
+    let mut conflicts = Vec::new();
+    for (comp_name, body) in &targets {
+        let Some(measure) = measured.get(body) else {
+            continue;
+        };
+        let Some(min) = vec3(measure.get("bbox").and_then(|b| b.get("min"))) else {
+            continue;
+        };
+        let Some(max) = vec3(measure.get("bbox").and_then(|b| b.get("max"))) else {
+            continue;
+        };
+        if max[axis_idx] >= env_start && min[axis_idx] <= env_end {
+            conflicts.push(json!({
+                "component": comp_name,
+                "body": body,
+                bbox_key: [min[axis_idx], max[axis_idx]],
+                env_key: [env_start, env_end],
+                "note": "未纳管实体与受管串联包络轴向重叠；插件不处理，如需纳管请跑 pv-adopt",
+            }));
         }
     }
     Ok(conflicts)

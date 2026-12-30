@@ -110,15 +110,15 @@ pub static VCAD_SADDLE_LOADS: &[VcadSaddleLoadRec] = &[
     VcadSaddleLoadRec { stype: 2, dn_mm: 4000, model_key: "BII-4000-150", bolt_spec: "4-M36", allowable_load_kn: 4309.0, handbook_weight_kg: 1767.0 },
 ];
 
-/// 按鞍座型式（A/BI/BII/BIII/BIV）与容器内径 Di 查找 NB/T 47065.1-2018 最近标准型号的允许载荷与地脚螺栓规格。
+/// 按鞍座型式（A/BI/BII）与容器内径 Di 查找 NB/T 47065.1-2018 最近标准型号的允许载荷与地脚螺栓规格。
+/// BIII/BIV/BV 为 DN168~950 的弯制/无垫板重型鞍座，本载荷表未收录其允许载荷，返回 None（不得误映射到 BII）。
 pub fn lookup_saddle_load(saddle_type: &str, di_mm: f64) -> Option<&'static VcadSaddleLoadRec> {
     let u = saddle_type.trim().to_ascii_uppercase();
-    let stype = if u == "A" {
-        SADDLE_TYPE_A
-    } else if u == "BII" || u == "BIV" {
-        SADDLE_TYPE_BII
-    } else {
-        SADDLE_TYPE_BI
+    let stype = match u.as_str() {
+        "A" => SADDLE_TYPE_A,
+        "BI" => SADDLE_TYPE_BI,
+        "BII" => SADDLE_TYPE_BII,
+        _ => return None,
     };
     let best = VCAD_SADDLE_LOADS
         .iter()

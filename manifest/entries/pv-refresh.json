@@ -1,0 +1,11 @@
+{
+  "name": "pv-refresh",
+  "effect": "read",
+  "input_schema": {
+    "type": "object",
+    "properties": {},
+    "title": "刷新面板",
+    "x-solidcraft-icon": "icons/pv-refresh.svg",
+    "x-solidcraft-dialog": false
+  }
+}

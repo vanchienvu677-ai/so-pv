@@ -155,9 +155,10 @@ def build_flange_table(vcad_dir: Path) -> list[tuple]:
                 )
                 if rf_h <= 0.0:
                     rf_h = 2.0
-                # HG/T 20615 / 20623A / 20623B Class >= 600 标准突面高度为 6.4 mm（ASME B16.5/B16.47 0.25 in，部分行在源 JSON 中简记为 2.0）
+                # HG/T 20615-2009 表 3.2.5-1 / HG/T 20623-2009 表 3.2.7-1、7-2：
+                # 突面高度 ≤Class300 为 f1=2 mm，≥Class600 为 f2=7 mm（源 JSON 部分行简记为 2.0）
                 if std_code in (STD_HG20615, STD_HG20623A, STD_HG20623B) and rating >= 600.0:
-                    rf_h = 6.4
+                    rf_h = 7.0
                 mass = first_num(row, ("法兰质量kg", "质量kg", "松套PJ质量kg"), 0.0)
 
                 if rating <= 0.0 or dn <= 0.0 or od <= 0.0:
@@ -183,17 +184,19 @@ def build_flange_table(vcad_dir: Path) -> list[tuple]:
 
     # 针对 VcAD 源 JSON 与国标原表已知录入/印刷误差的显式后处理补丁表：
     # key = (std_code, ftype_code, rating_x10, dn_mm) -> {field_idx: corrected_value}
-    # 索引约定：4=od_mm, 5=thickness_mm, 6=hub_height_mm, 7=hub_od_mm, 8=bolt_circle_mm, 10=bolt_count, 13=mass_kg
+    # 索引约定：4=od_mm, 5=thickness_mm, 6=hub_height_mm, 7=hub_od_mm, 8=bolt_circle_mm,
+    #           9=bolt_hole_mm, 10=bolt_count, 11=rf_od_mm, 13=mass_kg
     post_sync_patches = {
-        # 1) HG/T 20592-2009 IF PN25 DN350：JSON 中 法兰颈大端 N 误录为 118.0，按相邻口径与标准值应为 418.0
-        (STD_HG20592, FTYPE_IF, 250, 350): {7: 418.0},
+        # 1) HG/T 20592-2009 IF PN25 DN350：表 8.2.4-4 原表 118（按用户指示按标准执行，取 118）
+        (STD_HG20592, FTYPE_IF, 250, 350): {7: 118.0},
         # 2) HG/T 20615-2009 BL Class 2500 DN15：国标表 E-6 原印 13.18（7 lb 误植），理论应为 3.18 kg
         (STD_HG20615, FTYPE_BL, 25000, 15): {13: 3.18},
         # 3) HG/T 20623A-2009 Class 600 DN1050 (42") WN/BL：ASME B16.47 Series A 42" 螺栓由 2¼" 升档至 2½"，标准螺栓数为 28 颗而非 32 颗
         (STD_HG20623A, FTYPE_WN, 6000, 1050): {10: 28},
         (STD_HG20623A, FTYPE_BL, 6000, 1050): {10: 28},
-        # 4) HG/T 20623A-2009 BL Class 600 DN1250：JSON 缺小数点录成 349436.0，实为 3494.4 kg
-        (STD_HG20623A, FTYPE_BL, 6000, 1250): {13: 3494.4},
+        # 4) HG/T 20623A-2009 BL Class 600 DN1250：JSON 缺小数点录成 349436.0，实为 3494.4 kg；
+        #    表 7.0.1-3 DN1250 螺栓数 28（JSON 32）
+        (STD_HG20623A, FTYPE_BL, 6000, 1250): {10: 28, 13: 3494.4},
         # 5) HG/T 20623B-2009 WN/BL Class 600 DN800~DN900：JSON 缺小数点(9842.0)且后续两行 K 串行错位
         (STD_HG20623B, FTYPE_WN, 6000, 800): {8: 984.2},
         (STD_HG20623B, FTYPE_WN, 6000, 850): {8: 1054.1},
@@ -201,6 +204,58 @@ def build_flange_table(vcad_dir: Path) -> list[tuple]:
         (STD_HG20623B, FTYPE_BL, 6000, 800): {8: 984.2},
         (STD_HG20623B, FTYPE_BL, 6000, 850): {8: 1054.1},
         (STD_HG20623B, FTYPE_BL, 6000, 900): {8: 1104.9},
+        # 6) HG/T 20592-2009 SO 法兰：源 JSON 的 H/C 与表 8.2.2-1/2/3 不符
+        #    PN6 DN250：表 8.2.2-1 C=22、H=44 → hub_h=22（源 JSON C=20、H=44）
+        (STD_HG20592, FTYPE_SO, 60, 250): {5: 22.0, 6: 22.0},
+        #    PN10/PN16 DN50：表 8.2.2-2/3 C=18、H=28 → hub_h=10（源 JSON H=32）
+        (STD_HG20592, FTYPE_SO, 100, 50): {6: 10.0},
+        (STD_HG20592, FTYPE_SO, 160, 50): {6: 10.0},
+        # 7) HG/T 20592-2009 BL PN2.5 法兰盖厚度 C：源 JSON DN32~DN1000 误用 PN6 表 8.2.9-2 数值，
+        #    按表 8.2.9-1（p66/印刷页 68）逐行更正
+        (STD_HG20592, FTYPE_BL, 25, 32): {5: 16.0},
+        (STD_HG20592, FTYPE_BL, 25, 40): {5: 16.0},
+        (STD_HG20592, FTYPE_BL, 25, 50): {5: 16.0},
+        (STD_HG20592, FTYPE_BL, 25, 65): {5: 16.0},
+        (STD_HG20592, FTYPE_BL, 25, 80): {5: 18.0},
+        (STD_HG20592, FTYPE_BL, 25, 100): {5: 18.0},
+        (STD_HG20592, FTYPE_BL, 25, 125): {5: 20.0},
+        (STD_HG20592, FTYPE_BL, 25, 150): {5: 20.0},
+        (STD_HG20592, FTYPE_BL, 25, 200): {5: 22.0},
+        (STD_HG20592, FTYPE_BL, 25, 250): {5: 24.0},
+        (STD_HG20592, FTYPE_BL, 25, 300): {5: 24.0},
+        (STD_HG20592, FTYPE_BL, 25, 350): {5: 26.0},
+        (STD_HG20592, FTYPE_BL, 25, 400): {5: 28.0},
+        (STD_HG20592, FTYPE_BL, 25, 450): {5: 30.0},
+        (STD_HG20592, FTYPE_BL, 25, 500): {5: 30.0},
+        (STD_HG20592, FTYPE_BL, 25, 600): {5: 32.0},
+        (STD_HG20592, FTYPE_BL, 25, 700): {5: 36.0},
+        (STD_HG20592, FTYPE_BL, 25, 800): {5: 38.0},
+        (STD_HG20592, FTYPE_BL, 25, 900): {5: 40.0},
+        (STD_HG20592, FTYPE_BL, 25, 1000): {5: 42.0},
+        # 8) HG/T 20592-2009 WN/IF PN16 DN1600/1800：表 8.2.3-2 / 8.2.4-3 螺栓孔直径 L=56（JSON 55）
+        (STD_HG20592, FTYPE_WN, 160, 1600): {9: 56.0},
+        (STD_HG20592, FTYPE_WN, 160, 1800): {9: 56.0},
+        (STD_HG20592, FTYPE_IF, 160, 1600): {9: 56.0},
+        (STD_HG20592, FTYPE_IF, 160, 1800): {9: 56.0},
+        # 9) HG/T 20592-2009 IF PN6 DN600：表 8.2.4-1 法兰厚度 C=30（JSON 24）
+        (STD_HG20592, FTYPE_IF, 60, 600): {5: 30.0},
+        # 10) HG/T 20592-2009 IF PN25 DN700~DN1200：表 3.2.5-1 密封面 d=820/930/1030/1140/1350（JSON 缺列）
+        (STD_HG20592, FTYPE_IF, 250, 700): {11: 820.0},
+        (STD_HG20592, FTYPE_IF, 250, 800): {11: 930.0},
+        (STD_HG20592, FTYPE_IF, 250, 900): {11: 1030.0},
+        (STD_HG20592, FTYPE_IF, 250, 1000): {11: 1140.0},
+        (STD_HG20592, FTYPE_IF, 250, 1200): {11: 1350.0},
+        # 10b) HG/T 20615-2009 LFSE Class150 DN200：表 8.2.7-1 螺栓中心圆 K=298.58（JSON 舍入为 298.5）
+        (STD_HG20615, FTYPE_LFSE, 1500, 200): {8: 298.58},
+        # 11) HG/T 20623A-2009 Class 300 DN1150/1350/1400 与 Class 600 DN1250 WN/BL：
+        #     表 7.0.1-2 / 7.0.1-3 螺栓数 28（JSON 32）
+        (STD_HG20623A, FTYPE_WN, 3000, 1150): {10: 28},
+        (STD_HG20623A, FTYPE_WN, 3000, 1350): {10: 28},
+        (STD_HG20623A, FTYPE_WN, 3000, 1400): {10: 28},
+        (STD_HG20623A, FTYPE_WN, 6000, 1250): {10: 28},
+        (STD_HG20623A, FTYPE_BL, 3000, 1150): {10: 28},
+        (STD_HG20623A, FTYPE_BL, 3000, 1350): {10: 28},
+        (STD_HG20623A, FTYPE_BL, 3000, 1400): {10: 28},
     }
     patched_count = 0
     for key, fixes in post_sync_patches.items():
@@ -463,9 +518,9 @@ pub struct SeiLadderDims {{
     pub rung_diameter_mm: f64,
     pub handrail_diameter_mm: f64,
     pub handrail_wall_mm: f64,
-    /// GB 4053.3-2009：标高 2m ≤ H < 20m 时扶手/护栏高度（≥1050 mm）。
+    /// GB 4053.3-2025（2027-01-01 实施；此前 2009 版仍有效）：2m ≤ H < 20m 时扶手/护栏高度（≥1050 mm）。
     pub handrail_height_mm: f64,
-    /// GB 4053.3-2009：标高 H ≥ 20m 时扶手/护栏高度（≥1200 mm）。
+    /// GB 4053.3-2025：标高 H ≥ 20m 时扶手/护栏高度（≥1200 mm）。
     pub handrail_height_high_mm: f64,
 }}
 
@@ -475,13 +530,13 @@ pub struct SeiCageDims {{
     pub hoop_thick_mm: f64,
     pub rod_length_mm: f64,
     pub rod_thick_mm: f64,
-    /// GB 4053.1-2009 5.7.4：护笼内侧宽度/直径（650~800 mm，取 700 mm）。
+    /// GB 4053.1-2025 6.4.1：护笼内侧宽度/直径（650~800 mm，取 700 mm）。
     pub width_mm: f64,
-    /// GB 4053.1-2009 5.7.4：踏棍中心线起护笼内侧深度（650~800 mm，取 700 mm）。
+    /// GB 4053.1-2025 6.4.1：踏棍中心线起护笼内侧深度（650~800 mm，取 700 mm）。
     pub depth_mm: f64,
     pub hoop_spacing_mm: f64,
     pub rod_spacing_mm: f64,
-    /// GB 4053.1-2009 5.7.6：护笼底部距基准面高度（2100~3000 mm）。
+    /// GB 4053.1-2025 6.6：护笼底部距基准面高度（2100~3000 mm）。
     pub start_height_mm: f64,
 }}
 
@@ -499,21 +554,23 @@ pub struct SeiPlatformDims {{
     pub grating_cross_thick_mm: f64,
     pub grating_cross_height_mm: f64,
     pub grating_offset_mm: f64,
-    /// GB 4053.3-2009 5.2.2：标高 2m ≤ H < 20m 护栏高度（≥1050 mm）。
+    /// GB 4053.3-2025 5.1（2027-01-01 实施）：2m ≤ H < 20m 护栏高度 ≥1050 mm。
     pub rail_height_mm: f64,
-    /// GB 4053.3-2009 5.2.3：标高 H ≥ 20m 护栏高度（≥1200 mm）。
+    /// GB 4053.3-2025 5.1：标高 H ≥ 20m 护栏高度 ≥1200 mm。
     pub rail_height_high_mm: f64,
-    /// GB 4053.3-2009 5.6.1：平台踢脚板高度（≥100 mm）。
+    /// GB 4053.3-2025：平台踢脚板高度 ≥100 mm。
     pub toeboard_height_mm: f64,
     pub post_spacing_mm: f64,
     pub rail_tube_diameter_mm: f64,
     pub rail_tube_wall_mm: f64,
 }}
 
-/// 按 GB 4053.3-2009 第 5.2.2 / 5.2.3 条根据安装标高（mm）返回强制护栏高度：
-/// 标高 `< 20_000 mm` 取 `1050 mm`，标高 `≥ 20_000 mm` 强制取 `1200 mm`。
+/// 按 GB 4053.3-2025 5.1（2027-01-01 实施；此前 GB 4053.3-2009 仍有效）根据临空高度（mm）返回强制护栏高度：
+/// 临空高度 `< 2000 mm` 取 `900 mm`，`2000 ≤ H < 20000 mm` 取 `1050 mm`，`≥ 20000 mm` 取 `1200 mm`。
 pub const fn gb4053_rail_height_mm(elevation_mm: f64) -> f64 {{
-    if elevation_mm >= 20_000.0 {{
+    if elevation_mm < 2000.0 {{
+        900.0
+    }} else if elevation_mm >= 20_000.0 {{
         1200.0
     }} else {{
         1050.0
@@ -570,9 +627,11 @@ pub const SEI_LADDER: SeiLadderDims = SeiLadderDims {{
     handrail_height_high_mm: 1200.0,
 }};
 
+/// GB 4053.1-2025 6.3（2027-01-01 实施）：水平笼箍截面不小于 50 mm×6 mm 扁钢，立杆不小于 40 mm×5 mm。
+/// 源 JSON 的笼箍 40×5 不满足 2025 版最小截面，此处强制取 50×6。
 pub const SEI_CAGE: SeiCageDims = SeiCageDims {{
-    hoop_height_mm: {f64(cage["hoopHeight"])},
-    hoop_thick_mm: {f64(cage["hoopThick"])},
+    hoop_height_mm: 50.0,
+    hoop_thick_mm: 6.0,
     rod_length_mm: {f64(cage["rodLength"])},
     rod_thick_mm: {f64(cage["rodThick"])},
     width_mm: 700.0,
@@ -794,15 +853,15 @@ def emit_saddle_rs(vcad_root: Path, out_path: Path) -> None:
     lines.extend([
         "];",
         "",
-        "/// 按鞍座型式（A/BI/BII/BIII/BIV）与容器内径 Di 查找 NB/T 47065.1-2018 最近标准型号的允许载荷与地脚螺栓规格。",
+        "/// 按鞍座型式（A/BI/BII）与容器内径 Di 查找 NB/T 47065.1-2018 最近标准型号的允许载荷与地脚螺栓规格。",
+        "/// BIII/BIV/BV 为 DN168~950 的弯制/无垫板重型鞍座，本载荷表未收录其允许载荷，返回 None（不得误映射到 BII）。",
         "pub fn lookup_saddle_load(saddle_type: &str, di_mm: f64) -> Option<&'static VcadSaddleLoadRec> {",
         "    let u = saddle_type.trim().to_ascii_uppercase();",
-        "    let stype = if u == \"A\" {",
-        "        SADDLE_TYPE_A",
-        "    } else if u == \"BII\" || u == \"BIV\" {",
-        "        SADDLE_TYPE_BII",
-        "    } else {",
-        "        SADDLE_TYPE_BI",
+        "    let stype = match u.as_str() {",
+        "        \"A\" => SADDLE_TYPE_A,",
+        "        \"BI\" => SADDLE_TYPE_BI,",
+        "        \"BII\" => SADDLE_TYPE_BII,",
+        "        _ => return None,",
         "    };",
         "    let best = VCAD_SADDLE_LOADS",
         "        .iter()",

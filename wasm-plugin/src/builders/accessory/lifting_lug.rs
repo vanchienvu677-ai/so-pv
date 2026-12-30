@@ -716,7 +716,7 @@ pub(super) fn build_lifting_lug(
             ),
         ))
     } else {
-        let dims = catalog::lifting_lug_dims_for(&style, load_t);
+        let dims = catalog::lifting_lug_dims_for_series(&style, load_t, input.lug_series);
         control::progress(0.2, &format!("创建吊耳 {id}：{style}-{load_t:.1}t"));
         let (comp_id, cname, bname) = create_component(&format!("LUG_{style}_{load_t:.0}T"))?;
 
@@ -813,6 +813,9 @@ pub(super) fn build_lifting_lug(
         params.insert("is_tailing".into(), json!(is_tailing));
         params.insert("lug_role".into(), json!(role_cn));
         params.insert("load_ton".into(), json!(load_t));
+        if let Some(n) = input.lug_series {
+            params.insert("lug_series".into(), json!(n));
+        }
         params.insert("standard".into(), json!("HG/T 21574-2018"));
         Ok((cname, bname, format!("{role_cn} {style}-{load_t:.1}t")))
     }

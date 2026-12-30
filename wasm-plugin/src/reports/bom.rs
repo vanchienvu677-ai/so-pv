@@ -493,7 +493,7 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                     let (noz_name, noz_std, noz_note) = if is_forged {
                         (
                             format!("整体补强锻件接管 {tag}"),
-                            "NB/T 47008-2017 (04-1484)".to_string(),
+                            "ASME B16.5 LWN / HG/T 20615-2009 (锻件材料 NB/T 47008-2017)".to_string(),
                             "自增强锻件接管，免补强圈".to_string(),
                         )
                     } else {
@@ -1215,6 +1215,136 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                     });
                     next_no += 1;
                 }
+                "agitator" => {
+                    let s_str = |k: &str, fb: &str| {
+                        att.params
+                            .get(k)
+                            .and_then(|v| v.as_str())
+                            .unwrap_or(fb)
+                            .to_string()
+                    };
+                    let f_val = |k: &str| {
+                        att.params
+                            .get(k)
+                            .and_then(|v| v.as_f64())
+                            .unwrap_or(0.0)
+                    };
+                    let mot_model = s_str("motor_model", "YE3-132S-4");
+                    let mot_std = s_str("motor_standard", "GB/T 28575-2020");
+                    let mot_kw = f_val("motor_power_kw");
+                    let mot_kg = round2(f_val("motor_mass_kg"));
+                    rows.push(BomRow {
+                        item_no: next_no,
+                        id: format!("{}_motor", att.id),
+                        category: "外购传动件".into(),
+                        name: "立式防爆/高效电动机".into(),
+                        spec: format!("{mot_model} {mot_kw:.2}kW B5立式"),
+                        standard: mot_std,
+                        material: "外购整机".into(),
+                        qty: 1,
+                        unit_mass_kg: mot_kg,
+                        total_mass_kg: mot_kg,
+                        blank_note: "外购标准件（按台采购）".into(),
+                    });
+                    next_no += 1;
+
+                    let red_model = s_str("reducer_model", "BLD3-23");
+                    let red_std = s_str("reducer_standard", "HG/T 3140-1978（BLD，尺寸/质量为估算）");
+                    let rpm = f_val("speed_rpm");
+                    let red_kg = round2(f_val("reducer_mass_kg"));
+                    rows.push(BomRow {
+                        item_no: next_no,
+                        id: format!("{}_reducer", att.id),
+                        category: "外购传动件".into(),
+                        name: "立式减速机".into(),
+                        spec: format!("{red_model} 输出{rpm:.0}rpm"),
+                        standard: red_std,
+                        material: "外购整机".into(),
+                        qty: 1,
+                        unit_mass_kg: red_kg,
+                        total_mass_kg: red_kg,
+                        blank_note: "外购标准件（按台采购）".into(),
+                    });
+                    next_no += 1;
+
+                    let frm_model = s_str("frame_model", "DJ-50");
+                    let frm_std = s_str("frame_standard", "HG/T 21566-1995");
+                    let frm_kg = round2(f_val("frame_mass_kg"));
+                    rows.push(BomRow {
+                        item_no: next_no,
+                        id: format!("{}_frame", att.id),
+                        category: "外购传动件".into(),
+                        name: "搅拌机架".into(),
+                        spec: frm_model,
+                        standard: frm_std,
+                        material: "HT200/Q235B".into(),
+                        qty: 1,
+                        unit_mass_kg: frm_kg,
+                        total_mass_kg: frm_kg,
+                        blank_note: "外购标准件（含轴承）".into(),
+                    });
+                    next_no += 1;
+
+                    let seal_lbl = s_str("seal_label", "釜用机械密封");
+                    let seal_std = s_str("seal_standard", "HG/T 2098-2011");
+                    let shaft_d = f_val("shaft_diam_mm");
+                    let seal_kg = round2(f_val("seal_mass_kg") + f_val("base_flange_mass_kg"));
+                    rows.push(BomRow {
+                        item_no: next_no,
+                        id: format!("{}_seal", att.id),
+                        category: "外购传动件".into(),
+                        name: format!("{seal_lbl}+安装底盖"),
+                        spec: format!("轴径d{shaft_d:.0} / 底盖Ø{:.0}", f_val("base_flange_od_mm")),
+                        standard: format!("{seal_std} / HG/T 21565-1995"),
+                        material: "外购成套".into(),
+                        qty: 1,
+                        unit_mass_kg: seal_kg,
+                        total_mass_kg: seal_kg,
+                        blank_note: "外购标准件（含底盖与静环座）".into(),
+                    });
+                    next_no += 1;
+
+                    let cpl_model = s_str("coupling_model", "D-d50");
+                    let cpl_kg = round2(f_val("coupling_mass_kg"));
+                    rows.push(BomRow {
+                        item_no: next_no,
+                        id: format!("{}_coupling", att.id),
+                        category: "外购传动件".into(),
+                        name: "联轴器".into(),
+                        spec: cpl_model,
+                        standard: "HG/T 21570-1995（D 型夹壳，尺寸/质量为估算）".into(),
+                        material: "45钢".into(),
+                        qty: 1,
+                        unit_mass_kg: cpl_kg,
+                        total_mass_kg: cpl_kg,
+                        blank_note: "外购标准件".into(),
+                    });
+                    next_no += 1;
+
+                    let imp_lbl = s_str("impeller_label", "桨式搅拌器");
+                    let imp_d = f_val("impeller_diam_mm");
+                    let stages = att
+                        .params
+                        .get("impeller_stages")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(2);
+                    let shaft_l = f_val("shaft_length_mm");
+                    let wet_kg = round2(f_val("shaft_impeller_mass_kg"));
+                    rows.push(BomRow {
+                        item_no: next_no,
+                        id: format!("{}_wetted", att.id),
+                        category: "搅拌接液件".into(),
+                        name: format!("搅拌轴与{imp_lbl}"),
+                        spec: format!("轴Ø{shaft_d:.0}×L{shaft_l:.0} + {stages}层桨Ø{imp_d:.0}"),
+                        standard: "HG/T 3796.1~12-2005 / HG/T 20569-2013".into(),
+                        material: mat,
+                        qty: 1,
+                        unit_mass_kg: wet_kg,
+                        total_mass_kg: wet_kg,
+                        blank_note: "厂内机加/焊接动平衡校验".into(),
+                    });
+                    next_no += 1;
+                }
                 "heating_coil" => {
                     let d_c = att
                         .params
@@ -1357,7 +1487,49 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                             .and_then(|v| v.as_f64())
                             .unwrap_or_else(|| mass::attachment_mass_kg(att)),
                     );
+                    let layers = att
+                        .params
+                        .get("lining_layers")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(1);
+                    let base_t = att
+                        .params
+                        .get("base_layer_thickness_mm")
+                        .and_then(|v| v.as_f64());
+                    let top_t = att
+                        .params
+                        .get("top_layer_thickness_mm")
+                        .and_then(|v| v.as_f64());
+                    let corner_r = att
+                        .params
+                        .get("corner_fillet_r_mm")
+                        .and_then(|v| v.as_f64());
+                    let heads_cnt = att
+                        .params
+                        .get("covered_heads")
+                        .and_then(|v| v.as_array())
+                        .map(|a| a.len())
+                        .unwrap_or(0);
+                    let nozzles_cnt = att
+                        .params
+                        .get("covered_nozzles")
+                        .and_then(|v| v.as_array())
+                        .map(|a| a.len())
+                        .unwrap_or(0);
                     let mut note_parts: Vec<String> = Vec::new();
+                    if layers >= 2 {
+                        if let (Some(bt), Some(tt)) = (base_t, top_t) {
+                            note_parts.push(format!("双层({bt:.1}+{tt:.1}mm)"));
+                        } else {
+                            note_parts.push("双层结构".into());
+                        }
+                    }
+                    if let Some(cr) = corner_r {
+                        note_parts.push(format!("内转角R{cr:.0}"));
+                    }
+                    if heads_cnt > 0 || nozzles_cnt > 0 {
+                        note_parts.push(format!("含封头{heads_cnt}件·管口翻边{nozzles_cnt}处"));
+                    }
                     if att
                         .params
                         .get("with_vent_hole")
@@ -1375,12 +1547,17 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                             note_parts.push("禁开Φ6通气孔".into());
                         }
                     }
+                    let spec_str = if layers >= 2 {
+                        format!("双层 δ{thk:.1}×L{len:.0} ({area:.2}m²)")
+                    } else {
+                        format!("δ{thk:.1}×L{len:.0} ({area:.2}m²)")
+                    };
                     rows.push(BomRow {
                         item_no: next_no,
                         id: att.id.clone(),
                         category: "防腐衬里".into(),
                         name: format!("防腐内衬层 {code}"),
-                        spec: format!("δ{thk:.1}×L{len:.0} ({area:.2}m²)"),
+                        spec: spec_str,
                         standard: std_str.into(),
                         material: mat_cn,
                         qty: 1,
@@ -1482,6 +1659,115 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                                     .get("bend_radius_mm")
                                     .and_then(|v| v.as_f64())
                                     .unwrap_or(152.0)
+                            ),
+                        ),
+                        "tee" => (
+                            "对焊等径三通".to_string(),
+                            format!(
+                                "T DN{:.0} Φ{:.1}×{:.1} C={:.0}",
+                                att.params.get("dn").and_then(|v| v.as_f64()).unwrap_or(100.0),
+                                att.params
+                                    .get("pipe_od_mm")
+                                    .and_then(|v| v.as_f64())
+                                    .unwrap_or(114.3),
+                                att.params
+                                    .get("wall_thickness_mm")
+                                    .and_then(|v| v.as_f64())
+                                    .unwrap_or(6.0),
+                                att.params
+                                    .get("center_to_end_c_mm")
+                                    .and_then(|v| v.as_f64())
+                                    .unwrap_or(105.0)
+                            ),
+                        ),
+                        "reducer" => (
+                            "对焊同心异径管".to_string(),
+                            format!(
+                                "R(C) DN{:.0}×DN{:.0} Φ{:.1}→{:.1}×{:.1} H={:.0}",
+                                att.params.get("dn").and_then(|v| v.as_f64()).unwrap_or(150.0),
+                                att.params
+                                    .get("small_dn")
+                                    .and_then(|v| v.as_f64())
+                                    .unwrap_or(100.0),
+                                att.params
+                                    .get("large_od_mm")
+                                    .and_then(|v| v.as_f64())
+                                    .unwrap_or(168.3),
+                                att.params
+                                    .get("small_od_mm")
+                                    .and_then(|v| v.as_f64())
+                                    .unwrap_or(114.3),
+                                att.params
+                                    .get("wall_thickness_mm")
+                                    .and_then(|v| v.as_f64())
+                                    .unwrap_or(7.0),
+                                att.params
+                                    .get("length_h_mm")
+                                    .and_then(|v| v.as_f64())
+                                    .unwrap_or(140.0)
+                            ),
+                        ),
+                        "pipe_cap" => (
+                            "钢制对焊管帽".to_string(),
+                            format!(
+                                "CAP DN{:.0} Φ{:.1}×{:.1} E={:.0}",
+                                att.params.get("dn").and_then(|v| v.as_f64()).unwrap_or(100.0),
+                                att.params
+                                    .get("pipe_od_mm")
+                                    .and_then(|v| v.as_f64())
+                                    .unwrap_or(114.3),
+                                att.params
+                                    .get("wall_thickness_mm")
+                                    .and_then(|v| v.as_f64())
+                                    .unwrap_or(6.0),
+                                att.params
+                                    .get("length_e_mm")
+                                    .and_then(|v| v.as_f64())
+                                    .unwrap_or(64.0)
+                            ),
+                        ),
+                        "spectacle_blind" => (
+                            "8字盲板".to_string(),
+                            format!(
+                                "DN{:.0} PN{} Ø{:.0}×t{:.0} A={:.0}",
+                                att.params.get("dn").and_then(|v| v.as_f64()).unwrap_or(100.0),
+                                att.params.get("pn_bar").and_then(|v| v.as_i64()).unwrap_or(16),
+                                att.params
+                                    .get("outer_d_mm")
+                                    .and_then(|v| v.as_f64())
+                                    .unwrap_or(162.0),
+                                att.params
+                                    .get("thickness_t_mm")
+                                    .and_then(|v| v.as_f64())
+                                    .unwrap_or(10.0),
+                                att.params
+                                    .get("center_dist_a_mm")
+                                    .and_then(|v| v.as_f64())
+                                    .unwrap_or(180.0)
+                            ),
+                        ),
+                        "steel_beam" => (
+                            format!(
+                                "热轧{}",
+                                att.params
+                                    .get("steel_category")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("型钢")
+                            ),
+                            format!(
+                                "{} L={:.0} ({:.2}kg/m)",
+                                att.params
+                                    .get("steel_designation")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("[10"),
+                                att.params
+                                    .get("beam_length_mm")
+                                    .and_then(|v| v.as_f64())
+                                    .unwrap_or(1000.0),
+                                att.params
+                                    .get("weight_kg_per_m")
+                                    .and_then(|v| v.as_f64())
+                                    .unwrap_or(10.01)
                             ),
                         ),
                         "platform" => (

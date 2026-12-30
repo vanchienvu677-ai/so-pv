@@ -1,0 +1,76 @@
+{
+  "name": "insert-coil",
+  "effect": "edit",
+  "input_schema": {
+    "type": "object",
+    "required": [
+      "parent_id"
+    ],
+    "properties": {
+      "target_body": {
+        "$ref": "#/$defs/target_body"
+      },
+      "parent_id": {
+        "type": "string",
+        "title": "父筒节 ID",
+        "x-solidcraft-choices": "hook"
+      },
+      "placement": {
+        "type": "string",
+        "title": "盘管位置",
+        "default": "internal",
+        "oneOf": [
+          {
+            "const": "internal",
+            "title": "内盘管（容器内部）",
+            "x-solidcraft-image": "images/coil-int.png"
+          },
+          {
+            "const": "external",
+            "title": "外盘管（壳体外壁）",
+            "x-solidcraft-image": "images/coil-ext.png"
+          }
+        ]
+      },
+      "coil_diameter_mm": {
+        "type": "number",
+        "title": "盘管中心圆直径 (mm)",
+        "description": "留空按筒体内/外径自动推算"
+      },
+      "tube_od_mm": {
+        "type": "number",
+        "title": "盘管管外径 (mm)",
+        "default": 57
+      },
+      "turns": {
+        "type": "number",
+        "title": "螺旋圈数",
+        "default": 8
+      },
+      "pitch_mm": {
+        "type": "number",
+        "title": "螺距 (mm)",
+        "default": 150
+      },
+      "axial_start_mm": {
+        "type": "number",
+        "title": "轴向起始位置 (mm)"
+      },
+      "material": {
+        "$ref": "#/$defs/material_default_s30408"
+      },
+      "if_revision": {
+        "$ref": "#/$defs/if_revision"
+      },
+      "edit_id": {
+        "$ref": "#/$defs/edit_id"
+      }
+    },
+    "x-solidcraft-icon": "icons/insert-coil.svg",
+    "x-solidcraft-field-order": "declared",
+    "title": "加热盘管",
+    "x-solidcraft-sections": "collapsible",
+    "x-solidcraft-submit-label": "生成 / 更新盘管"
+  },
+  "dialog_hook": true
+}

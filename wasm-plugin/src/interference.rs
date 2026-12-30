@@ -69,6 +69,7 @@ struct NozzleFootprint {
     parent_id: String,
     axial_mm: f64,
     angle_deg: f64,
+    radial_offset_mm: f64,
     dn: f64,
     pipe_od_mm: f64,
     flange_od_mm: f64,
@@ -213,6 +214,12 @@ fn collect_nozzles(
             .get("angle_deg")
             .and_then(|v| v.as_f64())
             .unwrap_or(0.0);
+        let radial_offset_mm = att
+            .params
+            .get("radial_offset_mm")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0)
+            .abs();
         let projection_mm = att
             .params
             .get("projection_mm")
@@ -238,6 +245,7 @@ fn collect_nozzles(
             parent_id: pid.to_string(),
             axial_mm,
             angle_deg,
+            radial_offset_mm,
             dn,
             pipe_od_mm,
             flange_od_mm,
@@ -293,12 +301,25 @@ pub fn analyze(doc: &Document, opts: &CheckOptions) -> CheckReport {
             let Some(&(ro, _, _, kind)) = main_info.get(n1.parent_id.as_str()) else {
                 continue;
             };
-            if kind != "shell" || ro <= 0.0 {
+            if ro <= 0.0 {
                 continue;
             }
-            let dx = n1.axial_mm - n2.axial_mm;
-            let d_arc = ro * (angle_diff_deg(n1.angle_deg, n2.angle_deg) * PI / 180.0);
-            let center_dist = (dx * dx + d_arc * d_arc).sqrt();
+            let center_dist = if kind == "shell" {
+                let dx = n1.axial_mm - n2.axial_mm;
+                let d_arc = ro * (angle_diff_deg(n1.angle_deg, n2.angle_deg) * PI / 180.0);
+                (dx * dx + d_arc * d_arc).sqrt()
+            } else if matches!(
+                kind,
+                "flat_head" | "elliptical_head" | "dished_head" | "spherical_head"
+            ) {
+                let a1 = n1.angle_deg * PI / 180.0;
+                let a2 = n2.angle_deg * PI / 180.0;
+                let dx = n1.radial_offset_mm * a1.cos() - n2.radial_offset_mm * a2.cos();
+                let dy = n1.radial_offset_mm * a1.sin() - n2.radial_offset_mm * a2.sin();
+                (dx * dx + dy * dy).sqrt()
+            } else {
+                continue;
+            };
 
             let shell_clear = center_dist - n1.shell_radius_mm() - n2.shell_radius_mm();
             let flange_clear = center_dist - n1.outer_radius_mm() - n2.outer_radius_mm();
@@ -384,14 +405,30 @@ pub fn analyze(doc: &Document, opts: &CheckOptions) -> CheckReport {
                     if n.parent_id != pair[0] && n.parent_id != pair[1] {
                         continue;
                     }
-                    let tn = main_info
+                    let (ro, tn, kind) = main_info
                         .get(n.parent_id.as_str())
-                        .map(|x| x.1)
-                        .unwrap_or(10.0);
+                        .map(|x| (x.0, x.1, x.3))
+                        .unwrap_or((0.0, 10.0, "shell"));
                     let threshold = opts
                         .min_weld_clearance_mm
                         .unwrap_or_else(|| (3.0 * tn).max(100.0));
-                    let clear = (n.axial_mm - seam_x).abs() - n.shell_radius_mm();
+                    let is_head = matches!(
+                        kind,
+                        "flat_head" | "elliptical_head" | "dished_head" | "spherical_head"
+                    );
+                    let clear = if kind == "flat_head" && ro > 0.0 {
+                        // 平盖管口按径向距封头外缘环焊缝净距判定
+                        let r_inner = (ro - tn).max(0.0);
+                        r_inner - n.radial_offset_mm - n.shell_radius_mm()
+                    } else if is_head && ro > 0.0 {
+                        // 成型封头管口按母线近似距切线/环焊缝净距判定
+                        let r_inner = (ro - tn).max(0.0);
+                        let radial_margin = (r_inner - n.radial_offset_mm).max(0.0);
+                        let axial_margin = (n.axial_mm - seam_x).abs();
+                        radial_margin.hypot(axial_margin) - n.shell_radius_mm()
+                    } else {
+                        (n.axial_mm - seam_x).abs() - n.shell_radius_mm()
+                    };
                     if clear < 0.0 {
                         issues.push(InterferenceIssue {
                             severity: "error",
@@ -399,10 +436,17 @@ pub fn analyze(doc: &Document, opts: &CheckOptions) -> CheckReport {
                             items: vec![n.tag.clone(), w.id.clone()],
                             actual_mm: round1(clear),
                             threshold_mm: round1(threshold),
-                            message: format!(
-                                "管口 {} 开孔/补强区压跨环焊缝 {}（X={:.0} mm，净距 {:.1} mm）",
-                                n.tag, w.id, seam_x, clear
-                            ),
+                            message: if is_head {
+                                format!(
+                                    "封头管口 {} 开孔/补强区压跨边缘环焊缝 {}（径向偏心 {:.0} mm，净距 {:.1} mm）",
+                                    n.tag, w.id, n.radial_offset_mm, clear
+                                )
+                            } else {
+                                format!(
+                                    "管口 {} 开孔/补强区压跨环焊缝 {}（X={:.0} mm，净距 {:.1} mm）",
+                                    n.tag, w.id, seam_x, clear
+                                )
+                            },
                         });
                     } else if clear < threshold {
                         issues.push(InterferenceIssue {
@@ -631,6 +675,29 @@ pub fn analyze(doc: &Document, opts: &CheckOptions) -> CheckReport {
         .chambers
         .iter()
         .any(|ch| ch.design_pressure_mpa.map(|p| p < 0.0).unwrap_or(false));
+    let min_design_temp_c = doc
+        .tech_spec
+        .chambers
+        .iter()
+        .filter_map(|ch| ch.design_temp_c)
+        .reduce(f64::min);
+    let any_stress_corrosion = doc.tech_spec.chambers.iter().any(|ch| {
+        ch.extra
+            .get("stress_corrosion")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+    });
+    let any_extreme_hazard = doc
+        .tech_spec
+        .chambers
+        .iter()
+        .any(|ch| ch.toxicity_hazard.as_deref() == Some("extreme"));
+    let pwht_ctx = catalog::PwhtContext {
+        design_temp_c: min_design_temp_c,
+        stress_corrosion: any_stress_corrosion,
+        extreme_hazard: any_extreme_hazard,
+        preheated_100c: false,
+    };
     for c in &a.main_components {
         let mat = c
             .params
@@ -643,18 +710,18 @@ pub fn analyze(doc: &Document, opts: &CheckOptions) -> CheckReport {
             .or_else(|| c.params.get("thickness_mm"))
             .and_then(|v| v.as_f64())
             .unwrap_or(0.0);
-        if tn > 0.0 && !any_pwht_enabled && catalog::gb150_pwht_required(mat, tn) == Some(true) {
+        if tn > 0.0
+            && !any_pwht_enabled
+            && catalog::gb150_pwht_required_with_context(mat, tn, pwht_ctx) == Some(true)
+        {
             issues.push(InterferenceIssue {
                 severity: "warning",
                 kind: "pwht_required_but_disabled",
                 items: vec![c.id.clone()],
                 actual_mm: round1(tn),
-                threshold_mm: match catalog::gb150_pwht_rule(mat) {
-                    catalog::PwhtRule::RequiredByThickness(lim) => lim,
-                    _ => 0.0,
-                },
+                threshold_mm: catalog::gb150_pwht_threshold_mm(mat, pwht_ctx).unwrap_or(0.0),
                 message: format!(
-                    "主构件 {}（{}，δn={:.1} mm）按 GB/T 150.4-2024 表 4 须进行焊后热处理（PWHT），但技术特性表尚未勾选 PWHT",
+                    "主构件 {}（{}，δn={:.1} mm）按 GB/T 150.4-2024 表 4/8.4.3 须进行焊后热处理（PWHT），但技术特性表尚未勾选 PWHT",
                     c.id, mat, tn
                 ),
             });
@@ -677,37 +744,240 @@ pub fn analyze(doc: &Document, opts: &CheckOptions) -> CheckReport {
             }
         }
     }
-    if has_vacuum_chamber {
-        for att in &a.attachments {
-            let is_lining = att.kind == "internal"
+    let mut has_rubber_lining = a.main_components.iter().any(|c| {
+        c.params
+            .get("material")
+            .and_then(|v| v.as_str())
+            .and_then(catalog::lining_spec)
+            .map(|l| crate::builders::lining::is_rubber_lining(l.code))
+            .unwrap_or(false)
+    });
+    for att in &a.attachments {
+        let is_lining = att.kind == "lining"
+            || (att.kind == "internal"
                 && att
                     .params
                     .get("internal_type")
                     .and_then(|v| v.as_str())
-                    == Some("lining");
-            if !is_lining {
-                continue;
+                    == Some("lining"));
+        if !is_lining {
+            continue;
+        }
+        let lmat = att
+            .params
+            .get("lining_code")
+            .or_else(|| att.params.get("lining_material"))
+            .or_else(|| att.params.get("material"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if let Some(lin) = crate::standards::data::materials_data::lookup_lining(lmat)
+            .or_else(|| catalog::lining_spec(lmat))
+        {
+            if has_vacuum_chamber && !lin.vacuum_safe {
+                issues.push(InterferenceIssue {
+                    severity: "error",
+                    kind: "lining_vacuum_violation",
+                    items: vec![att.id.clone()],
+                    actual_mm: lin.default_thickness_mm,
+                    threshold_mm: 0.0,
+                    message: format!(
+                        "防腐内衬 {} 选用 {}（{}）松衬，但技术特性表含负压工况，存在衬里吸瘪脱层风险",
+                        att.id, lmat, lin.name_cn
+                    ),
+                });
             }
-            let lmat = att
-                .params
-                .get("lining_material")
-                .or_else(|| att.params.get("material"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-            if let Some(lin) = catalog::lining_spec(lmat) {
-                if !lin.vacuum_safe {
+            if crate::builders::lining::is_rubber_lining(lin.code) {
+                has_rubber_lining = true;
+                // HG/T 20677-2013（推荐性）/ HG/T 20678-2023 / GB/T 18241.1-2014 衬胶设备规范校核
+                let layers = att
+                    .params
+                    .get("lining_layers")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(1);
+                if layers < 2 {
                     issues.push(InterferenceIssue {
-                        severity: "error",
-                        kind: "lining_vacuum_violation",
+                        severity: "warning",
+                        kind: "rubber_lining_single_layer",
                         items: vec![att.id.clone()],
-                        actual_mm: lin.default_thickness_mm,
-                        threshold_mm: 0.0,
+                        actual_mm: layers as f64,
+                        threshold_mm: 2.0,
                         message: format!(
-                            "防腐内衬 {} 选用 {}（{}）松衬，但技术特性表含负压工况，存在衬里吸瘪脱层风险",
-                            att.id, lmat, lin.name_cn
+                            "衬胶层 {}（{}）当前为单层结构；HG/T 20677-2013 推荐硬胶底层+软胶面层（1~2 层，总厚 3~8 mm），单层硬/半硬胶亦允许（单层软胶建议改双层）",
+                            att.id, lin.code
                         ),
                     });
                 }
+                if let Some(cr) = att.params.get("corner_fillet_r_mm").and_then(|v| v.as_f64()) {
+                    if cr < 5.0 {
+                        issues.push(InterferenceIssue {
+                            severity: "error",
+                            kind: "rubber_lining_fillet_too_small",
+                            items: vec![att.id.clone()],
+                            actual_mm: round1(cr),
+                            threshold_mm: 5.0,
+                            message: format!(
+                                "衬胶层 {} 壳体内转角圆弧半径 R{:.1} mm 小于 HG/T 20678-2023 建议下限 R5.0 mm（推荐 R10 mm；该标准为推荐性标准，R5 条款原文待核）",
+                                att.id, cr
+                            ),
+                        });
+                    }
+                }
+                if let Some(nr) = att.params.get("nozzle_fillet_r_mm").and_then(|v| v.as_f64()) {
+                    if nr < 5.0 {
+                        issues.push(InterferenceIssue {
+                            severity: "error",
+                            kind: "rubber_lining_fillet_too_small",
+                            items: vec![att.id.clone()],
+                            actual_mm: round1(nr),
+                            threshold_mm: 5.0,
+                            message: format!(
+                                "衬胶层 {} 接管及法兰翻边圆弧半径 R{:.1} mm 小于 HG/T 20677-2013 建议下限 R5.0 mm（推荐 R6 mm）",
+                                att.id, nr
+                            ),
+                        });
+                    }
+                }
+                if att.params.get("cover_nozzles").and_then(|v| v.as_bool()) == Some(false)
+                    && !nozzles.is_empty()
+                {
+                    issues.push(InterferenceIssue {
+                        severity: "warning",
+                        kind: "rubber_lining_no_flange_turnover",
+                        items: vec![att.id.clone()],
+                        actual_mm: 0.0,
+                        threshold_mm: 1.0,
+                        message: format!(
+                            "衬胶层 {} 未开启管口衬里及法兰密封面翻边，按 HG/T 20677-2013 衬胶层须延伸至接管法兰密封面",
+                            att.id
+                        ),
+                    });
+                }
+            }
+        }
+    }
+    if has_rubber_lining {
+        for n in &nozzles {
+            if n.dn > 0.0 && n.dn < 50.0 {
+                issues.push(InterferenceIssue {
+                    severity: "warning",
+                    kind: "rubber_lining_small_nozzle",
+                    items: vec![n.tag.clone()],
+                    actual_mm: round1(n.dn),
+                    threshold_mm: 50.0,
+                    message: format!(
+                        "衬胶设备管口 {}（DN{:.0}）公称直径小于 DN50，按 HG/T 20678-2023 难以手工衬胶施工，建议加大至 DN50 或改用耐蚀合金/衬塑短管",
+                        n.tag, n.dn
+                    ),
+                });
+            }
+        }
+    }
+
+    // 5b) 搅拌器桨叶与筒体内壁/衬里/内盘管径向净距校核（HG/T 20569-2013）
+    let min_shell_di = a
+        .main_components
+        .iter()
+        .filter(|c| c.kind == "shell")
+        .map(|c| {
+            let (ro, tn) = shell_outer_radius_and_tn(c);
+            (ro - tn) * 2.0
+        })
+        .filter(|&d| d > 0.0)
+        .reduce(f64::min);
+    let max_lining_thk: f64 = a
+        .attachments
+        .iter()
+        .filter(|t| {
+            t.kind == "lining"
+                || t.params.get("internal_type").and_then(|v| v.as_str()) == Some("lining")
+        })
+        .filter_map(|t| {
+            t.params
+                .get("lining_thickness_mm")
+                .or_else(|| t.params.get("thickness_mm"))
+                .and_then(|v| v.as_f64())
+        })
+        .fold(0.0, f64::max);
+    let min_inner_coil_id: Option<f64> = a
+        .attachments
+        .iter()
+        .filter(|t| {
+            t.kind == "heating_coil"
+                && t.params.get("placement").and_then(|v| v.as_str()) != Some("external")
+        })
+        .filter_map(|t| {
+            let cd = t.params.get("coil_diameter_mm").and_then(|v| v.as_f64())?;
+            let tod = t.params.get("tube_od_mm").and_then(|v| v.as_f64()).unwrap_or(57.0);
+            Some((cd - tod).max(0.0))
+        })
+        .reduce(f64::min);
+    for att in &a.attachments {
+        if att.kind != "agitator" {
+            continue;
+        }
+        let imp_d = att
+            .params
+            .get("impeller_diam_mm")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0);
+        if imp_d <= 0.0 {
+            continue;
+        }
+        if let Some(di) = min_shell_di {
+            let eff_di = (di - 2.0 * max_lining_thk).max(0.0);
+            let radial_clear = (eff_di - imp_d) * 0.5;
+            if radial_clear <= 0.0 {
+                issues.push(InterferenceIssue {
+                    severity: "error",
+                    kind: "agitator_shell_overlap",
+                    items: vec![att.id.clone()],
+                    actual_mm: round1(radial_clear),
+                    threshold_mm: 25.0,
+                    message: format!(
+                        "搅拌器 {} 桨径 Ø{:.0} mm 超出筒体有效内径 Ø{:.0} mm（含衬里），将与筒壁碰撞",
+                        att.id, imp_d, eff_di
+                    ),
+                });
+            } else if radial_clear < 25.0 {
+                issues.push(InterferenceIssue {
+                    severity: "warning",
+                    kind: "agitator_shell_clearance",
+                    items: vec![att.id.clone()],
+                    actual_mm: round1(radial_clear),
+                    threshold_mm: 25.0,
+                    message: format!(
+                        "搅拌器 {} 桨端距筒体/衬里内壁单边间隙仅 {:.1} mm（建议 ≥ 25 mm）",
+                        att.id, radial_clear
+                    ),
+                });
+            }
+        }
+        if let Some(coil_id) = min_inner_coil_id {
+            let coil_clear = (coil_id - imp_d) * 0.5;
+            if coil_clear <= 0.0 {
+                issues.push(InterferenceIssue {
+                    severity: "error",
+                    kind: "agitator_coil_overlap",
+                    items: vec![att.id.clone()],
+                    actual_mm: round1(coil_clear),
+                    threshold_mm: 40.0,
+                    message: format!(
+                        "搅拌器 {} 桨径 Ø{:.0} mm 与内盘管内缘 Ø{:.0} mm 发生旋转干涉",
+                        att.id, imp_d, coil_id
+                    ),
+                });
+            } else if coil_clear < 40.0 {
+                issues.push(InterferenceIssue {
+                    severity: "warning",
+                    kind: "agitator_coil_clearance",
+                    items: vec![att.id.clone()],
+                    actual_mm: round1(coil_clear),
+                    threshold_mm: 40.0,
+                    message: format!(
+                        "搅拌器 {} 桨端距内盘管单边净距仅 {:.1} mm（建议 ≥ 40 mm）",
+                        att.id, coil_clear
+                    ),
+                });
             }
         }
     }
@@ -957,5 +1227,191 @@ mod tests {
         let r = analyze(&doc, &CheckOptions::default());
         assert_eq!(r.error_count, 0);
         assert_eq!(r.warning_count, 0);
+    }
+
+    #[test]
+    fn flat_head_nozzles_use_radial_weld_clearance_and_pairwise_check() {
+        let mut doc = Document::default();
+        let a = doc.assembly_mut();
+        a.orientation = "vertical".into();
+        a.main_components.push(MainComponent {
+            id: "shell_1".into(),
+            kind: "shell".into(),
+            component: "SHELL_DN3500_c1".into(),
+            params: json!({
+                "diameter_basis": "ID",
+                "diameter_mm": 3500.0,
+                "nominal_thickness_mm": 10.0,
+                "length_mm": 6800.0
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: Map::new(),
+        });
+        a.main_components.push(MainComponent {
+            id: "head_2".into(),
+            kind: "flat_head".into(),
+            component: "HEAD_FLAT_DN3500_c2".into(),
+            params: json!({
+                "diameter_basis": "ID",
+                "diameter_mm": 3500.0,
+                "thickness_mm": 10.0,
+                "direction": "+X"
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: Map::new(),
+        });
+        a.welds.push(Weld {
+            id: "w_girth_2".into(),
+            kind: "girth".into(),
+            joint: Some(vec!["shell_1".into(), "head_2".into()]),
+            component_id: None,
+            attachment_id: None,
+            angle_deg: None,
+            detection_ratio_pct: Some(20.0),
+            grade: Some("II".into()),
+            extra: Map::new(),
+        });
+        // N3 位于上平盖中心, M1 位于偏心 1050 mm -> 均不压跨环焊缝，也不互相干涉
+        a.attachments.push(Attachment {
+            id: "nozzle_3".into(),
+            kind: "nozzle_manhole".into(),
+            parent_id: Some("head_2".into()),
+            component: Some("NOZZLE_N3".into()),
+            params: json!({
+                "tag": "N3",
+                "dn": 300.0,
+                "pipe_od_mm": 323.9,
+                "flange_od_mm": 445.0,
+                "angle_deg": 0.0,
+                "radial_offset_mm": 0.0,
+                "abs_z_mm": 6810.0
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: Map::new(),
+        });
+        a.attachments.push(Attachment {
+            id: "manhole_1".into(),
+            kind: "nozzle_manhole".into(),
+            parent_id: Some("head_2".into()),
+            component: Some("MANHOLE_M1".into()),
+            params: json!({
+                "tag": "M1",
+                "dn": 500.0,
+                "pipe_od_mm": 530.0,
+                "flange_od_mm": 715.0,
+                "angle_deg": 270.0,
+                "radial_offset_mm": 1050.0,
+                "abs_z_mm": 6810.0,
+                "is_manhole": true
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: Map::new(),
+        });
+
+        let clean = analyze(&doc, &CheckOptions::default());
+        assert_eq!(clean.error_count, 0, "平盖中心与合理偏心人孔不应误报压跨环焊缝: {:?}", clean.issues);
+        assert_eq!(clean.warning_count, 0, "合理净距不应误报警告: {:?}", clean.issues);
+
+        // 再加一个紧贴平盖边缘且压跨环焊缝的管口 N4 (r=1600, OD=323.9 -> 1750 - 1600 - 161.95 < 0)
+        doc.assembly_mut().attachments.push(Attachment {
+            id: "nozzle_4".into(),
+            kind: "nozzle_manhole".into(),
+            parent_id: Some("head_2".into()),
+            component: Some("NOZZLE_N4".into()),
+            params: json!({
+                "tag": "N4",
+                "dn": 300.0,
+                "pipe_od_mm": 323.9,
+                "flange_od_mm": 445.0,
+                "angle_deg": 90.0,
+                "radial_offset_mm": 1600.0,
+                "abs_z_mm": 6810.0
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: Map::new(),
+        });
+        // 再加一个与 N3 重叠的管口 N5 (r=120)
+        doc.assembly_mut().attachments.push(Attachment {
+            id: "nozzle_5".into(),
+            kind: "nozzle_manhole".into(),
+            parent_id: Some("head_2".into()),
+            component: Some("NOZZLE_N5".into()),
+            params: json!({
+                "tag": "N5",
+                "dn": 150.0,
+                "pipe_od_mm": 168.3,
+                "flange_od_mm": 285.0,
+                "angle_deg": 0.0,
+                "radial_offset_mm": 120.0,
+                "abs_z_mm": 6810.0
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: Map::new(),
+        });
+
+        let bad = analyze(&doc, &CheckOptions::default());
+        assert!(bad.issues.iter().any(|i| i.kind == "nozzle_girth_weld_overlap" && i.items.contains(&"N4".to_string())));
+        assert!(bad.issues.iter().any(|i| i.kind == "nozzle_nozzle_overlap" && i.items.contains(&"N5".to_string())));
+    }
+
+    #[test]
+    fn detects_rubber_lining_standard_violations() {
+        let mut doc = sample_vessel();
+        let a = doc.assembly_mut();
+        a.attachments.push(Attachment {
+            id: "lining_1".into(),
+            kind: "lining".into(),
+            parent_id: Some("shell_1".into()),
+            component: Some("LINING_IIR_c3".into()),
+            params: json!({
+                "internal_type": "lining",
+                "lining_code": "IIR",
+                "lining_layers": 1,
+                "corner_fillet_r_mm": 3.0,
+                "nozzle_fillet_r_mm": 4.0,
+                "cover_nozzles": false
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: Map::new(),
+        });
+        a.attachments.push(Attachment {
+            id: "n_small".into(),
+            kind: "nozzle_manhole".into(),
+            parent_id: Some("shell_1".into()),
+            component: Some("NOZZLE_N9".into()),
+            params: json!({
+                "tag": "N9",
+                "dn": 25.0,
+                "pipe_od_mm": 32.0,
+                "flange_od_mm": 115.0,
+                "angle_deg": 90.0,
+                "axial_pos_mm": 2000.0,
+                "axial_ref": "left_tl",
+                "projection_mm": 200.0
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: Map::new(),
+        });
+        let rep = analyze(&doc, &CheckOptions::default());
+        assert!(rep.issues.iter().any(|i| i.kind == "rubber_lining_single_layer"));
+        assert!(rep.issues.iter().any(|i| i.kind == "rubber_lining_fillet_too_small"));
+        assert!(rep.issues.iter().any(|i| i.kind == "rubber_lining_no_flange_turnover"));
+        assert!(rep.issues.iter().any(|i| i.kind == "rubber_lining_small_nozzle"));
     }
 }

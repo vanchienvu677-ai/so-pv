@@ -590,9 +590,9 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     let tie_count = tie_rod.map(|r| r.min_count).unwrap_or(4);
     let tie_la = tie_rod
         .map(|r| r.thread_depth_la_mm)
-        .unwrap_or(15.0)
+        .unwrap_or(16.0)
         .min(ts_thk * 0.65);
-    let hole_tol = catalog::find_gb151_tubesheet_hole_tolerance(input.tube_od_mm, &input.grade);
+    let hole_tol = catalog::find_gb151_tubesheet_hole_tolerance(input.tube_od_mm, &input.grade, baffle_span);
     let ts_hole_dia = hole_tol
         .map(|h| h.tubesheet_hole_dia_mm)
         .unwrap_or(input.tube_od_mm + 0.2);

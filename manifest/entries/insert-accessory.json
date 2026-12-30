@@ -1,0 +1,343 @@
+{
+  "name": "insert-accessory",
+  "effect": "edit",
+  "input_schema": {
+    "type": "object",
+    "required": [
+      "parent_id",
+      "accessory_type"
+    ],
+    "properties": {
+      "target_body": {
+        "$ref": "#/$defs/target_body_x_solidcraft_section__1"
+      },
+      "parent_id": {
+        "type": "string",
+        "title": "父筒节 ID",
+        "x-solidcraft-choices": "hook"
+      },
+      "accessory_type": {
+        "type": "string",
+        "title": "附件类型",
+        "default": "lifting_lug",
+        "oneOf": [
+          {
+            "const": "lifting_lug",
+            "title": "吊耳 (HG/T 21574-2018 · 支持筒节/封头)",
+            "x-solidcraft-image": "images/acc-lug.png"
+          },
+          {
+            "const": "nameplate",
+            "title": "铭牌及支架 (TSG 21-2016 / NB/T 47015-2023)",
+            "x-solidcraft-image": "images/acc-np.png"
+          },
+          {
+            "const": "earthing_lug",
+            "title": "接地耳 (HG/T 20675-1990 · 带 Ø12 螺栓孔)",
+            "x-solidcraft-image": "images/acc-earth.png"
+          },
+          {
+            "const": "sight_glass",
+            "title": "带颈视镜 (NB/T 47017-2011 · 含螺栓孔/视窗)",
+            "x-solidcraft-image": "images/acc-sg.png"
+          },
+          {
+            "const": "level_gauge",
+            "title": "液位计 (HG/T 21588~21590-1995 / HG/T 21584-1995 · 含配对垫片与螺栓)",
+            "x-solidcraft-image": "images/acc-lg.png"
+          },
+          {
+            "const": "safety_valve",
+            "title": "弹簧安全阀 (GB/T 12243-2021)",
+            "x-solidcraft-image": "images/acc-sv.png"
+          },
+          {
+            "const": "rupture_disc",
+            "title": "爆破片安全装置 (GB/T 567.1-2012 · 含夹持器与配对法兰)",
+            "x-solidcraft-image": "images/acc-rd.png"
+          },
+          {
+            "const": "breather_valve",
+            "title": "储罐呼吸阀 (SY/T 0511.1-2010)",
+            "x-solidcraft-image": "images/acc-bv.png"
+          },
+          {
+            "const": "flame_arrestor",
+            "title": "管道阻火器 (GB 5908-2024 / GB/T 13347-2010)",
+            "x-solidcraft-image": "images/acc-fa.png"
+          },
+          {
+            "const": "elbow",
+            "title": "90° 钢制对焊弯头 (GB/T 12459-2025 · LR 1.5D / SR 1.0D)",
+            "x-solidcraft-image": "images/elbow-lr.png"
+          },
+          {
+            "const": "tee",
+            "title": "对焊等径三通 (GB/T 12459-2025 · 表8)"
+          },
+          {
+            "const": "reducer",
+            "title": "对焊同心异径管 / 大小头 (GB/T 12459-2025 · 表10)"
+          },
+          {
+            "const": "pipe_cap",
+            "title": "钢制对焊管帽 (GB/T 12459-2025 · 表9)"
+          },
+          {
+            "const": "spectacle_blind",
+            "title": "8 字盲板 (HG/T 21547-2016 · RF 突面)"
+          },
+          {
+            "const": "steel_beam",
+            "title": "热轧型钢：槽钢 / 工字钢 / 角钢 / H型钢 (GB/T 706 / 11263)"
+          },
+          {
+            "const": "platform",
+            "title": "操作平台 (GB 4053.3-2025 · 含护栏/踢脚板/牛腿)",
+            "x-solidcraft-image": "images/acc-plat.png"
+          },
+          {
+            "const": "ladder",
+            "title": "钢直梯 (GB 4053.1-2025 · 含踏棍/撑脚/护笼)",
+            "x-solidcraft-image": "images/acc-lad.png"
+          }
+        ]
+      },
+      "material": {
+        "$ref": "#/$defs/material_default_q345r"
+      },
+      "lug_style": {
+        "type": "string",
+        "title": "吊耳型式 (HG/T 21574-2018)",
+        "default": "SP",
+        "oneOf": [
+          {
+            "const": "SP",
+            "title": "SP 侧壁板式吊耳",
+            "x-solidcraft-image": "images/lug-sp.png"
+          },
+          {
+            "const": "HP",
+            "title": "HP 封头板式吊耳",
+            "x-solidcraft-image": "images/lug-hp.png"
+          },
+          {
+            "const": "TPB",
+            "title": "TPB 顶部板式吊耳",
+            "x-solidcraft-image": "images/lug-tpb.png"
+          },
+          {
+            "const": "AX",
+            "title": "AX 轴式吊耳（管式轴耳）",
+            "x-solidcraft-image": "images/lug-ax.png"
+          }
+        ],
+        "x-solidcraft-visible-when": {
+          "field": "accessory_type",
+          "eq": "lifting_lug"
+        },
+        "x-solidcraft-section": "规格参数"
+      },
+      "load_ton": {
+        "type": "number",
+        "title": "吊耳额定起重量 (t)",
+        "default": 5,
+        "x-solidcraft-visible-when": {
+          "field": "accessory_type",
+          "eq": "lifting_lug"
+        }
+      },
+      "is_tailing": {
+        "type": "boolean",
+        "title": "溜尾吊耳 (HG/T 21574-2018)",
+        "description": "勾选标记为溜尾吊耳，不勾选为主吊耳",
+        "default": false,
+        "x-solidcraft-visible-when": {
+          "field": "accessory_type",
+          "eq": "lifting_lug"
+        }
+      },
+      "dn": {
+        "type": "number",
+        "title": "公称通径 DN (mm)",
+        "default": 80
+      },
+      "center_distance_mm": {
+        "type": "number",
+        "title": "液位计中心距 (mm)",
+        "default": 800,
+        "x-solidcraft-visible-when": {
+          "field": "accessory_type",
+          "eq": "level_gauge"
+        }
+      },
+      "pn_bar": {
+        "type": "integer",
+        "title": "公称压力 PN (bar)",
+        "enum": [
+          16,
+          40
+        ],
+        "default": 16,
+        "x-solidcraft-visible-when": {
+          "field": "accessory_type",
+          "in": [
+            "safety_valve",
+            "rupture_disc",
+            "spectacle_blind"
+          ]
+        }
+      },
+      "small_dn": {
+        "type": "number",
+        "title": "异径管小端公称通径 DN (mm)",
+        "default": 100,
+        "x-solidcraft-visible-when": {
+          "field": "accessory_type",
+          "eq": "reducer"
+        }
+      },
+      "elbow_radius_kind": {
+        "type": "string",
+        "title": "弯头曲率半径型式 (GB/T 12459-2025)",
+        "default": "LR",
+        "oneOf": [
+          {
+            "const": "LR",
+            "title": "LR 长半径 (1.5D · 表2)",
+            "x-solidcraft-image": "images/elbow-lr.png"
+          },
+          {
+            "const": "SR",
+            "title": "SR 短半径 (1.0D · 表5)",
+            "x-solidcraft-image": "images/elbow-sr.png"
+          }
+        ],
+        "x-solidcraft-visible-when": {
+          "field": "accessory_type",
+          "eq": "elbow"
+        }
+      },
+      "pipe_series": {
+        "type": "string",
+        "title": "管件钢管外径系列",
+        "default": "A",
+        "oneOf": [
+          {
+            "const": "A",
+            "title": "A (I 系列 · 大外径)"
+          },
+          {
+            "const": "B",
+            "title": "B (II 系列 · 小外径)"
+          }
+        ],
+        "x-solidcraft-visible-when": {
+          "field": "accessory_type",
+          "in": [
+            "elbow",
+            "tee",
+            "pipe_cap"
+          ]
+        }
+      },
+      "wall_thickness_mm": {
+        "type": "number",
+        "title": "管件壁厚 (mm，留空按标准默认)",
+        "x-solidcraft-visible-when": {
+          "field": "accessory_type",
+          "in": [
+            "elbow",
+            "tee",
+            "reducer",
+            "pipe_cap"
+          ]
+        }
+      },
+      "steel_designation": {
+        "type": "string",
+        "title": "型钢型号 (如 [10 / [16a / I20a / L50x5 / HW200x200)",
+        "default": "[10",
+        "x-solidcraft-visible-when": {
+          "field": "accessory_type",
+          "eq": "steel_beam"
+        }
+      },
+      "beam_length_mm": {
+        "type": "number",
+        "title": "型钢长度 (mm)",
+        "default": 1000,
+        "x-solidcraft-visible-when": {
+          "field": "accessory_type",
+          "eq": "steel_beam"
+        }
+      },
+      "platform_width_mm": {
+        "type": "number",
+        "title": "平台宽度 (mm)",
+        "default": 800,
+        "x-solidcraft-visible-when": {
+          "field": "accessory_type",
+          "eq": "platform"
+        }
+      },
+      "platform_arc_deg": {
+        "type": "number",
+        "title": "平台包角 (°)",
+        "default": 180,
+        "x-solidcraft-visible-when": {
+          "field": "accessory_type",
+          "eq": "platform"
+        }
+      },
+      "ladder_length_mm": {
+        "type": "number",
+        "title": "钢直梯高度 (mm)",
+        "default": 3600,
+        "x-solidcraft-visible-when": {
+          "field": "accessory_type",
+          "eq": "ladder"
+        }
+      },
+      "with_cage": {
+        "type": "boolean",
+        "title": "配 Ø700 安全护笼 (>3m 默认开启)",
+        "default": true,
+        "x-solidcraft-visible-when": {
+          "field": "accessory_type",
+          "eq": "ladder"
+        }
+      },
+      "angle_deg": {
+        "type": "number",
+        "title": "方位角 (°)",
+        "default": 0,
+        "x-solidcraft-section": "定位"
+      },
+      "axial_pos_mm": {
+        "type": "number",
+        "title": "轴向位置 (mm)"
+      },
+      "axial_ref": {
+        "$ref": "#/$defs/axial_ref"
+      },
+      "standoff_mm": {
+        "type": "number",
+        "title": "伸出/离壁距离 (mm)",
+        "default": 100
+      },
+      "if_revision": {
+        "$ref": "#/$defs/if_revision"
+      },
+      "edit_id": {
+        "$ref": "#/$defs/edit_id"
+      }
+    },
+    "x-solidcraft-icon": "icons/insert-accessory.svg",
+    "x-solidcraft-field-order": "declared",
+    "title": "设备附件",
+    "x-solidcraft-sections": "collapsible",
+    "x-solidcraft-submit-label": "生成 / 更新附件"
+  },
+  "dialog_hook": true
+}

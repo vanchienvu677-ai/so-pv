@@ -357,6 +357,9 @@ pub fn update(params: &Value) -> Result<Value, PluginError> {
             if let Some(pwht) = opt_bool(params, "pwht") {
                 ch.pwht = Some(pwht);
             }
+            if let Some(sc) = opt_bool(params, "stress_corrosion") {
+                ch.extra.insert("stress_corrosion".into(), serde_json::json!(sc));
+            }
             if let Some(tm) = opt_str(params, "test_medium") {
                 ch.test_medium = Some(tm.to_string());
             }

@@ -1,12 +1,14 @@
 //! 工程交付清单子系统（BOM / 管口表 / 2D 工程图三表合一）。
 
 mod bom;
+mod deliverables;
 mod drawing_sheet;
 mod format;
 mod nozzle_table;
 
 #[cfg(test)]
 pub use bom::build_bom;
+pub use deliverables::{run_labels, run_print_pack, run_quote};
 pub use drawing_sheet::{run_bom, run_drawing_sheet, run_nozzle_table};
 #[cfg(test)]
 pub use nozzle_table::build_nozzle_table;

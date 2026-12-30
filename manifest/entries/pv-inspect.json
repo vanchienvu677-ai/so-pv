@@ -1,0 +1,34 @@
+{
+  "name": "pv-inspect",
+  "effect": "edit",
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": true,
+    "properties": {
+      "row": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "title": "面板事件行 ID",
+        "description": "由面板点选/双击事件传入（可为空）；直接调用时可填构件 ID"
+      },
+      "target_row": {
+        "type": "string",
+        "title": "目标构件 ID",
+        "description": "从当前设备结构树中选择要查看或编辑的构件",
+        "x-solidcraft-choices": "hook"
+      },
+      "open_form": {
+        "type": "boolean",
+        "title": "打开参数编辑弹窗",
+        "description": "勾选后直接弹出该构件对应的参数编辑表单并回填当前值（面板事件中不自动弹窗）"
+      }
+    },
+    "title": "构件详情",
+    "x-solidcraft-icon": "icons/pv-inspect.svg",
+    "x-solidcraft-preview": false,
+    "x-solidcraft-submit-label": "查看 / 编辑构件"
+  },
+  "dialog_hook": true
+}

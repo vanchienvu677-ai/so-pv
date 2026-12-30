@@ -27,20 +27,72 @@ pub struct StrengthReport {
     pub findings: Vec<StrengthFinding>,
 }
 
-/// 常用压力容器钢材常温 / 设计温度保守许用应力查表（MPa，参考 GB/T 150.2-2024 常见厚板档）。
-pub fn allowable_stress_mpa(material: &str, temp_c: f64) -> (f64, f64) {
+/// 常用压力容器钢材常温 / 设计温度许用应力查表（MPa，严格对齐 GB/T 150.2-2024 附录 C 及官方勘误表）。
+///
+/// - 含按名义厚度 `thickness_mm` 分档（薄板 / 中板 / 厚板）；
+/// - 16MnDR 采用官方勘误值（>36~60mm 为 170 MPa、>60~100mm 为 167 MPa，上限温度 350℃）；
+/// - 奥氏体不锈钢（S30408/S31603/S32168）常温采用 2024 版新值（153 / 140 / 153 MPa），
+///   100~400℃ 取严格控制变形保守档，避免法兰/封头等部位初算偏不安全。
+pub fn allowable_stress_mpa_for_thickness(
+    material: &str,
+    temp_c: f64,
+    thickness_mm: f64,
+) -> (f64, f64) {
     let m = material.trim().to_ascii_uppercase();
+    let t = thickness_mm.max(3.0);
     // (20°C [σ], 100°C, 200°C, 300°C, 400°C)
-    let curve: [f64; 5] = if m.starts_with("Q345R") || m.starts_with("16MNDR") {
-        [189.0, 189.0, 174.0, 152.0, 128.0]
-    } else if m.starts_with("Q245R") || m == "20" {
-        [148.0, 148.0, 134.0, 114.0, 92.0]
+    let curve: [f64; 5] = if m.starts_with("16MNDR") {
+        if t <= 16.0 {
+            [181.0, 181.0, 166.0, 146.0, 130.0]
+        } else if t <= 36.0 {
+            [174.0, 174.0, 159.0, 140.0, 125.0]
+        } else if t <= 60.0 {
+            [170.0, 170.0, 155.0, 137.0, 122.0]
+        } else {
+            [167.0, 167.0, 152.0, 134.0, 119.0]
+        }
+    } else if m.starts_with("Q345R") {
+        if t <= 16.0 {
+            [189.0, 189.0, 174.0, 152.0, 128.0]
+        } else if t <= 36.0 {
+            [181.0, 181.0, 166.0, 146.0, 125.0]
+        } else if t <= 60.0 {
+            [174.0, 174.0, 159.0, 140.0, 122.0]
+        } else {
+            [167.0, 167.0, 152.0, 134.0, 118.0]
+        }
+    } else if m.starts_with("Q245R") {
+        if t <= 16.0 {
+            [148.0, 148.0, 134.0, 114.0, 92.0]
+        } else if t <= 36.0 {
+            [144.0, 144.0, 130.0, 111.0, 90.0]
+        } else {
+            [141.0, 141.0, 127.0, 108.0, 88.0]
+        }
+    } else if m == "20" || m == "20#" || m == "20G" {
+        if t <= 16.0 {
+            [152.0, 152.0, 137.0, 115.0, 92.0]
+        } else {
+            [144.0, 144.0, 130.0, 111.0, 90.0]
+        }
     } else if m.starts_with("Q235") {
         [113.0, 113.0, 105.0, 92.0, 75.0]
-    } else if m.starts_with("15CRMOR") || m.starts_with("14CR1MOR") {
+    } else if m.starts_with("14CR1MOR") {
+        [178.0, 178.0, 170.0, 161.0, 153.0]
+    } else if m.starts_with("15CRMOR") {
         [163.0, 163.0, 156.0, 148.0, 141.0]
-    } else if m.starts_with("S304") || m.starts_with("S316") || m.starts_with("S321") {
-        [137.0, 137.0, 121.0, 110.0, 102.0]
+    } else if m.starts_with("S316") {
+        // GB/T 150.2-2024 S31603/S31608：20℃=140 MPa，100~400℃取严格控制变形保守档
+        [140.0, 118.0, 100.0, 89.0, 82.0]
+    } else if m.starts_with("S321") {
+        // GB/T 150.2-2024 S32168：20℃=153 MPa，100~400℃取严格控制变形保守档
+        [153.0, 121.0, 105.0, 94.0, 88.0]
+    } else if m.starts_with("S30403") {
+        // GB/T 150.2-2024 S30403：20℃=145 MPa，100~400℃取严格控制变形保守档
+        [145.0, 110.0, 92.0, 81.0, 75.0]
+    } else if m.starts_with("S304") {
+        // GB/T 150.2-2024 S30408：20℃=153 MPa，100~400℃取严格控制变形保守档
+        [153.0, 114.0, 96.0, 85.0, 79.0]
     } else if m.starts_with("S22053") {
         [207.0, 207.0, 186.0, 172.0, 160.0]
     } else if m.starts_with("TA2") {
@@ -49,8 +101,10 @@ pub fn allowable_stress_mpa(material: &str, temp_c: f64) -> (f64, f64) {
         [140.0, 140.0, 125.0, 110.0, 95.0]
     };
     let s20 = curve[0];
-    let st = if temp_c <= 100.0 {
-        curve[1]
+    let st = if temp_c <= 20.0 {
+        curve[0]
+    } else if temp_c <= 100.0 {
+        curve[0] + (curve[1] - curve[0]) * (temp_c - 20.0) / 80.0
     } else if temp_c <= 200.0 {
         curve[1] + (curve[2] - curve[1]) * (temp_c - 100.0) / 100.0
     } else if temp_c <= 300.0 {
@@ -61,6 +115,12 @@ pub fn allowable_stress_mpa(material: &str, temp_c: f64) -> (f64, f64) {
         curve[4] * 0.85
     };
     (s20, st.max(30.0))
+}
+
+/// 兼容接口：未传壁厚时按常见中板档（20 mm）查 GB/T 150.2-2024 许用应力（MPa）。
+#[allow(dead_code)]
+pub fn allowable_stress_mpa(material: &str, temp_c: f64) -> (f64, f64) {
+    allowable_stress_mpa_for_thickness(material, temp_c, 20.0)
 }
 
 /// 解析法兰压力等级对应的常温最大允许工作压力（MPa，近似名义等级红线）。
@@ -191,7 +251,7 @@ pub fn evaluate(doc: &Document) -> StrengthReport {
             .get("material")
             .and_then(|v| v.as_str())
             .unwrap_or("Q345R");
-        let (s20, st) = allowable_stress_mpa(mat, temp_c);
+        let (s20, st) = allowable_stress_mpa_for_thickness(mat, temp_c, tn);
         max_stress_ratio = max_stress_ratio.max(s20 / st);
         let c1 = c
             .params

@@ -1,0 +1,23 @@
+{
+  "entry": "pv-export",
+  "description": "生成按重量与费率估算的报价单（含 CSV 与 Markdown 汇总）",
+  "design": "base_shell.sc",
+  "params": {
+    "kind": "quote",
+    "include_fasteners": false,
+    "material_price_per_kg": 6.0,
+    "fabrication_per_kg": 4.0,
+    "management_pct": 10.0,
+    "profit_pct": 12.0,
+    "tax_pct": 13.0
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "kind": "quote",
+        "row_count": 1
+      }
+    }
+  }
+}

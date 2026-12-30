@@ -19,8 +19,10 @@ use crate::craft::plugin::types::PluginError;
 use crate::error::invalid;
 use crate::parent_resolve::{head_outer_surface_x, resolve_axial_x, resolve_parent};
 use crate::schema::Document;
+use crate::topology;
 use crate::store::{self, cmd};
 use serde_json::{json, Map, Value};
+use std::collections::HashMap;
 
 pub(crate) fn edit_main_index() -> Option<usize> {
     context::with(|ctx| ctx.edit_build.as_ref().and_then(|edit| edit.main_index))
@@ -62,14 +64,12 @@ fn rotate_opening_args_to_vertical(args: &mut Value) {
 }
 
 fn is_vertical_assembly() -> bool {
-    store::load()
-        .ok()
-        .and_then(|s| s.document)
-        .and_then(|d| {
-            d.assembly()
-                .map(|a| a.orientation.eq_ignore_ascii_case("vertical"))
-        })
-        .unwrap_or(false)
+    store::with_document(|doc| {
+        doc.and_then(|d| d.assembly())
+            .map(|a| a.orientation.eq_ignore_ascii_case("vertical"))
+            .unwrap_or(false)
+    })
+    .unwrap_or(false)
 }
 
 /// 原位编辑先删除旧管口及其切孔，再对父件执行新切孔，避免相同位置重复切割。
@@ -126,6 +126,10 @@ struct EditSnapshot {
     old_kind: String,
     old_component: Option<String>,
     old_di_mm: Option<f64>,
+    old_len_mm: Option<f64>,
+    old_thk_mm: Option<f64>,
+    old_tag: Option<String>,
+    old_parent_id: Option<String>,
     girth_ids: Vec<String>,
     cut_children: Vec<CutChildSpec>,
 }
@@ -138,7 +142,41 @@ fn is_head_kind(kind: &str) -> bool {
 }
 
 fn main_di_of(params: &Map<String, Value>) -> Option<f64> {
-    params.get("diameter_mm").and_then(|v| v.as_f64())
+    let d = params.get("diameter_mm").and_then(|v| v.as_f64())?;
+    let basis = params
+        .get("diameter_basis")
+        .and_then(Value::as_str)
+        .unwrap_or("ID");
+    if basis.eq_ignore_ascii_case("OD") {
+        let t = params
+            .get("nominal_thickness_mm")
+            .or_else(|| params.get("thickness_mm"))
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        Some(d - 2.0 * t)
+    } else {
+        Some(d)
+    }
+}
+
+/// 按 `diameter_basis` 把内径写回 `diameter_mm`（OD 基准存外径 d = Di + 2t）。
+fn set_params_di(params: &mut Map<String, Value>, di: f64) {
+    let basis = params
+        .get("diameter_basis")
+        .and_then(Value::as_str)
+        .unwrap_or("ID")
+        .to_string();
+    let d = if basis.eq_ignore_ascii_case("OD") {
+        let t = params
+            .get("nominal_thickness_mm")
+            .or_else(|| params.get("thickness_mm"))
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        di + 2.0 * t
+    } else {
+        di
+    };
+    params.insert("diameter_mm".into(), json!(d));
 }
 
 fn capture_and_remove_old(
@@ -172,6 +210,12 @@ fn capture_and_remove_old(
             Some(old.component.clone())
         };
         let old_di = main_di_of(&old.params);
+        let old_len = old.params.get("length_mm").and_then(Value::as_f64);
+        let old_thk = old
+            .params
+            .get("nominal_thickness_mm")
+            .or_else(|| old.params.get("thickness_mm"))
+            .and_then(Value::as_f64);
         let girth_ids = a
             .welds
             .iter()
@@ -186,6 +230,10 @@ fn capture_and_remove_old(
             old_kind: old.kind,
             old_component: comp,
             old_di_mm: old_di,
+            old_len_mm: old_len,
+            old_thk_mm: old_thk,
+            old_tag: None,
+            old_parent_id: None,
             girth_ids,
             cut_children,
         });
@@ -201,6 +249,12 @@ fn capture_and_remove_old(
         a.welds
             .retain(|w| w.attachment_id.as_deref() != Some(edit_id));
         let comp = old.component.clone().filter(|s| !s.is_empty());
+        let old_tag = old
+            .params
+            .get("tag")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let old_parent_id = old.parent_id.clone();
         store::save(&mut doc)?;
         return Ok(EditSnapshot {
             is_main: false,
@@ -209,6 +263,10 @@ fn capture_and_remove_old(
             old_kind: old.kind,
             old_component: comp,
             old_di_mm: None,
+            old_len_mm: None,
+            old_thk_mm: None,
+            old_tag,
+            old_parent_id,
             girth_ids: Vec::new(),
             cut_children: Vec::new(),
         });
@@ -431,12 +489,22 @@ fn reapply_parent_openings(
     Ok((reapplied, failures))
 }
 
-/// 级联单次快速命令的安全重建件数保险上限（与真实 `host_calls` 预算保护配合使用）。
+/// 级联单次快速命令的安全重建件数保险上限（job 入口放宽至 64 件，配合真实 `host_calls` 预算保护使用）。
 const MAX_CASCADE_ITEMS_PER_RUN: usize = 10;
+const MAX_CASCADE_ITEMS_JOB: usize = 64;
 
-/// 估算单个构件级联重建所需宿主调用数，用于防止撞穿 SolidCraft 256 host_calls 硬上限。
+fn max_cascade_items() -> usize {
+    if store::is_job_budget() {
+        MAX_CASCADE_ITEMS_JOB
+    } else {
+        MAX_CASCADE_ITEMS_PER_RUN
+    }
+}
+
+/// 估算单个构件级联重建所需宿主调用数，用于防止撞穿宿主调用预算硬上限。
 fn estimated_cascade_calls(kind: &str) -> u32 {
     match kind {
+        "lining" => 120,
         "saddle" => 95,
         "vertical_support" => 85,
         "tube_bundle" => 70,
@@ -447,15 +515,16 @@ fn estimated_cascade_calls(kind: &str) -> u32 {
     }
 }
 
-/// 检查当前剩余宿主调用预算是否足够重建下一件构件并保留收尾余量。
+/// 检查当前剩余宿主调用预算是否足够重建下一件构件并保留收尾余量（自动识别 fast / job 预算）。
 fn has_cascade_budget(est_calls: u32) -> bool {
-    store::host_calls_used() + est_calls + store::HOST_CALL_RESERVE <= store::HOST_CALL_LIMIT
+    store::host_calls_used() + est_calls + store::HOST_CALL_RESERVE
+        <= store::effective_host_call_limit()
 }
 
 /// `reconcile_pending_and_dirty` 返回值：`(已补算构件 ID, 已补切开孔 ID, 失败详情)`。
 pub type ReconcilePendingResult = (Vec<String>, Vec<String>, Vec<Value>);
 
-/// `cascade_shell_diameter` 返回值：`(已级联构件 ID, 失败详情, 延迟补算构件 ID)`。
+/// 级联更新返回值：`(已级联构件 ID, 失败详情, 延迟补算构件 ID)`。
 type CascadeResult = (Vec<String>, Vec<Value>, Vec<String>);
 
 struct DirtyAttachment {
@@ -471,61 +540,105 @@ fn cascade_tier(kind: &str) -> Option<u8> {
         "saddle" | "vertical_support" | "vessel_flange" | "stiffener_ring" | "tube_bundle"
         | "heating_coil" => Some(1),
         "nozzle_manhole" => Some(2),
-        "repad" | "platform" | "ladder" | "lifting_lug" | "nameplate" | "earthing_lug"
-        | "sight_glass" | "level_gauge" | "safety_valve" | "rupture_disc" | "breather_valve"
-        | "flame_arrestor" | "elbow" | "demister" | "impingement_plate" | "vortex_breaker"
-        | "packing_support" | "insulation_ring" | "tray_support_ring" | "liquid_distributor"
-        | "liquid_collector" => Some(3),
+        "repad" | "lining" | "platform" | "ladder" | "lifting_lug" | "nameplate"
+        | "earthing_lug" | "sight_glass" | "level_gauge" | "safety_valve" | "rupture_disc"
+        | "breather_valve" | "flame_arrestor" | "elbow" | "tee" | "reducer" | "pipe_cap"
+        | "spectacle_blind" | "steel_beam" | "demister" | "impingement_plate"
+        | "vortex_breaker" | "packing_support" | "insulation_ring" | "tray_support_ring"
+        | "liquid_distributor" | "liquid_collector" => Some(3),
         _ => None,
     }
 }
 
-/// 当筒节直径变化时，按拓扑层级（封头 → 支座/法兰/加强圈/管束/盘管 → 管口/人孔 → 补强圈/内件/附件）
+fn mark_deferred_dirty(deferred: &[String], pending_di: Option<f64>) {
+    if deferred.is_empty() {
+        return;
+    }
+    if let Ok(mut d) = store::open(None) {
+        let asm = d.assembly_mut();
+        for did in deferred {
+            if let Some(mc) = asm.main_components.iter_mut().find(|c| c.id == *did) {
+                mc.params.insert("dirty".into(), json!(true));
+                if let Some(di) = pending_di {
+                    mc.params.insert("pending_diameter_mm".into(), json!(di));
+                }
+            } else if let Some(att) = asm.attachments.iter_mut().find(|t| t.id == *did) {
+                att.params.insert("dirty".into(), json!(true));
+                if att.params.get("opening").and_then(Value::as_str) == Some("cut") {
+                    att.params.insert("opening".into(), json!("pending"));
+                }
+            }
+        }
+        let _ = store::save(&mut d);
+    }
+}
+
+/// 当筒节直径变化时，按拓扑层级（封头 → 支座/法兰/加强圈/管束/盘管 → 管口/人孔 → 补强圈/内衬/内件/附件）
 /// 级联重建全部径向挂靠件；超出单次宿主调用预算的构件标记 `dirty: true`（或 `opening: "pending"`）交由后续补算。
 fn cascade_shell_diameter(
     shell_id: &str,
     old_di: f64,
     new_di: f64,
+    old_len: Option<f64>,
+    new_len: Option<f64>,
 ) -> Result<CascadeResult, PluginError> {
     if (new_di - old_di).abs() < 1e-3 {
         return Ok((Vec::new(), Vec::new(), Vec::new()));
     }
-    let Ok(snap) = store::load() else {
+    let Some((matching_heads, mut matching_atts)) = store::with_document(|doc| {
+        let a = doc?.assembly()?;
+        // 1) 同径封头跟随直径变化
+        let matching_heads: Vec<(String, String, Map<String, Value>)> = a
+            .main_components
+            .iter()
+            .filter(|c| {
+                is_head_kind(&c.kind)
+                    && main_di_of(&c.params)
+                        .map(|d| (d - old_di).abs() < 1e-3)
+                        .unwrap_or(false)
+            })
+            .map(|c| (c.id.clone(), c.kind.clone(), c.params.clone()))
+            .collect();
+        // 2) 全部径向挂靠在该筒节上的附属件（含防腐衬里）按层级顺序级联重建
+        let matching_atts: Vec<DirtyAttachment> = a
+            .attachments
+            .iter()
+            .filter_map(|t| {
+                if t.parent_id.as_deref() != Some(shell_id) {
+                    return None;
+                }
+                let tier = cascade_tier(&t.kind)?;
+                Some(DirtyAttachment {
+                    tier,
+                    id: t.id.clone(),
+                    kind: t.kind.clone(),
+                    parent_id: t.parent_id.clone(),
+                    params: t.params.clone(),
+                })
+            })
+            .collect();
+        Some((matching_heads, matching_atts))
+    })
+    .ok()
+    .flatten() else {
         return Ok((Vec::new(), Vec::new(), Vec::new()));
     };
-    let Some(doc) = snap.document else {
-        return Ok((Vec::new(), Vec::new(), Vec::new()));
-    };
-    let Some(a) = doc.assembly() else {
-        return Ok((Vec::new(), Vec::new(), Vec::new()));
-    };
+    matching_atts.sort_by_key(|att| att.tier);
 
     let mut cascaded = Vec::new();
     let mut failures = Vec::new();
     let mut deferred = Vec::new();
     let mut budget_used = 0usize;
-
-    // 1) 同径封头跟随直径变化
-    let matching_heads: Vec<(String, String, Map<String, Value>)> = a
-        .main_components
-        .iter()
-        .filter(|c| {
-            is_head_kind(&c.kind)
-                && main_di_of(&c.params)
-                    .map(|d| (d - old_di).abs() < 1e-3)
-                    .unwrap_or(false)
-        })
-        .map(|c| (c.id.clone(), c.kind.clone(), c.params.clone()))
-        .collect();
+    let max_items = max_cascade_items();
 
     for (hid, hkind, mut hparams) in matching_heads {
         let est = estimated_cascade_calls(&hkind);
-        if budget_used >= MAX_CASCADE_ITEMS_PER_RUN || !has_cascade_budget(est) {
+        if budget_used >= max_items || !has_cascade_budget(est) {
             deferred.push(hid);
             continue;
         }
         budget_used += 1;
-        hparams.insert("diameter_mm".into(), json!(new_di));
+        set_params_di(&mut hparams, new_di);
         hparams.remove("body");
         hparams.remove("component_name");
         hparams.remove("if_revision");
@@ -545,58 +658,289 @@ fn cascade_shell_diameter(
         }
     }
 
-    // 2) 全部径向挂靠在该筒节上的附属件按层级顺序级联重建
-    let mut matching_atts: Vec<DirtyAttachment> = a
-        .attachments
-        .iter()
-        .filter_map(|t| {
-            if t.parent_id.as_deref() != Some(shell_id) {
-                return None;
-            }
-            let tier = cascade_tier(&t.kind)?;
-            Some(DirtyAttachment {
-                tier,
-                id: t.id.clone(),
-                kind: t.kind.clone(),
-                parent_id: t.parent_id.clone(),
-                params: t.params.clone(),
-            })
-        })
-        .collect();
-    matching_atts.sort_by_key(|att| att.tier);
-
-    for att in matching_atts {
+    let len_changed = old_len
+        .zip(new_len)
+        .map(|(ol, nl)| (nl - ol).abs() >= 1e-3)
+        .unwrap_or(false);
+    for mut att in matching_atts {
         let est = estimated_cascade_calls(&att.kind);
-        if budget_used >= MAX_CASCADE_ITEMS_PER_RUN || !has_cascade_budget(est) {
+        if budget_used >= max_items || !has_cascade_budget(est) {
             deferred.push(att.id);
             continue;
         }
         budget_used += 1;
+        if len_changed && att.kind == "lining" {
+            if let Some(ol) = old_len {
+                let was_full_len = att
+                    .params
+                    .get("lining_length_mm")
+                    .and_then(Value::as_f64)
+                    .map(|ll| (ll - ol).abs() <= 5.0)
+                    .unwrap_or(false);
+                if was_full_len {
+                    att.params.remove("lining_length_mm");
+                }
+            }
+        }
         match rebuild_attachment_for_shell(shell_id, new_di, &att.id, &att.kind, att.params)? {
             Ok(_) => cascaded.push(att.id),
             Err(error) => failures.push(json!({ "id": att.id, "error": format!("{error:?}") })),
         }
     }
 
-    if !deferred.is_empty() {
-        if let Ok(mut d) = store::open(None) {
-            let asm = d.assembly_mut();
-            for did in &deferred {
-                if let Some(mc) = asm.main_components.iter_mut().find(|c| c.id == *did) {
-                    mc.params.insert("dirty".into(), json!(true));
-                    // 记录待更新的目标直径，防止变径容器在 pv-sync 补算时误取第一个筒节直径。
-                    mc.params.insert("pending_diameter_mm".into(), json!(new_di));
-                } else if let Some(att) = asm.attachments.iter_mut().find(|t| t.id == *did) {
-                    att.params.insert("dirty".into(), json!(true));
-                    if att.params.get("opening").and_then(Value::as_str) == Some("cut") {
-                        att.params.insert("opening".into(), json!("pending"));
-                    }
+    mark_deferred_dirty(&deferred, Some(new_di));
+    Ok((cascaded, failures, deferred))
+}
+
+/// 当筒节长度变化时，级联重建所有以右/上切线（`right_tl`）定位的附属件以及整段跨距件（内衬/管束/盘管）。
+fn cascade_shell_length(
+    shell_id: &str,
+    old_len: f64,
+    new_len: f64,
+) -> Result<CascadeResult, PluginError> {
+    if (new_len - old_len).abs() < 1e-3 {
+        return Ok((Vec::new(), Vec::new(), Vec::new()));
+    }
+    let Some((shell_di, mut targets)) = store::with_document(|doc| {
+        let a = doc?.assembly()?;
+        let shell_di = a
+            .main_components
+            .iter()
+            .find(|c| c.id == shell_id)
+            .and_then(|c| main_di_of(&c.params))
+            .unwrap_or(1000.0);
+        let targets: Vec<DirtyAttachment> = a
+            .attachments
+            .iter()
+            .filter_map(|t| {
+                if t.parent_id.as_deref() != Some(shell_id) {
+                    return None;
                 }
+                let is_right_ref = t
+                    .params
+                    .get("axial_ref")
+                    .or_else(|| t.params.get("ref_end"))
+                    .and_then(Value::as_str)
+                    == Some("right_tl");
+                let is_span_kind = matches!(t.kind.as_str(), "lining" | "tube_bundle" | "heating_coil");
+                if !is_right_ref && !is_span_kind {
+                    return None;
+                }
+                let tier = cascade_tier(&t.kind)?;
+                Some(DirtyAttachment {
+                    tier,
+                    id: t.id.clone(),
+                    kind: t.kind.clone(),
+                    parent_id: t.parent_id.clone(),
+                    params: t.params.clone(),
+                })
+            })
+            .collect();
+        Some((shell_di, targets))
+    })
+    .ok()
+    .flatten() else {
+        return Ok((Vec::new(), Vec::new(), Vec::new()));
+    };
+    targets.sort_by_key(|att| att.tier);
+
+    let mut cascaded = Vec::new();
+    let mut failures = Vec::new();
+    let mut deferred = Vec::new();
+    let mut budget_used = 0usize;
+    let max_items = max_cascade_items();
+
+    for mut att in targets {
+        let est = estimated_cascade_calls(&att.kind);
+        if budget_used >= max_items || !has_cascade_budget(est) {
+            deferred.push(att.id);
+            continue;
+        }
+        budget_used += 1;
+        if att.kind == "lining" {
+            let was_full_len = att
+                .params
+                .get("lining_length_mm")
+                .and_then(Value::as_f64)
+                .map(|ll| (ll - old_len).abs() <= 5.0)
+                .unwrap_or(false);
+            if was_full_len {
+                att.params.remove("lining_length_mm");
             }
-            let _ = store::save(&mut d);
+        }
+        match rebuild_attachment_for_shell(shell_id, shell_di, &att.id, &att.kind, att.params)? {
+            Ok(_) => cascaded.push(att.id),
+            Err(error) => failures.push(json!({ "id": att.id, "error": format!("{error:?}") })),
         }
     }
 
+    mark_deferred_dirty(&deferred, None);
+    Ok((cascaded, failures, deferred))
+}
+
+/// 当筒节壁厚变化时，级联重建依赖筒体外径（Di+2δ）或开孔深度的挂靠件。
+fn cascade_shell_thickness(
+    shell_id: &str,
+    old_thk: f64,
+    new_thk: f64,
+    skip_ids: &[String],
+) -> Result<CascadeResult, PluginError> {
+    if (new_thk - old_thk).abs() < 1e-3 {
+        return Ok((Vec::new(), Vec::new(), Vec::new()));
+    }
+    let Some((shell_di, mut targets)) = store::with_document(|doc| {
+        let a = doc?.assembly()?;
+        let shell_di = a
+            .main_components
+            .iter()
+            .find(|c| c.id == shell_id)
+            .and_then(|c| main_di_of(&c.params))
+            .unwrap_or(1000.0);
+        let targets: Vec<DirtyAttachment> = a
+            .attachments
+            .iter()
+            .filter_map(|t| {
+                if t.parent_id.as_deref() != Some(shell_id) || skip_ids.iter().any(|s| s == &t.id) {
+                    return None;
+                }
+                if !matches!(
+                    t.kind.as_str(),
+                    "saddle"
+                        | "vertical_support"
+                        | "nozzle_manhole"
+                        | "repad"
+                        | "stiffener_ring"
+                        | "lining"
+                ) {
+                    return None;
+                }
+                let tier = cascade_tier(&t.kind)?;
+                Some(DirtyAttachment {
+                    tier,
+                    id: t.id.clone(),
+                    kind: t.kind.clone(),
+                    parent_id: t.parent_id.clone(),
+                    params: t.params.clone(),
+                })
+            })
+            .collect();
+        Some((shell_di, targets))
+    })
+    .ok()
+    .flatten() else {
+        return Ok((Vec::new(), Vec::new(), Vec::new()));
+    };
+    targets.sort_by_key(|att| att.tier);
+
+    let mut cascaded = Vec::new();
+    let mut failures = Vec::new();
+    let mut deferred = Vec::new();
+    let mut budget_used = 0usize;
+    let max_items = max_cascade_items();
+
+    for att in targets {
+        let est = estimated_cascade_calls(&att.kind);
+        if budget_used >= max_items || !has_cascade_budget(est) {
+            deferred.push(att.id);
+            continue;
+        }
+        budget_used += 1;
+        match rebuild_attachment_for_shell(shell_id, shell_di, &att.id, &att.kind, att.params)? {
+            Ok(_) => cascaded.push(att.id),
+            Err(error) => failures.push(json!({ "id": att.id, "error": format!("{error:?}") })),
+        }
+    }
+
+    mark_deferred_dirty(&deferred, None);
+    Ok((cascaded, failures, deferred))
+}
+
+/// 当管口/人孔被原位修改时，二次级联更新绑定的补强圈（repad）与带管口翻边的防腐内衬（lining）。
+fn cascade_nozzle_dependents(
+    old_tag: Option<&str>,
+    new_tag: Option<&str>,
+    parent_id: Option<&str>,
+) -> Result<CascadeResult, PluginError> {
+    let Some((mut targets, parent_di_by_id)) = store::with_document(|doc| {
+        let a = doc?.assembly()?;
+        let mut targets: Vec<DirtyAttachment> = Vec::new();
+        for t in &a.attachments {
+            if t.kind == "repad" {
+                let bound_tag = t.params.get("nozzle_tag").and_then(Value::as_str);
+                let matches_tag = match bound_tag {
+                    Some(bt) if !bt.is_empty() => {
+                        old_tag.map(|ot| bt.eq_ignore_ascii_case(ot)).unwrap_or(false)
+                            || new_tag.map(|nt| bt.eq_ignore_ascii_case(nt)).unwrap_or(false)
+                    }
+                    _ => false,
+                };
+                if matches_tag {
+                    let mut params = t.params.clone();
+                    if let Some(nt) = new_tag.filter(|s| !s.is_empty()) {
+                        params.insert("nozzle_tag".into(), json!(nt));
+                    }
+                    targets.push(DirtyAttachment {
+                        tier: 1,
+                        id: t.id.clone(),
+                        kind: t.kind.clone(),
+                        parent_id: t.parent_id.clone(),
+                        params,
+                    });
+                }
+            } else if t.kind == "lining"
+                && t.params.get("cover_nozzles").and_then(Value::as_bool) != Some(false)
+            {
+                let same_parent = parent_id.is_none()
+                    || t.parent_id.as_deref() == parent_id
+                    || t.params.get("cover_heads").and_then(Value::as_bool) != Some(false);
+                if same_parent {
+                    targets.push(DirtyAttachment {
+                        tier: 2,
+                        id: t.id.clone(),
+                        kind: t.kind.clone(),
+                        parent_id: t.parent_id.clone(),
+                        params: t.params.clone(),
+                    });
+                }
+            }
+        }
+        let parent_di_by_id: HashMap<String, f64> = a
+            .main_components
+            .iter()
+            .filter_map(|c| main_di_of(&c.params).map(|d| (c.id.clone(), d)))
+            .collect();
+        Some((targets, parent_di_by_id))
+    })
+    .ok()
+    .flatten() else {
+        return Ok((Vec::new(), Vec::new(), Vec::new()));
+    };
+    targets.sort_by_key(|att| att.tier);
+
+    let mut cascaded = Vec::new();
+    let mut failures = Vec::new();
+    let mut deferred = Vec::new();
+    let mut budget_used = 0usize;
+    let max_items = max_cascade_items();
+
+    for att in targets {
+        let Some(pid) = att.parent_id.as_deref().filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let p_di = parent_di_by_id.get(pid).copied().unwrap_or(1000.0);
+        let est = estimated_cascade_calls(&att.kind);
+        if budget_used >= max_items || !has_cascade_budget(est) {
+            deferred.push(att.id);
+            continue;
+        }
+        budget_used += 1;
+        match rebuild_attachment_for_shell(pid, p_di, &att.id, &att.kind, att.params)? {
+            Ok(_) => cascaded.push(att.id),
+            Err(error) => failures.push(json!({ "id": att.id, "error": format!("{error:?}") })),
+        }
+    }
+
+    mark_deferred_dirty(&deferred, None);
     Ok((cascaded, failures, deferred))
 }
 
@@ -670,7 +1014,9 @@ fn rebuild_attachment_for_shell(
         "repad" => run_cascade_edit(aid, || repad::insert(&req)),
         "platform" | "ladder" | "lifting_lug" | "nameplate" | "earthing_lug" | "sight_glass"
         | "level_gauge" | "safety_valve" | "rupture_disc" | "breather_valve" | "flame_arrestor"
-        | "elbow" => run_cascade_edit(aid, || accessory::insert(&req)),
+        | "elbow" | "tee" | "reducer" | "pipe_cap" | "spectacle_blind" | "steel_beam" => {
+            run_cascade_edit(aid, || accessory::insert(&req))
+        }
         _ => run_cascade_edit(aid, || internal::insert(&req)),
     }
 }
@@ -684,7 +1030,7 @@ fn prepare_dirty_head_params(hparams: &mut Map<String, Value>, default_shell_di:
         .and_then(|v| v.as_f64())
         .or(default_shell_di);
     if let Some(di) = target_di {
-        hparams.insert("diameter_mm".into(), json!(di));
+        set_params_di(hparams, di);
     }
     hparams.remove("body");
     hparams.remove("component_name");
@@ -694,67 +1040,85 @@ fn prepare_dirty_head_params(hparams: &mut Map<String, Value>, default_shell_di:
 /// 在 `pv-sync`（长时 job 预算）中自动补算此前因预算限流标记为 `dirty: true` 的构件与 `opening: "pending"` 的开孔。
 /// 若文档中没有任何待补项，零写入直接返回，不递增 `data_revision`。
 pub fn reconcile_pending_and_dirty() -> Result<ReconcilePendingResult, PluginError> {
-    let Ok(snap) = store::load() else {
-        return Ok((Vec::new(), Vec::new(), Vec::new()));
-    };
-    let Some(doc) = snap.document else {
-        return Ok((Vec::new(), Vec::new(), Vec::new()));
-    };
-    let Some(a) = doc.assembly() else {
-        return Ok((Vec::new(), Vec::new(), Vec::new()));
-    };
+    let Some((dirty_heads, dirty_atts, pending_by_parent, default_shell_di, main_di_by_id, is_vert)) =
+        store::with_document(|doc| {
+            let a = doc?.assembly()?;
 
-    let dirty_heads: Vec<(String, String, Map<String, Value>)> = a
-        .main_components
-        .iter()
-        .filter(|c| {
-            is_head_kind(&c.kind) && c.params.get("dirty").and_then(Value::as_bool) == Some(true)
-        })
-        .map(|c| (c.id.clone(), c.kind.clone(), c.params.clone()))
-        .collect();
+            let dirty_heads: Vec<(String, String, Map<String, Value>)> = a
+                .main_components
+                .iter()
+                .filter(|c| {
+                    is_head_kind(&c.kind)
+                        && c.params.get("dirty").and_then(Value::as_bool) == Some(true)
+                })
+                .map(|c| (c.id.clone(), c.kind.clone(), c.params.clone()))
+                .collect();
 
-    let mut dirty_atts: Vec<DirtyAttachment> = a
-        .attachments
-        .iter()
-        .filter(|t| t.params.get("dirty").and_then(Value::as_bool) == Some(true))
-        .map(|t| DirtyAttachment {
-            tier: cascade_tier(&t.kind).unwrap_or(9),
-            id: t.id.clone(),
-            kind: t.kind.clone(),
-            parent_id: t.parent_id.clone(),
-            params: t.params.clone(),
-        })
-        .collect();
-    dirty_atts.sort_by_key(|att| att.tier);
-
-    let mut pending_by_parent: Vec<(String, Vec<CutChildSpec>)> = Vec::new();
-    for t in &a.attachments {
-        let is_dirty = t.params.get("dirty").and_then(Value::as_bool) == Some(true);
-        let is_pending = t.params.get("opening").and_then(Value::as_str) == Some("pending");
-        if !is_dirty && is_pending {
-            if let Some(pid) = t.parent_id.as_deref().filter(|s| !s.is_empty()) {
-                let spec = CutChildSpec {
-                    att_id: t.id.clone(),
+            let mut dirty_atts: Vec<DirtyAttachment> = a
+                .attachments
+                .iter()
+                .filter(|t| t.params.get("dirty").and_then(Value::as_bool) == Some(true))
+                .map(|t| DirtyAttachment {
+                    tier: cascade_tier(&t.kind).unwrap_or(9),
+                    id: t.id.clone(),
+                    kind: t.kind.clone(),
+                    parent_id: t.parent_id.clone(),
                     params: t.params.clone(),
-                };
-                if let Some((_, list)) = pending_by_parent.iter_mut().find(|(p, _)| p == pid) {
-                    list.push(spec);
-                } else {
-                    pending_by_parent.push((pid.to_string(), vec![spec]));
+                })
+                .collect();
+            dirty_atts.sort_by_key(|att| att.tier);
+
+            // 保持原有按附属件出现顺序分组，同时用索引表做到 O(P) 归并。
+            let mut pending_by_parent: Vec<(String, Vec<CutChildSpec>)> = Vec::new();
+            let mut pending_index: HashMap<String, usize> = HashMap::new();
+            for t in &a.attachments {
+                let is_dirty = t.params.get("dirty").and_then(Value::as_bool) == Some(true);
+                let is_pending = t.params.get("opening").and_then(Value::as_str) == Some("pending");
+                if !is_dirty && is_pending {
+                    if let Some(pid) = t.parent_id.as_deref().filter(|s| !s.is_empty()) {
+                        let spec = CutChildSpec {
+                            att_id: t.id.clone(),
+                            params: t.params.clone(),
+                        };
+                        if let Some(&idx) = pending_index.get(pid) {
+                            pending_by_parent[idx].1.push(spec);
+                        } else {
+                            pending_index.insert(pid.to_string(), pending_by_parent.len());
+                            pending_by_parent.push((pid.to_string(), vec![spec]));
+                        }
+                    }
                 }
             }
-        }
-    }
+
+            let default_shell_di = a
+                .main_components
+                .iter()
+                .find(|c| c.kind == "shell")
+                .and_then(|c| main_di_of(&c.params));
+            let main_di_by_id: HashMap<String, f64> = a
+                .main_components
+                .iter()
+                .filter_map(|c| main_di_of(&c.params).map(|d| (c.id.clone(), d)))
+                .collect();
+            let is_vert = a.orientation.eq_ignore_ascii_case("vertical");
+            Some((
+                dirty_heads,
+                dirty_atts,
+                pending_by_parent,
+                default_shell_di,
+                main_di_by_id,
+                is_vert,
+            ))
+        })
+        .ok()
+        .flatten()
+    else {
+        return Ok((Vec::new(), Vec::new(), Vec::new()));
+    };
 
     if dirty_heads.is_empty() && dirty_atts.is_empty() && pending_by_parent.is_empty() {
         return Ok((Vec::new(), Vec::new(), Vec::new()));
     }
-
-    let default_shell_di = a
-        .main_components
-        .iter()
-        .find(|c| c.kind == "shell")
-        .and_then(|c| main_di_of(&c.params));
 
     let mut reconciled_dirty = Vec::new();
     let mut reapplied_openings = Vec::new();
@@ -778,12 +1142,7 @@ pub fn reconcile_pending_and_dirty() -> Result<ReconcilePendingResult, PluginErr
 
     for att in dirty_atts {
         let pid = att.parent_id.as_deref().unwrap_or_default();
-        let parent_di = a
-            .main_components
-            .iter()
-            .find(|c| c.id == pid)
-            .and_then(|c| main_di_of(&c.params))
-            .or(default_shell_di);
+        let parent_di = main_di_by_id.get(pid).copied().or(default_shell_di);
         let (Some(di), true) = (parent_di, !pid.is_empty()) else {
             if let Ok(mut d) = store::open(None) {
                 if let Some(target) = d
@@ -804,7 +1163,6 @@ pub fn reconcile_pending_and_dirty() -> Result<ReconcilePendingResult, PluginErr
         }
     }
 
-    let is_vert = a.orientation.eq_ignore_ascii_case("vertical");
     for (pid, specs) in pending_by_parent {
         match reapply_parent_openings(&pid, &specs, is_vert) {
             Ok((ok_ids, mut op_fail)) => {
@@ -1291,17 +1649,13 @@ fn apply_vertical_orientation_if_needed(reply: &mut Value, preview: bool) -> Res
     if skip_rotation {
         return Ok(());
     }
+    if !is_vertical_assembly() {
+        return Ok(());
+    }
     let snap = store::load()?;
     let Some(mut doc) = snap.document else {
         return Ok(());
     };
-    let is_vert = doc
-        .assembly()
-        .map(|a| a.orientation.eq_ignore_ascii_case("vertical"))
-        .unwrap_or(false);
-    if !is_vert {
-        return Ok(());
-    }
 
     // 收集本次新建/重建关联的全部组件名（兼顾单组件、管束 bundle_name 与成对鞍座 ids）。
     let mut comp_names: Vec<String> = Vec::new();
@@ -1376,43 +1730,100 @@ where
         obj.remove("edit_id");
     }
 
-    // 若本次为筒节直径变更，挂靠管口/人孔将由级联阶段整体按新径重建并重新开孔，
-    // 因此仅在直径未变时直接复现旧开孔，避免重复切孔。
-    let shell_di_will_change = entry == "insert-shell"
-        && clean_params
-            .get("diameter_mm")
-            .and_then(Value::as_f64)
-            .and_then(|new_di| {
-                store::load().ok().and_then(|s| {
-                    s.document
-                        .and_then(|d| {
-                            d.assembly().and_then(|a| {
-                                a.main_components
-                                    .iter()
-                                    .find(|c| c.id == edit_id)
-                                    .and_then(|c| main_di_of(&c.params))
-                            })
-                        })
-                        .map(|old_di| (new_di - old_di).abs() >= 1e-3)
+    // 若本次为筒节直径或壁厚变更，挂靠管口/人孔将由级联阶段按新参数重建并重新开孔，
+    // 因此仅在径/厚均未变时直接复现旧开孔，避免重复切孔。
+    let shell_nozzles_will_rebuild = entry == "insert-shell"
+        && store::with_document(|doc| {
+            doc.and_then(|d| d.assembly())
+                .and_then(|a| a.main_components.iter().find(|c| c.id == edit_id))
+                .map(|c| {
+                    let di_diff = clean_params
+                        .as_object()
+                        .and_then(main_di_of)
+                        .zip(main_di_of(&c.params))
+                        .map(|(n, o)| (n - o).abs() >= 1e-3)
+                        .unwrap_or(false);
+                    let thk_diff = clean_params
+                        .get("nominal_thickness_mm")
+                        .and_then(Value::as_f64)
+                        .zip(c.params.get("nominal_thickness_mm").and_then(Value::as_f64))
+                        .map(|(n, o)| (n - o).abs() >= 1e-3)
+                        .unwrap_or(false);
+                    di_diff || thk_diff
                 })
-            })
-            .unwrap_or(false);
+                .unwrap_or(false)
+        })
+        .unwrap_or(false);
 
     let (snap, mut reply) = run_in_place_edit(
         &edit_id,
         if_revision,
-        !shell_di_will_change,
+        !shell_nozzles_will_rebuild,
         || builder(&clean_params),
     )?;
-    let (cascaded, cascade_failures, deferred_ids) = match (
-        snap.old_di_mm,
-        clean_params.get("diameter_mm").and_then(Value::as_f64),
-    ) {
-        (Some(old_di), Some(new_di)) if snap.old_kind == "shell" => {
-            cascade_shell_diameter(&snap.old_id, old_di, new_di)?
+
+    let mut cascaded = Vec::new();
+    let mut cascade_failures = Vec::new();
+    let mut deferred_ids = Vec::new();
+
+    if snap.old_kind == "shell" {
+        let new_di = clean_params.as_object().and_then(main_di_of);
+        let new_len = clean_params.get("length_mm").and_then(Value::as_f64);
+        let new_thk = clean_params
+            .get("nominal_thickness_mm")
+            .and_then(Value::as_f64);
+        let di_changed = snap
+            .old_di_mm
+            .zip(new_di)
+            .map(|(o, n)| (n - o).abs() >= 1e-3)
+            .unwrap_or(false);
+        if di_changed {
+            if let (Some(old_di), Some(new_di)) = (snap.old_di_mm, new_di) {
+                let (c, f, d) = cascade_shell_diameter(
+                    &snap.old_id,
+                    old_di,
+                    new_di,
+                    snap.old_len_mm,
+                    new_len,
+                )?;
+                cascaded.extend(c);
+                cascade_failures.extend(f);
+                deferred_ids.extend(d);
+            }
+        } else {
+            if let (Some(ol), Some(nl)) = (snap.old_len_mm, new_len) {
+                if (nl - ol).abs() >= 1e-3 {
+                    let (c, f, d) = cascade_shell_length(&snap.old_id, ol, nl)?;
+                    cascaded.extend(c);
+                    cascade_failures.extend(f);
+                    deferred_ids.extend(d);
+                }
+            }
+            if let (Some(ot), Some(nt)) = (snap.old_thk_mm, new_thk) {
+                if (nt - ot).abs() >= 1e-3 {
+                    let (c, f, d) =
+                        cascade_shell_thickness(&snap.old_id, ot, nt, &cascaded)?;
+                    cascaded.extend(c);
+                    cascade_failures.extend(f);
+                    deferred_ids.extend(d);
+                }
+            }
         }
-        _ => (Vec::new(), Vec::new(), Vec::new()),
-    };
+    } else if snap.old_kind == "nozzle_manhole" {
+        let new_tag = clean_params
+            .get("tag")
+            .and_then(Value::as_str)
+            .or(snap.old_tag.as_deref());
+        let (c, f, d) = cascade_nozzle_dependents(
+            snap.old_tag.as_deref(),
+            new_tag,
+            snap.old_parent_id.as_deref(),
+        )?;
+        cascaded.extend(c);
+        cascade_failures.extend(f);
+        deferred_ids.extend(d);
+    }
+
     if snap.is_main || entry == "insert-shell" {
         shell_head::sync_layout(&json!({}))?;
     }
@@ -1439,36 +1850,36 @@ where
 }
 
 /// 将设备主控参数（PV_Di / PV_L / PV_Tn / PV_P）最佳努力同步到 SolidCraft 原生参数表。
+/// 先读一次 `document.inspect(parameters=true)` 比对现有值：已一致的不再 `parameters.change`，
+/// 缺失的直接 `parameters.add`；若取不到参数列表则退回原来的 change→失败再 add 逻辑。
 pub fn sync_host_parameters_best_effort() {
-    let Ok(snap) = store::load() else {
+    let Some((di, len, tn, p_mpa)) = store::with_document(|doc| {
+        let doc = doc?;
+        let a = doc.assembly()?;
+        let sh = a.main_components.iter().find(|c| c.kind == "shell")?;
+        let di = main_di_of(&sh.params);
+        let len: f64 = a
+            .main_components
+            .iter()
+            .filter(|c| c.kind == "shell")
+            .filter_map(|c| c.params.get("length_mm").and_then(Value::as_f64))
+            .sum();
+        let tn = sh
+            .params
+            .get("nominal_thickness_mm")
+            .and_then(Value::as_f64);
+        let p_mpa = doc
+            .tech_spec
+            .chambers
+            .iter()
+            .filter_map(|c| c.design_pressure_mpa)
+            .reduce(f64::max);
+        Some((di, len, tn, p_mpa))
+    })
+    .ok()
+    .flatten() else {
         return;
     };
-    let Some(doc) = snap.document else {
-        return;
-    };
-    let Some(a) = doc.assembly() else {
-        return;
-    };
-    let Some(sh) = a.main_components.iter().find(|c| c.kind == "shell") else {
-        return;
-    };
-    let di = sh.params.get("diameter_mm").and_then(|v| v.as_f64());
-    let len: f64 = a
-        .main_components
-        .iter()
-        .filter(|c| c.kind == "shell")
-        .filter_map(|c| c.params.get("length_mm").and_then(|v| v.as_f64()))
-        .sum();
-    let tn = sh
-        .params
-        .get("nominal_thickness_mm")
-        .and_then(|v| v.as_f64());
-    let p_mpa = doc
-        .tech_spec
-        .chambers
-        .iter()
-        .filter_map(|c| c.design_pressure_mpa)
-        .reduce(f64::max);
 
     let mut pairs: Vec<(&str, f64, &str)> = Vec::new();
     if let Some(v) = di {
@@ -1483,24 +1894,527 @@ pub fn sync_host_parameters_best_effort() {
     if let Some(v) = p_mpa {
         pairs.push(("PV_P", v, "MPa"));
     }
+    if pairs.is_empty() {
+        return;
+    }
+    let host_params = cmd(
+        "document.inspect",
+        json!({ "bodies": false, "timeline": false, "sketch_counts": false, "parameters": true }),
+    )
+    .ok()
+    .and_then(|reply| host_params_list(&reply));
     for (name, val, unit) in pairs {
         let expr = if unit == "mm" {
             format!("{val:.1} mm")
         } else {
             format!("{val:.3}")
         };
-        if cmd(
-            "parameters.change",
-            json!({ "name": name, "expression": expr }),
-        )
-        .is_err()
-        {
-            let _ = cmd(
-                "parameters.add",
-                json!({ "name": name, "expression": expr }),
-            );
+        let existing = host_params.as_ref().and_then(|arr| {
+            arr.iter().find(|item| {
+                item.get("name")
+                    .and_then(Value::as_str)
+                    .is_some_and(|n| n.eq_ignore_ascii_case(name))
+            })
+        });
+        match existing {
+            Some(item) if host_parameter_matches(item, val, unit) => continue,
+            Some(_) => {
+                if cmd(
+                    "parameters.change",
+                    json!({ "name": name, "expression": expr }),
+                )
+                .is_err()
+                {
+                    let _ = cmd(
+                        "parameters.add",
+                        json!({ "name": name, "expression": expr }),
+                    );
+                }
+            }
+            None if host_params.is_some() => {
+                let _ = cmd(
+                    "parameters.add",
+                    json!({ "name": name, "expression": expr }),
+                );
+            }
+            None => {
+                if cmd(
+                    "parameters.change",
+                    json!({ "name": name, "expression": expr }),
+                )
+                .is_err()
+                {
+                    let _ = cmd(
+                        "parameters.add",
+                        json!({ "name": name, "expression": expr }),
+                    );
+                }
+            }
         }
     }
+}
+
+/// 宿主参数列表条目是否已与目标值一致（`expression` / `value` 任一可解析并落入容差）。
+fn host_parameter_matches(item: &Value, target: f64, unit: &str) -> bool {
+    let tol = if unit == "mm" { 0.05 } else { 1e-4 };
+    ["expression", "value"].iter().any(|key| {
+        item.get(*key)
+            .and_then(parse_mm_value)
+            .is_some_and(|v| (v - target).abs() <= tol)
+    })
+}
+
+/// 解包宿主 `UiValue` 标签（`{"text":"1500"}` / `{"number":150}` / `{"integer":150}` / `{"flag":true}`）。
+fn ui_scalar(v: &Value) -> Value {
+    if let Some(obj) = v.as_object() {
+        if let Some(t) = obj.get("text").or_else(|| obj.get("geometry-ref")) {
+            return t.clone();
+        }
+        if let Some(n) = obj.get("number").or_else(|| obj.get("integer")) {
+            return n.clone();
+        }
+        if let Some(b) = obj.get("flag") {
+            return b.clone();
+        }
+    }
+    v.clone()
+}
+
+fn ui_text(v: &Value) -> Option<String> {
+    match ui_scalar(v) {
+        Value::String(s) => Some(s.trim().to_string()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+/// 宿主 `document.inspect` 参数表数组：真实宿主返回 `params`，兼容 `parameters` 与裸数组。
+fn host_params_list(reply: &Value) -> Option<Vec<Value>> {
+    reply
+        .get("params")
+        .and_then(Value::as_array)
+        .or_else(|| reply.get("parameters").and_then(Value::as_array))
+        .or_else(|| reply.as_array())
+        .cloned()
+}
+
+/// 从事件参数中提取列名：优先 `column`/`field`，其次列路径（如 `/nozzles/dn`）；表绑定 `/nozzles` 本身不是列。
+fn inline_edit_column(params: &Value) -> Option<String> {
+    let explicit = params
+        .get("column")
+        .or_else(|| params.get("field"))
+        .and_then(Value::as_str);
+    let from_path = params.get("path").and_then(Value::as_str).and_then(|p| {
+        let trimmed = p.trim_end_matches('/');
+        if trimmed == "/nozzles" {
+            return None;
+        }
+        trimmed.rsplit('/').next()
+    });
+    explicit
+        .or(from_path)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase)
+}
+
+/// 解析带单位或前缀的数值字符串（如 `"DN150"`、`"1600.0 mm"`、`"1.6 m"`、`"160 cm"`、`150`），统一换算为 mm / 度。
+fn parse_mm_value(v: &Value) -> Option<f64> {
+    let v = ui_scalar(v);
+    if let Some(n) = v.as_f64() {
+        return Some(n);
+    }
+    let s = v.as_str()?.trim();
+    let lower = s.to_ascii_lowercase();
+    if let Some(body) = lower.strip_suffix("mm") {
+        return body.trim().parse::<f64>().ok();
+    }
+    if let Some(body) = lower.strip_suffix("cm") {
+        return body.trim().parse::<f64>().ok().map(|x| x * 10.0);
+    }
+    if let Some(body) = lower.strip_suffix('m') {
+        return body.trim().parse::<f64>().ok().map(|x| x * 1000.0);
+    }
+    let cleaned = s
+        .trim_start_matches("DN")
+        .trim_start_matches("dn")
+        .trim_end_matches('°')
+        .trim();
+    cleaned.parse::<f64>().ok()
+}
+
+/// 处理右侧面板 `/nozzles` 表格内联编辑（`on_edit: pv-sync`）或编辑表单 change：
+/// 将用户修改的 DN / 方位角 / 轴向坐标 / 位号写回对应管口或人孔并触发原位重建与二次级联。
+/// 轴向坐标按整机绝对坐标（卧式 X / 立式 Z）解析后折算为相对父件 `left_tl` 的距离。
+pub fn apply_inline_nozzle_edit(params: &Value) -> Result<Option<Value>, PluginError> {
+    let Some(row_id) = params.get("row").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let Some(col) = inline_edit_column(params) else {
+        return Ok(None);
+    };
+    let new_val = params.get("value").or_else(|| params.get("new_value"));
+    let Some(new_val) = new_val.filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
+
+    let Some((is_manhole, mut req_map, parent_is_head, slot_start, slot_len)) = store::with_document(|doc| {
+        let doc = doc?;
+        let a = doc.assembly()?;
+        let att = a
+            .attachments
+            .iter()
+            .find(|t| t.id == row_id && t.kind == "nozzle_manhole")?;
+        let is_manhole = att.params.get("is_manhole").and_then(Value::as_bool) == Some(true);
+        let mut req_map = att.params.clone();
+        if let Some(ref pid) = att.parent_id {
+            req_map.insert("parent_id".into(), json!(pid));
+        }
+        req_map.insert("edit_id".into(), json!(row_id));
+        for k in ["body", "component_name", "if_revision", "opening_feature", "dirty"] {
+            req_map.remove(k);
+        }
+        let was_cut = matches!(
+            req_map.get("opening").and_then(Value::as_str),
+            Some("cut") | Some("pending")
+        );
+        req_map.insert("cut_opening".into(), json!(was_cut));
+        req_map.remove("opening");
+        let parent_is_head = att
+            .parent_id
+            .as_deref()
+            .and_then(|pid| a.main_components.iter().find(|c| c.id == pid))
+            .map(|c| is_head_kind(&c.kind))
+            .unwrap_or(false);
+        let slot = att
+            .parent_id
+            .as_deref()
+            .and_then(|pid| topology::layout(&a.main_components).ok().and_then(|slots| slots.into_iter().find(|s| s.id == pid)));
+        let (slot_start, slot_len) = slot.map(|s| (s.start_mm, s.length_mm)).unwrap_or((0.0, 0.0));
+        Some((is_manhole, req_map, parent_is_head, slot_start, slot_len))
+    })?
+    else {
+        return Ok(None);
+    };
+
+    match col.as_str() {
+        "dn" => {
+            let dn = parse_mm_value(new_val)
+                .ok_or_else(|| invalid("value", "公称直径 DN 必须为有效数值（如 150 或 DN150）"))?;
+            req_map.insert("dn".into(), json!(dn));
+            req_map.remove("pipe_od_mm");
+        }
+        "angle" | "angle_deg" => {
+            let ang = parse_mm_value(new_val)
+                .ok_or_else(|| invalid("value", "方位角必须为有效数值（0~360）"))?;
+            req_map.insert("angle_deg".into(), json!(ang));
+        }
+        "axial" | "axial_pos_mm" => {
+            if parent_is_head {
+                return Err(invalid(
+                    "value",
+                    "封头管口不支持在表格中直接修改轴向坐标，请点击「编辑」在表单中调整偏心距 radial_offset_mm",
+                ));
+            }
+            let ax = parse_mm_value(new_val)
+                .ok_or_else(|| invalid("value", "轴向坐标必须为有效毫米数值"))?;
+            let rel = inline_axial_to_left_tl(ax, slot_start, slot_len)?;
+            req_map.insert("axial_ref".into(), json!("left_tl"));
+            req_map.insert("axial_pos_mm".into(), json!(rel));
+        }
+        "tag" => {
+            let tag = ui_text(new_val)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| invalid("value", "管口代号不能为空"))?;
+            req_map.insert("tag".into(), json!(tag));
+        }
+        _ => return Ok(None),
+    }
+
+    let req = Value::Object(req_map);
+    let reply = if is_manhole {
+        execute_insert("insert-manhole", &req, manhole::insert)?
+    } else {
+        execute_insert("insert-nozzle", &req, nozzle::insert_nozzle)?
+    };
+    Ok(Some(reply))
+}
+
+/// 右侧面板 `/nozzles` 表格事件入口（`on_edit: pv-sync`）：
+/// 宿主双击行只发 `{event:"edit", path:"/nozzles", row, value:null}`（不带列名与新值），
+/// 此时把该管口当前 tag/dn/angle/axial 记入面板 `/edit/*` 编辑表单并记住行 ID；
+/// 若事件自带列路径与值，则直接执行内联编辑。
+pub fn handle_nozzle_table_event(params: &Value) -> Result<Option<Value>, PluginError> {
+    let Some(row_id) = params
+        .get("row")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+    else {
+        return Ok(None);
+    };
+    let has_value = params.get("value").is_some_and(|v| !v.is_null());
+    if has_value && inline_edit_column(params).is_some() {
+        return apply_inline_nozzle_edit(params);
+    }
+    let Some((entry, fields)) = store::with_document(|doc| {
+        let doc = doc?;
+        let a = doc.assembly()?;
+        let att = a
+            .attachments
+            .iter()
+            .find(|t| t.id == row_id && t.kind == "nozzle_manhole")?;
+        let is_manhole = att.params.get("is_manhole").and_then(Value::as_bool) == Some(true);
+        let entry = if is_manhole { "insert-manhole" } else { "insert-nozzle" };
+        let tag = att
+            .params
+            .get("tag")
+            .and_then(Value::as_str)
+            .unwrap_or(&att.id)
+            .to_string();
+        let dn = att.params.get("dn").and_then(Value::as_f64).unwrap_or(0.0);
+        let angle = att
+            .params
+            .get("angle_deg")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        let slots = topology::layout(&a.main_components).unwrap_or_default();
+        let axial = topology::attachment_target(&a.orientation, att, &slots, &a.origin_mm)
+            .or_else(|| {
+                if a.orientation.eq_ignore_ascii_case("vertical") {
+                    att.params.get("abs_z_mm").or_else(|| att.params.get("abs_x_mm"))
+                } else {
+                    att.params.get("abs_x_mm")
+                }
+                .and_then(Value::as_f64)
+            })
+            .unwrap_or(0.0);
+        Some((
+            entry,
+            json!({ "tag": tag, "dn": dn, "angle": angle, "axial": axial }),
+        ))
+    })?
+    else {
+        return Ok(None);
+    };
+    store::pref_set_str("panel_edit_row", &row_id);
+    Ok(Some(json!({
+        "ok": true,
+        "action": "edit_row",
+        "row": row_id,
+        "entry": entry,
+        "fields": fields,
+    })))
+}
+
+/// 面板 `/edit/*` 编辑表单 change 事件落盘：按记住的行 ID（或唯一管口）应用内联编辑。
+pub fn apply_nozzle_form_change(path: &str, value: &Value) -> Result<Option<Value>, PluginError> {
+    let col = path
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if !matches!(
+        col.as_str(),
+        "tag" | "dn" | "angle" | "angle_deg" | "axial" | "axial_pos_mm"
+    ) {
+        return Ok(None);
+    }
+    let target = store::pref_get_str("panel_edit_row")
+        .or_else(|| store::pref_get_str("last_selected_row"))
+        .filter(|r| !r.trim().is_empty())
+        .or_else(|| {
+            store::with_document(|doc| {
+                let a = doc?.assembly()?;
+                let mut nozzles = a
+                    .attachments
+                    .iter()
+                    .filter(|t| t.kind == "nozzle_manhole");
+                let first = nozzles.next()?;
+                if nozzles.next().is_none() {
+                    Some(first.id.clone())
+                } else {
+                    None
+                }
+            })
+            .ok()
+            .flatten()
+        });
+    let Some(target) = target else {
+        return Err(invalid(
+            "row",
+            "未找到当前编辑的管口：请先双击管口清单中的一行载入编辑表单",
+        ));
+    };
+    let synth = json!({
+        "row": target,
+        "column": col,
+        "value": value,
+    });
+    let Some(reply) = apply_inline_nozzle_edit(&synth)? else {
+        return Ok(None);
+    };
+    store::pref_set_str("panel_edit_row", &target);
+    let mut out = reply;
+    if let Some(obj) = out.as_object_mut() {
+        obj.insert("action".into(), json!("inline_edit"));
+        obj.insert("row".into(), json!(target));
+        obj.insert("column".into(), json!(col));
+    }
+    Ok(Some(out))
+}
+
+/// 面板表格显示的整机绝对轴向坐标 → 相对父件 `left_tl` 距离（允许 0.5 mm 浮点容差）。
+fn inline_axial_to_left_tl(ax: f64, slot_start: f64, slot_len: f64) -> Result<f64, PluginError> {
+    let rel = ax - slot_start;
+    if rel < -0.5 || rel > slot_len + 0.5 {
+        return Err(invalid(
+            "axial_pos_mm",
+            format!(
+                "轴向位置需在父件 0 ~ {:.1} mm 范围内（整机绝对坐标 {:.1} ~ {:.1}）",
+                slot_len,
+                slot_start,
+                slot_start + slot_len
+            ),
+        ));
+    }
+    Ok(rel.clamp(0.0, slot_len))
+}
+
+/// 依据宿主参数表 PV_Di / PV_L / PV_Tn 计算首节筒节原位更新参数（按 diameter_basis 折算）。
+/// 返回 None 表示与当前筒节一致、无需重建。
+fn plan_host_parameter_update(
+    sh_params: &Map<String, Value>,
+    pv_di: Option<f64>,
+    pv_l: Option<f64>,
+    pv_tn: Option<f64>,
+    shell_count: usize,
+) -> Option<Map<String, Value>> {
+    let basis_od = sh_params
+        .get("diameter_basis")
+        .and_then(Value::as_str)
+        .map(|s| s.eq_ignore_ascii_case("OD"))
+        .unwrap_or(false);
+    let cur_di = main_di_of(sh_params);
+    let cur_len = sh_params.get("length_mm").and_then(Value::as_f64);
+    let cur_thk = sh_params
+        .get("nominal_thickness_mm")
+        .or_else(|| sh_params.get("thickness_mm"))
+        .and_then(Value::as_f64);
+    let pv_di = pv_di.filter(|v| *v >= 100.0);
+    let pv_l = pv_l.filter(|v| *v >= 100.0);
+    let pv_tn = pv_tn.filter(|v| *v >= 2.0);
+    let di_changed = pv_di
+        .zip(cur_di)
+        .map(|(n, o)| (n - o).abs() >= 0.5)
+        .unwrap_or(false);
+    let tn_changed = pv_tn
+        .zip(cur_thk)
+        .map(|(n, o)| (n - o).abs() >= 0.5)
+        .unwrap_or(false);
+    let mut req_map = sh_params.clone();
+    let mut changed = false;
+    if tn_changed {
+        if let Some(t) = pv_tn {
+            req_map.insert("nominal_thickness_mm".into(), json!(t));
+            changed = true;
+        }
+    }
+    // OD 基准下 diameter_mm 存外径 d = Di + 2t；内径或壁厚变化都要按新 (Di, t) 反算外径。
+    if di_changed || (basis_od && tn_changed) {
+        let target_di = pv_di.or(cur_di);
+        let target_t = pv_tn.or(cur_thk);
+        if let (Some(di), Some(t)) = (target_di, target_t) {
+            let new_d = if basis_od { di + 2.0 * t } else { di };
+            let old_d = req_map.get("diameter_mm").and_then(Value::as_f64);
+            if old_d.map(|d| (d - new_d).abs() >= 0.5).unwrap_or(true) {
+                req_map.insert("diameter_mm".into(), json!(new_d));
+                changed = true;
+            }
+        }
+    }
+    if shell_count == 1 {
+        if let (Some(l), Some(cl)) = (pv_l, cur_len) {
+            if (l - cl).abs() >= 0.5 {
+                req_map.insert("length_mm".into(), json!(l));
+                changed = true;
+            }
+        }
+    }
+    changed.then_some(req_map)
+}
+
+/// 双向宿主参数回读：读取 SolidCraft 原生参数表中的 `PV_Di` / `PV_L` / `PV_Tn`，
+/// 若与首节筒节存在偏差（≥ 0.5 mm），自动以原位编辑方式驱动首节筒节与全设备级联更新。
+pub fn sync_from_host_parameters() -> Result<Option<Value>, PluginError> {
+    let Some((sh_id, sh_params, shell_count)) = store::with_document(|doc| {
+        let a = doc?.assembly()?;
+        let sh = a.main_components.iter().find(|c| c.kind == "shell")?;
+        let shell_count = a.main_components.iter().filter(|c| c.kind == "shell").count();
+        Some((sh.id.clone(), sh.params.clone(), shell_count))
+    })?
+    else {
+        return Ok(None);
+    };
+
+    let param_reply = cmd(
+        "document.inspect",
+        json!({ "bodies": false, "timeline": false, "sketch_counts": false, "parameters": true }),
+    )
+    .ok();
+    let Some(param_reply) = param_reply else {
+        return Ok(None);
+    };
+    let Some(arr) = host_params_list(&param_reply) else {
+        return Ok(None);
+    };
+
+    let lookup_param = |target: &str| -> Option<f64> {
+        arr.iter().find_map(|item| {
+            let name = item.get("name").and_then(Value::as_str)?;
+            if !name.eq_ignore_ascii_case(target) {
+                return None;
+            }
+            let expr_val = item.get("expression").and_then(parse_mm_value);
+            let raw_val = item.get("value").and_then(|v| {
+                let n = parse_mm_value(v)?;
+                let unit = item
+                    .get("unit")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase();
+                Some(match unit.as_str() {
+                    "m" | "meter" | "meters" => n * 1000.0,
+                    "cm" => n * 10.0,
+                    _ => n,
+                })
+            });
+            expr_val.or(raw_val)
+        })
+    };
+
+    let Some(mut req_map) = plan_host_parameter_update(
+        &sh_params,
+        lookup_param("PV_Di"),
+        lookup_param("PV_L"),
+        lookup_param("PV_Tn"),
+        shell_count,
+    ) else {
+        return Ok(None);
+    };
+    let _ = &mut req_map;
+
+    req_map.insert("edit_id".into(), json!(sh_id));
+    for k in ["body", "component_name", "if_revision", "dirty"] {
+        req_map.remove(k);
+    }
+    let req = Value::Object(req_map);
+    let reply = execute_insert("insert-shell", &req, shell_head::insert_shell)?;
+    Ok(Some(reply))
 }
 
 /// 供单元测试：提取受筒节直径变化影响的下游构件 ID 列表（纯函数）。
@@ -2136,5 +3050,246 @@ mod tests {
         assert_eq!(without_pending.get("diameter_mm"), Some(&json!(1200.0)));
         assert!(without_pending.get("dirty").is_none());
         assert!(without_pending.get("body").is_none());
+    }
+
+    #[test]
+    fn cascade_tier_includes_lining_and_parse_mm_value_handles_units() {
+        assert_eq!(cascade_tier("lining"), Some(3));
+        assert_eq!(estimated_cascade_calls("lining"), 120);
+        assert_eq!(parse_mm_value(&json!(150)), Some(150.0));
+        assert_eq!(parse_mm_value(&json!("DN150")), Some(150.0));
+        assert_eq!(parse_mm_value(&json!("1600.0 mm")), Some(1600.0));
+        assert_eq!(parse_mm_value(&json!("1.6 m")), Some(1600.0));
+        assert_eq!(parse_mm_value(&json!("160 cm")), Some(1600.0));
+        assert_eq!(parse_mm_value(&json!("90°")), Some(90.0));
+        assert_eq!(parse_mm_value(&json!("invalid")), None);
+    }
+
+    #[test]
+    fn ui_value_labels_unwrap_for_inline_edits() {
+        assert_eq!(parse_mm_value(&json!({ "number": 150 })), Some(150.0));
+        assert_eq!(parse_mm_value(&json!({ "integer": 150 })), Some(150.0));
+        assert_eq!(parse_mm_value(&json!({ "text": "DN150" })), Some(150.0));
+        assert_eq!(parse_mm_value(&json!({ "text": "150 mm" })), Some(150.0));
+        assert_eq!(parse_mm_value(&json!({ "flag": true })), None);
+        assert_eq!(ui_text(&json!({ "text": " N9 " })), Some("N9".into()));
+        assert_eq!(ui_text(&json!({ "number": 150 })), Some("150".into()));
+        assert_eq!(ui_text(&json!({ "flag": true })), None);
+        assert_eq!(ui_text(&json!({ "text": "   " })), Some(String::new()));
+    }
+
+    #[test]
+    fn inline_axial_to_left_tl_converts_absolute_and_rejects_out_of_range() {
+        assert_eq!(inline_axial_to_left_tl(1000.0, 500.0, 4000.0).unwrap(), 500.0);
+        assert_eq!(inline_axial_to_left_tl(499.6, 500.0, 4000.0).unwrap(), 0.0);
+        assert_eq!(inline_axial_to_left_tl(4500.4, 500.0, 4000.0).unwrap(), 4000.0);
+        assert!(inline_axial_to_left_tl(449.0, 500.0, 4000.0).is_err());
+        assert!(inline_axial_to_left_tl(4501.0, 500.0, 4000.0).is_err());
+    }
+
+    #[test]
+    fn host_params_list_accepts_params_parameters_and_bare_array() {
+        let item = json!({ "name": "PV_Di", "expression": "2400 mm", "value": 2400.0 });
+        assert_eq!(
+            host_params_list(&json!({ "params": [item.clone()] })),
+            Some(vec![item.clone()])
+        );
+        assert_eq!(
+            host_params_list(&json!({ "parameters": [item.clone()] })),
+            Some(vec![item.clone()])
+        );
+        assert_eq!(
+            host_params_list(&json!([item.clone()])),
+            Some(vec![item.clone()])
+        );
+        assert_eq!(host_params_list(&json!({ "timeline": [] })), None);
+    }
+
+    #[test]
+    fn plan_host_parameter_update_respects_diameter_basis() {
+        let od = json!({
+            "diameter_basis": "OD",
+            "diameter_mm": 2428.0,
+            "nominal_thickness_mm": 14.0,
+            "length_mm": 4000.0,
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+        assert_eq!(main_di_of(&od), Some(2400.0));
+        assert!(plan_host_parameter_update(&od, Some(2400.0), Some(4000.0), Some(14.0), 1).is_none());
+
+        let wider = plan_host_parameter_update(&od, Some(2500.0), Some(4000.0), Some(14.0), 1).unwrap();
+        assert_eq!(wider.get("diameter_mm"), Some(&json!(2528.0)));
+        assert_eq!(wider.get("nominal_thickness_mm"), Some(&json!(14.0)));
+
+        let thicker = plan_host_parameter_update(&od, Some(2400.0), Some(4000.0), Some(16.0), 1).unwrap();
+        assert_eq!(thicker.get("diameter_mm"), Some(&json!(2432.0)));
+        assert_eq!(thicker.get("nominal_thickness_mm"), Some(&json!(16.0)));
+
+        let longer = plan_host_parameter_update(&od, Some(2400.0), Some(4500.0), Some(14.0), 1).unwrap();
+        assert_eq!(longer.get("length_mm"), Some(&json!(4500.0)));
+        assert!(plan_host_parameter_update(&od, Some(2400.0), Some(4500.0), Some(14.0), 2).is_none());
+
+        let id = json!({
+            "diameter_basis": "ID",
+            "diameter_mm": 2400.0,
+            "nominal_thickness_mm": 14.0,
+            "length_mm": 4000.0,
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+        let id_wider = plan_host_parameter_update(&id, Some(2500.0), Some(4000.0), Some(14.0), 1).unwrap();
+        assert_eq!(id_wider.get("diameter_mm"), Some(&json!(2500.0)));
+        let id_thicker = plan_host_parameter_update(&id, Some(2400.0), Some(4000.0), Some(16.0), 1).unwrap();
+        assert_eq!(id_thicker.get("diameter_mm"), Some(&json!(2400.0)));
+        assert_eq!(id_thicker.get("nominal_thickness_mm"), Some(&json!(16.0)));
+
+        let mut od_mut = od.clone();
+        set_params_di(&mut od_mut, 2500.0);
+        assert_eq!(od_mut.get("diameter_mm"), Some(&json!(2528.0)));
+        let mut id_mut = id.clone();
+        set_params_di(&mut id_mut, 2500.0);
+        assert_eq!(id_mut.get("diameter_mm"), Some(&json!(2500.0)));
+    }
+
+    #[test]
+    fn sync_host_parameters_best_effort_reads_params_and_uses_inner_diameter() {
+        let mut doc = Document::default();
+        doc.assembly_mut().main_components.push(MainComponent {
+            id: "shell_1".into(),
+            kind: "shell".into(),
+            component: "SHELL_OD2428".into(),
+            params: json!({
+                "diameter_basis": "OD",
+                "diameter_mm": 2428.0,
+                "nominal_thickness_mm": 14.0,
+                "length_mm": 4000.0,
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: Map::new(),
+        });
+        let document = json!(doc);
+
+        // 1) 宿主参数表已是内径 2400 mm：视为一致，不再发 parameters.change
+        let calls = Rc::new(RefCell::new(Vec::<String>::new()));
+        store::with_test_commands(
+            {
+                let document = document.clone();
+                let calls = Rc::clone(&calls);
+                move |command, _args| {
+                    calls.borrow_mut().push(command.to_string());
+                    match command {
+                        "storage.get" => Ok(json!({ "document": document, "format": 2 })),
+                        "document.inspect" => Ok(json!({
+                            "params": [
+                                { "name": "PV_Di", "expression": "2400.0 mm", "value": 2400.0 },
+                                { "name": "PV_L", "expression": "4000.0 mm", "value": 4000.0 },
+                                { "name": "PV_Tn", "expression": "14.0 mm", "value": 14.0 }
+                            ]
+                        })),
+                        other => panic!("参数一致时不应调用 {other}"),
+                    }
+                }
+            },
+            sync_host_parameters_best_effort,
+        );
+        assert_eq!(*calls.borrow(), vec!["storage.get", "document.inspect"]);
+
+        // 2) 宿主参数表被误写成外径 2428 mm：应按内径 2400 mm 纠正 PV_Di
+        let writes = Rc::new(RefCell::new(Vec::<(String, Value)>::new()));
+        store::with_test_commands(
+            {
+                let document = document.clone();
+                let writes = Rc::clone(&writes);
+                move |command, args| match command {
+                    "storage.get" => Ok(json!({ "document": document, "format": 2 })),
+                    "document.inspect" => Ok(json!({
+                        "params": [
+                            { "name": "PV_Di", "expression": "2428.0 mm", "value": 2428.0 },
+                            { "name": "PV_L", "expression": "4000.0 mm", "value": 4000.0 },
+                            { "name": "PV_Tn", "expression": "14.0 mm", "value": 14.0 }
+                        ]
+                    })),
+                    "parameters.change" | "parameters.add" => {
+                        writes.borrow_mut().push((command.to_string(), args));
+                        Ok(Value::Null)
+                    }
+                    other => panic!("未预期命令 {other}"),
+                }
+            },
+            sync_host_parameters_best_effort,
+        );
+        let writes = writes.borrow();
+        assert_eq!(writes.len(), 1);
+        assert_eq!(writes[0].0, "parameters.change");
+        assert_eq!(writes[0].1["name"], json!("PV_Di"));
+        assert_eq!(writes[0].1["expression"], json!("2400.0 mm"));
+    }
+
+    #[test]
+    fn handle_nozzle_table_event_returns_edit_row_fields() {
+        let mut doc = Document::default();
+        doc.assembly_mut().main_components.push(MainComponent {
+            id: "shell_1".into(),
+            kind: "shell".into(),
+            component: "SHELL_DN2400".into(),
+            params: json!({
+                "diameter_basis": "ID",
+                "diameter_mm": 2400.0,
+                "nominal_thickness_mm": 14.0,
+                "length_mm": 4000.0,
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: Map::new(),
+        });
+        doc.assembly_mut().attachments.push(Attachment {
+            id: "nozzle_1".into(),
+            kind: "nozzle_manhole".into(),
+            parent_id: Some("shell_1".into()),
+            component: Some("NOZZLE_N1".into()),
+            params: json!({
+                "tag": "N1",
+                "dn": 100.0,
+                "angle_deg": 90.0,
+                "axial_ref": "left_tl",
+                "axial_pos_mm": 1000.0,
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: Map::new(),
+        });
+        let document = json!(doc);
+        let reply = store::with_test_commands(
+            move |command, _| match command {
+                "storage.get" => Ok(json!({ "document": document, "format": 2 })),
+                other => panic!("未预期命令 {other}"),
+            },
+            || {
+                handle_nozzle_table_event(&json!({
+                    "panel": "vessel",
+                    "event": "edit",
+                    "path": "/nozzles",
+                    "row": "nozzle_1",
+                    "value": null
+                }))
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(reply["ok"], json!(true));
+        assert_eq!(reply["action"], json!("edit_row"));
+        assert_eq!(reply["row"], json!("nozzle_1"));
+        assert_eq!(reply["entry"], json!("insert-nozzle"));
+        assert_eq!(reply["fields"]["tag"], json!("N1"));
+        assert_eq!(reply["fields"]["dn"], json!(100.0));
+        assert_eq!(reply["fields"]["angle"], json!(90.0));
+        assert_eq!(reply["fields"]["axial"], json!(1000.0));
     }
 }

@@ -1,0 +1,273 @@
+{
+  "name": "pv-tech-spec",
+  "effect": "edit",
+  "dialog_hook": true,
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": true,
+    "properties": {
+      "vessel_tag": {
+        "type": "string",
+        "title": "设备位号",
+        "description": "如 V-101 / R-201",
+        "x-solidcraft-section": "整机基本信息"
+      },
+      "vessel_name": {
+        "type": "string",
+        "title": "设备名称",
+        "default": "未命名设备"
+      },
+      "design_code": {
+        "type": "string",
+        "title": "设计规范",
+        "enum": [
+          "GB/T 150-2024",
+          "GB/T 151-2026",
+          "NB/T 47041-2014",
+          "NB/T 47042-2014",
+          "ASME VIII-1"
+        ],
+        "default": "GB/T 150-2024"
+      },
+      "design_life_years": {
+        "type": "integer",
+        "title": "设计使用年限 (年)",
+        "default": 20
+      },
+      "insulation_thickness_mm": {
+        "type": "number",
+        "title": "保温层厚度 (mm)",
+        "default": 0
+      },
+      "drawing_no": {
+        "type": "string",
+        "title": "图号"
+      },
+      "revision": {
+        "type": "string",
+        "title": "版次",
+        "default": "A"
+      },
+      "chamber_id": {
+        "type": "string",
+        "title": "压力腔选择",
+        "description": "切换已有腔体自动回填；选 new 新增压力腔（如壳程/管程/夹套）",
+        "default": "ch_1",
+        "x-solidcraft-section": "压力腔与介质",
+        "x-solidcraft-choices": "hook"
+      },
+      "chamber_action": {
+        "type": "string",
+        "title": "腔体操作",
+        "default": "upsert",
+        "oneOf": [
+          {
+            "const": "upsert",
+            "title": "新增或更新当前腔体"
+          },
+          {
+            "const": "delete",
+            "title": "删除当前选中腔体"
+          }
+        ]
+      },
+      "chamber_name": {
+        "type": "string",
+        "title": "腔体名称",
+        "default": "主腔"
+      },
+      "design_pressure_mpa": {
+        "type": "number",
+        "title": "设计压力 p (MPa)"
+      },
+      "work_pressure_mpa": {
+        "type": "number",
+        "title": "工作压力 (MPa)"
+      },
+      "design_temp_c": {
+        "type": "number",
+        "title": "设计温度 (°C)"
+      },
+      "medium": {
+        "type": "string",
+        "title": "介质名称"
+      },
+      "medium_group": {
+        "type": "string",
+        "title": "TSG 21-2016 介质分组",
+        "default": "second",
+        "oneOf": [
+          {
+            "const": "first",
+            "title": "第一组介质（极度/高度毒性、易爆、液化气体 · 图 A-1）"
+          },
+          {
+            "const": "second",
+            "title": "第二组介质（其他介质 · 图 A-2）"
+          }
+        ]
+      },
+      "toxicity_hazard": {
+        "type": "string",
+        "title": "毒性危害程度",
+        "default": "mild",
+        "oneOf": [
+          {
+            "const": "extreme",
+            "title": "极度危害"
+          },
+          {
+            "const": "high",
+            "title": "高度危害"
+          },
+          {
+            "const": "moderate",
+            "title": "中度危害"
+          },
+          {
+            "const": "mild",
+            "title": "轻度危害 / 无毒"
+          }
+        ]
+      },
+      "chamber_volume_m3": {
+        "type": "number",
+        "title": "本腔几何容积 V (m³)",
+        "description": "留空自动取设备模型内容积；多腔容器可按单腔覆写"
+      },
+      "corrosion_allowance_mm": {
+        "type": "number",
+        "title": "腐蚀裕量 C2 (mm)",
+        "default": 2.0,
+        "x-solidcraft-section": "焊接、检测与耐压试验"
+      },
+      "weld_efficiency": {
+        "type": "number",
+        "title": "焊接接头系数 φ",
+        "default": 0.85
+      },
+      "ndt_method": {
+        "type": "string",
+        "title": "无损检测方法",
+        "enum": [
+          "RT",
+          "UT",
+          "TOFD",
+          "MT",
+          "PT"
+        ],
+        "default": "RT"
+      },
+      "ndt_ratio_pct": {
+        "type": "number",
+        "title": "无损检测比例 (%)",
+        "default": 20
+      },
+      "ndt_grade": {
+        "type": "string",
+        "title": "无损检测合格级别",
+        "enum": [
+          "I",
+          "II",
+          "III"
+        ],
+        "default": "III"
+      },
+      "pwht": {
+        "type": "boolean",
+        "title": "焊后热处理 (PWHT)",
+        "default": false
+      },
+      "test_medium": {
+        "type": "string",
+        "title": "耐压试验介质",
+        "default": "water",
+        "oneOf": [
+          {
+            "const": "water",
+            "title": "水（液压试验）"
+          },
+          {
+            "const": "oil",
+            "title": "油（液压试验）"
+          },
+          {
+            "const": "air",
+            "title": "空气（气压试验）"
+          },
+          {
+            "const": "nitrogen",
+            "title": "氮气（气压试验）"
+          }
+        ]
+      },
+      "test_position": {
+        "type": "string",
+        "title": "耐压试验方位",
+        "default": "horizontal",
+        "oneOf": [
+          {
+            "const": "horizontal",
+            "title": "卧置"
+          },
+          {
+            "const": "vertical",
+            "title": "立置"
+          }
+        ]
+      },
+      "test_pressure_mpa": {
+        "type": "number",
+        "title": "耐压试验压力 (MPa)"
+      },
+      "vessel_category_mode": {
+        "type": "string",
+        "title": "容器类别判定方式",
+        "default": "auto",
+        "oneOf": [
+          {
+            "const": "auto",
+            "title": "自动按 TSG 21-2016 图 A-1/A-2 推导（推荐）"
+          },
+          {
+            "const": "override",
+            "title": "人工覆写（须填覆写理由）"
+          }
+        ],
+        "x-solidcraft-section": "TSG 21-2016 容器类别"
+      },
+      "vessel_category_override": {
+        "type": "string",
+        "title": "人工覆写容器类别",
+        "oneOf": [
+          {
+            "const": "I",
+            "title": "第Ⅰ类"
+          },
+          {
+            "const": "II",
+            "title": "第Ⅱ类"
+          },
+          {
+            "const": "III",
+            "title": "第Ⅲ类"
+          }
+        ]
+      },
+      "vessel_category_override_reason": {
+        "type": "string",
+        "title": "类别覆写理由",
+        "description": "人工覆写时必填，记录标准依据或特殊工况说明"
+      },
+      "if_revision": {
+        "$ref": "#/$defs/if_revision"
+      }
+    },
+    "x-solidcraft-icon": "icons/pv-tech-spec.svg",
+    "x-solidcraft-field-order": "declared",
+    "title": "技术特性表",
+    "x-solidcraft-sections": "collapsible",
+    "x-solidcraft-preview": false,
+    "x-solidcraft-submit-label": "保存技术特性表"
+  }
+}

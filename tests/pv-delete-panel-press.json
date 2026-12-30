@@ -1,0 +1,21 @@
+{
+  "entry": "pv-delete",
+  "description": "面板工具栏「删除」press 事件（带选中行）：按面板行删除主构件",
+  "design": "base_shell.sc",
+  "ui_event": {
+    "panel": "vessel",
+    "event": "press",
+    "path": "pv-delete",
+    "row": "shell_1",
+    "value": null
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "deleted_id": "shell_1",
+        "deleted_kind": "main"
+      }
+    }
+  }
+}

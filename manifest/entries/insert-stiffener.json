@@ -1,0 +1,105 @@
+{
+  "name": "insert-stiffener",
+  "effect": "edit",
+  "input_schema": {
+    "type": "object",
+    "required": [
+      "parent_id",
+      "axial_pos_mm"
+    ],
+    "properties": {
+      "target_body": {
+        "$ref": "#/$defs/target_body"
+      },
+      "parent_id": {
+        "type": "string",
+        "title": "父筒节 ID",
+        "x-solidcraft-choices": "hook"
+      },
+      "profile_type": {
+        "type": "string",
+        "title": "截面型式",
+        "default": "tee",
+        "oneOf": [
+          {
+            "const": "tee",
+            "title": "T 型加强圈",
+            "x-solidcraft-image": "images/stiff-tee.png"
+          },
+          {
+            "const": "flat",
+            "title": "扁钢加强圈",
+            "x-solidcraft-image": "images/stiff-flat.png"
+          }
+        ]
+      },
+      "side": {
+        "type": "string",
+        "title": "布置位置",
+        "default": "external",
+        "oneOf": [
+          {
+            "const": "external",
+            "title": "外置（壳体外侧）",
+            "x-solidcraft-image": "images/stiff-ext.png"
+          },
+          {
+            "const": "internal",
+            "title": "内置（壳体内侧）",
+            "x-solidcraft-image": "images/stiff-int.png"
+          }
+        ]
+      },
+      "axial_pos_mm": {
+        "type": "number",
+        "title": "轴向位置 (mm)"
+      },
+      "axial_ref": {
+        "$ref": "#/$defs/axial_ref"
+      },
+      "web_height_mm": {
+        "type": "number",
+        "title": "腹板高度 (mm)",
+        "default": 100
+      },
+      "web_thickness_mm": {
+        "type": "number",
+        "title": "腹板厚度 (mm)",
+        "default": 10
+      },
+      "flange_width_mm": {
+        "type": "number",
+        "title": "T 型翼缘宽度 (mm)",
+        "default": 100,
+        "x-solidcraft-visible-when": {
+          "field": "profile_type",
+          "eq": "tee"
+        }
+      },
+      "flange_thickness_mm": {
+        "type": "number",
+        "title": "T 型翼缘厚度 (mm)",
+        "default": 10,
+        "x-solidcraft-visible-when": {
+          "field": "profile_type",
+          "eq": "tee"
+        }
+      },
+      "material": {
+        "$ref": "#/$defs/material_default_q345r"
+      },
+      "if_revision": {
+        "$ref": "#/$defs/if_revision"
+      },
+      "edit_id": {
+        "$ref": "#/$defs/edit_id"
+      }
+    },
+    "x-solidcraft-icon": "icons/insert-stiffener.svg",
+    "x-solidcraft-field-order": "declared",
+    "title": "外压加强圈",
+    "x-solidcraft-sections": "collapsible",
+    "x-solidcraft-submit-label": "生成 / 更新加强圈"
+  },
+  "dialog_hook": true
+}

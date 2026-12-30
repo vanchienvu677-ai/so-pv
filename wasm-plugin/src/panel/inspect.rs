@@ -63,6 +63,7 @@ pub fn form_target_for_row(
             "saddle" => "insert-support",
             "vertical_support" => "insert-vertical-support",
             "heating_coil" => "insert-coil",
+            "agitator" => "insert-agitator",
             "tube_bundle" => "insert-tube-bundle",
             "vessel_flange" => "insert-vessel-flange",
             "demister" | "impingement_plate" | "vortex_breaker" | "packing_support"
@@ -70,6 +71,7 @@ pub fn form_target_for_row(
             | "liquid_collector" | "lining" => "insert-internal",
             "lifting_lug" | "nameplate" | "earthing_lug" | "sight_glass" | "level_gauge"
             | "safety_valve" | "rupture_disc" | "breather_valve" | "flame_arrestor" | "elbow"
+            | "tee" | "reducer" | "pipe_cap" | "spectacle_blind" | "steel_beam"
             | "platform" | "ladder" => "insert-accessory",
             _ => return None,
         };
@@ -94,8 +96,9 @@ pub fn form_target_for_row(
 fn form_target_for_receipt(doc: &Document, row_id: &str) -> Option<(&'static str, serde_json::Value)> {
     if let Some(comp_name) = row_id.strip_prefix("unmanaged:") {
         return Some((
-            "pv-adopt-confirm",
+            "pv-adopt",
             json!({
+                "action": "confirm",
                 "confirm_mode": "by_names_csv",
                 "selected_components": comp_name,
             }),
@@ -114,12 +117,28 @@ fn form_target_for_receipt(doc: &Document, row_id: &str) -> Option<(&'static str
 }
 
 pub fn inspect_with_options(row_id: &str, open_form: bool) -> Result<(bool, bool), PluginError> {
-    let found = inspect(row_id)?;
-    if !found || !open_form {
-        return Ok((found, false));
-    }
+    // 一次点击只读一次文档：详情与表单目标共用同一份 Snapshot。
     let snap = store::load()?;
-    if let Some(doc) = snap.document.as_ref() {
+    let doc = snap.document.as_ref();
+    let found = inspect_with_doc(row_id, doc)?;
+    if !found {
+        return Ok((false, false));
+    }
+    let is_nozzle = doc.and_then(|d| d.assembly()).is_some_and(|a| {
+        a.attachments
+            .iter()
+            .any(|t| t.id == row_id && t.kind == "nozzle_manhole")
+    });
+    if is_nozzle {
+        if let Some(doc) = doc {
+            let _ = super::set_nozzle_edit_fields(doc, row_id);
+        }
+        store::pref_set_str("panel_edit_row", row_id);
+    }
+    if !open_form {
+        return Ok((true, false));
+    }
+    if let Some(doc) = doc {
         if let Some((entry, params)) = form_target_for_receipt(doc, row_id)
             .or_else(|| form_target_for_row(doc, row_id))
         {
@@ -130,10 +149,7 @@ pub fn inspect_with_options(row_id: &str, open_form: bool) -> Result<(bool, bool
     Ok((true, false))
 }
 
-/// 结构树选中一行后，把该构件的只读详情写进面板；不改几何、不写存储。
-/// 返回是否找到了对应的装配点/主构件/附属件。
-pub fn inspect(row_id: &str) -> Result<bool, PluginError> {
-    let snap = store::load()?;
+fn inspect_with_doc(row_id: &str, document: Option<&Document>) -> Result<bool, PluginError> {
     let live = live_component_names();
     let mut data: Vec<Datum> = Vec::with_capacity(8);
     let mut found = false;
@@ -159,7 +175,7 @@ pub fn inspect(row_id: &str) -> Result<bool, PluginError> {
     } {
         found = true;
         push_detail(&mut data, title, "校核凭证", row_id, "Fail-Closed Receipt", action_hint, "可联动定位");
-    } else if let Some(a) = snap.document.as_ref().and_then(|d| d.assembly()) {
+    } else if let Some(a) = document.and_then(|d| d.assembly()) {
         if row_id == a.id {
             found = true;
             let name = labelled(&a.id, &a.name);
@@ -290,6 +306,27 @@ fn param_key_label(key: &str) -> &str {
         "elbow_radius_kind" => "弯头型式",
         "bend_radius_mm" => "弯曲半径",
         "wall_thickness_mm" => "壁厚",
+        "small_dn" => "小端DN",
+        "center_to_end_c_mm" => "中心距C",
+        "length_h_mm" => "长度H",
+        "length_e_mm" => "帽高E",
+        "outer_d_mm" => "外径D",
+        "inner_d_mm" => "通孔B",
+        "center_dist_a_mm" => "中心距A",
+        "thickness_t_mm" => "板厚t",
+        "steel_category" => "型钢类别",
+        "steel_designation" => "型钢型号",
+        "beam_length_mm" => "型钢长度",
+        "weight_kg_per_m" => "米重(kg/m)",
+        "motor_model" => "电机型号",
+        "motor_power_kw" => "电机功率(kW)",
+        "reducer_model" => "减速机型号",
+        "speed_rpm" => "转速(rpm)",
+        "frame_model" => "机架型号",
+        "seal_label" => "轴封型式",
+        "impeller_label" => "桨叶型式",
+        "impeller_diam_mm" => "桨径",
+        "shaft_diam_mm" => "轴径",
         _ => key,
     }
 }

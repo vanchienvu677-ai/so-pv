@@ -17,6 +17,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           target: wasm32-unknown-unknown
+          components: clippy
 
       - name: 缓存 cargo 注册表与构建目录
         uses: actions/cache@v4
@@ -29,8 +30,11 @@ jobs:
           restore-keys: |
             cargo-${{ runner.os }}-
 
-      - name: 执行 cargo test（wasm-plugin 宿主测试）
-        run: cargo test --manifest-path wasm-plugin/Cargo.toml
+      - name: 执行 cargo test（全 workspace：pv-schema + wasm-plugin）
+        run: cargo test --workspace
+
+      - name: 静态检查（clippy 全目标 -D warnings）
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: 安装 wasm-tools
         run: |
@@ -43,14 +47,14 @@ jobs:
 
       - name: 安装 solidcraft-cli（Linux）
         run: |
-          CLI_VERSION=0.59.0
+          CLI_VERSION=0.75.0
           curl -fsSL -o solidcraft-cli.tar.gz "https://github.com/tangency-labs/solidcraft/releases/download/v${CLI_VERSION}/solidcraft-cli-${CLI_VERSION}-linux-x86_64.tar.gz"
           tar -xzf solidcraft-cli.tar.gz
           echo "$PWD/solidcraft-cli-${CLI_VERSION}-linux-x86_64" >> "$GITHUB_PATH"
           export PATH="$PWD/solidcraft-cli-${CLI_VERSION}-linux-x86_64:$PATH"
           solidcraft-cli --version
 
-      - name: 执行 build.sh（wasm32 编译 → component 组件化 → plugin check/test）
+      - name: 执行 build.sh（清单组装校验 → wasm32 编译 → component 组件化 → plugin check/test → 打包）
         run: ./build.sh
         env:
-          SOLIDCRAFT_CLI: ${{ github.workspace }}/solidcraft-cli-0.59.0-linux-x86_64/solidcraft-cli
+          SOLIDCRAFT_CLI: ${{ github.workspace }}/solidcraft-cli-0.75.0-linux-x86_64/solidcraft-cli

@@ -1,0 +1,209 @@
+{
+  "name": "insert-internal",
+  "effect": "edit",
+  "input_schema": {
+    "type": "object",
+    "required": [
+      "parent_id",
+      "internal_type",
+      "axial_pos_mm"
+    ],
+    "properties": {
+      "target_body": {
+        "$ref": "#/$defs/target_body"
+      },
+      "parent_id": {
+        "type": "string",
+        "title": "父筒节 ID",
+        "x-solidcraft-choices": "hook"
+      },
+      "internal_type": {
+        "type": "string",
+        "title": "内件/保温圈类型",
+        "default": "demister",
+        "oneOf": [
+          {
+            "const": "demister",
+            "title": "丝网除沫器 (HG/T 21618-1998)",
+            "x-solidcraft-image": "images/int-dem.png"
+          },
+          {
+            "const": "impingement_plate",
+            "title": "防冲板 (GB/T 151-2026)",
+            "x-solidcraft-image": "images/int-imp.png"
+          },
+          {
+            "const": "vortex_breaker",
+            "title": "防涡板 (HG/T 20585-2020)",
+            "x-solidcraft-image": "images/int-vor.png"
+          },
+          {
+            "const": "packing_support",
+            "title": "填料支承格栅 (HG/T 21513-2014)",
+            "x-solidcraft-image": "images/int-pack.png"
+          },
+          {
+            "const": "insulation_ring",
+            "title": "保温支承圈 (HG/T 20585-2020)",
+            "x-solidcraft-image": "images/int-ins.png"
+          },
+          {
+            "const": "tray_support_ring",
+            "title": "塔板支承圈 (JB/T 1205-2023)",
+            "x-solidcraft-image": "images/int-tray.png"
+          },
+          {
+            "const": "liquid_distributor",
+            "title": "液体分布器 (HG/T 21513-2014)",
+            "x-solidcraft-image": "images/int-dist.png"
+          },
+          {
+            "const": "liquid_collector",
+            "title": "液体收集器/受液盘 (HG/T 21513-2014)",
+            "x-solidcraft-image": "images/int-coll.png"
+          },
+          {
+            "const": "lining",
+            "title": "防腐内衬层 (HG/T 4088-2024 / HG/T 20677-2013 / GB/T 25025-2025)",
+            "x-solidcraft-image": "images/int-lining.png"
+          }
+        ]
+      },
+      "axial_pos_mm": {
+        "type": "number",
+        "title": "轴向位置 (mm)"
+      },
+      "axial_ref": {
+        "$ref": "#/$defs/axial_ref"
+      },
+      "angle_deg": {
+        "type": "number",
+        "title": "方位角 (°)",
+        "default": 0
+      },
+      "diameter_mm": {
+        "type": "number",
+        "title": "外径/跨度 (mm)"
+      },
+      "height_mm": {
+        "type": "number",
+        "title": "高度/厚度 (mm)"
+      },
+      "thickness_mm": {
+        "type": "number",
+        "title": "板厚 (mm)"
+      },
+      "insulation_thickness_mm": {
+        "type": "number",
+        "title": "保温层厚度 (mm)",
+        "default": 80
+      },
+      "material": {
+        "$ref": "#/$defs/material_default_s30408"
+      },
+      "lining_material": {
+        "type": "string",
+        "title": "防腐衬里材料",
+        "default": "PTFE_LINED",
+        "description": "支持 IIR / NR / CR / EPDM / RUBBER_LINED / PTFE_LINED / PO_LINED / PE_LINED / PFA_LINED / GLASS_FLAKE / GLASS_LINED / BRICK_LINED / GRAPHITE_LINED / CERAMIC_LINED",
+        "x-solidcraft-visible-when": {
+          "field": "internal_type",
+          "eq": "lining"
+        }
+      },
+      "lining_length_mm": {
+        "type": "number",
+        "title": "内衬长度 (mm，留空取父筒节全长)",
+        "x-solidcraft-visible-when": {
+          "field": "internal_type",
+          "eq": "lining"
+        }
+      },
+      "lining_layers": {
+        "type": "integer",
+        "title": "衬里层数 (1=单层 / 2=双层)",
+        "description": "HG/T 20677-2013 / GB/T 18241.1-2014：橡胶衬里默认双层（底层软胶+面层耐蚀胶，如 3+2 mm）",
+        "enum": [
+          1,
+          2
+        ],
+        "x-solidcraft-visible-when": {
+          "field": "internal_type",
+          "eq": "lining"
+        }
+      },
+      "base_layer_thickness_mm": {
+        "type": "number",
+        "title": "底层厚度 (mm，5mm衬胶默认3+2)",
+        "description": "双层衬胶底层厚度；总厚 5mm 留空自动按 3+2 mm（底层 3mm + 面层 2mm），总厚 4mm/6mm 均分",
+        "x-solidcraft-visible-when": {
+          "field": "internal_type",
+          "eq": "lining"
+        }
+      },
+      "corner_fillet_r_mm": {
+        "type": "number",
+        "title": "筒体-封头内转角圆弧半径 R (mm)",
+        "description": "HG/T 20678-2023 规定衬胶内转角 ≥ R5 mm，默认 R10 mm",
+        "default": 10,
+        "x-solidcraft-visible-when": {
+          "field": "internal_type",
+          "eq": "lining"
+        }
+      },
+      "nozzle_fillet_r_mm": {
+        "type": "number",
+        "title": "管口根部及法兰翻边圆弧半径 R (mm)",
+        "description": "HG/T 20677-2013 规定接管口与法兰密封面翻边圆弧 ≥ R5 mm，默认 R6 mm",
+        "default": 6,
+        "x-solidcraft-visible-when": {
+          "field": "internal_type",
+          "eq": "lining"
+        }
+      },
+      "cover_heads": {
+        "type": "boolean",
+        "title": "连续包覆相邻封头内表面",
+        "description": "自动识别左右相邻平盖/椭圆/碟形/半球封头并连续衬覆",
+        "default": true,
+        "x-solidcraft-visible-when": {
+          "field": "internal_type",
+          "eq": "lining"
+        }
+      },
+      "cover_nozzles": {
+        "type": "boolean",
+        "title": "衬覆管口/人孔内壁并翻边至法兰密封面",
+        "description": "含根部圆弧、端面翻边圆弧（避让螺栓孔）及人孔盖内衬圆盘",
+        "default": true,
+        "x-solidcraft-visible-when": {
+          "field": "internal_type",
+          "eq": "lining"
+        }
+      },
+      "with_vent_hole": {
+        "type": "boolean",
+        "title": "配 Φ6 壳体通气检漏孔 (HG/T 4088-2024)",
+        "description": "玻璃鳞片/搪玻璃/耐酸砖/石墨/陶瓷内衬自动触发红线禁开",
+        "default": true,
+        "x-solidcraft-visible-when": {
+          "field": "internal_type",
+          "eq": "lining"
+        }
+      },
+      "if_revision": {
+        "$ref": "#/$defs/if_revision"
+      },
+      "edit_id": {
+        "$ref": "#/$defs/edit_id"
+      }
+    },
+    "x-solidcraft-icon": "icons/insert-internal.svg",
+    "x-solidcraft-field-order": "declared",
+    "title": "工艺内件",
+    "x-solidcraft-submit-label": "生成 / 更新内件与衬里",
+    "x-solidcraft-sections": "collapsible"
+  },
+  "dialog_hook": true,
+  "job": true
+}

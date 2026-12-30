@@ -577,9 +577,10 @@ pub fn attachment_mass_kg(att: &Attachment) -> f64 {
             let r_i = (r_o - 3.5).max(0.0);
             PI * (r_o * r_o - r_i * r_i) * PI * d_coil * turns * 1e-9 * rho
         }
-        "tube_bundle" => att
+        "tube_bundle" | "agitator" => att
             .params
             .get("total_mass_kg")
+            .or_else(|| att.params.get("mass_kg"))
             .and_then(|v| v.as_f64())
             .unwrap_or(0.0),
         "lifting_lug" => {
@@ -733,6 +734,11 @@ pub fn attachment_mass_kg(att: &Attachment) -> f64 {
         | "breather_valve"
         | "flame_arrestor"
         | "elbow"
+        | "tee"
+        | "reducer"
+        | "pipe_cap"
+        | "spectacle_blind"
+        | "steel_beam"
         | "platform"
         | "ladder"
         | "lining"

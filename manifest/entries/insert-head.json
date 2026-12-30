@@ -1,0 +1,56 @@
+{
+  "name": "insert-head",
+  "effect": "edit",
+  "input_schema": {
+    "type": "object",
+    "required": [
+      "diameter_mm",
+      "nominal_thickness_mm"
+    ],
+    "properties": {
+      "diameter_basis": {
+        "$ref": "#/$defs/diameter_basis"
+      },
+      "diameter_mm": {
+        "type": "number",
+        "title": "直径 (mm)",
+        "description": "GB/T 25198-2023 EHA 2:1，内径 200~5000 mm",
+        "default": 2400
+      },
+      "nominal_thickness_mm": {
+        "type": "number",
+        "title": "名义壁厚 δn (mm)",
+        "default": 14
+      },
+      "min_formed_thickness_mm": {
+        "type": "number",
+        "title": "最小成形厚度 (mm)",
+        "description": "成形减薄后的最小厚度，不得大于 δn",
+        "default": 12.2
+      },
+      "straight_flange_mm": {
+        "type": "number",
+        "title": "直边高度 h2 (mm)",
+        "default": 40
+      },
+      "direction": {
+        "$ref": "#/$defs/direction"
+      },
+      "material": {
+        "$ref": "#/$defs/material_default_q345r"
+      },
+      "if_revision": {
+        "$ref": "#/$defs/if_revision"
+      },
+      "edit_id": {
+        "$ref": "#/$defs/edit_id"
+      }
+    },
+    "x-solidcraft-icon": "icons/insert-head.svg",
+    "x-solidcraft-field-order": "declared",
+    "title": "椭圆封头",
+    "x-solidcraft-submit-label": "生成 / 更新封头",
+    "x-solidcraft-sections": "collapsible"
+  },
+  "dialog_hook": true
+}

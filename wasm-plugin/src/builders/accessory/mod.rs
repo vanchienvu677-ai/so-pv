@@ -1,9 +1,11 @@
 //! 通用必配标准附件 —— `insert-accessory`（Phase 3 拆分子模块）：
 //! - `lifting_lug`：吊耳（HG/T 21574-2018 SP/HP/TPB/AX）
 //! - `instrument`：铭牌及支架（TSG 21-2016）、带颈视镜（NB/T 47017-2011）、液位计（HG/T 21588~21590/21584）、接地板（HG/T 20675-1990）
-//! - `safety`：弹簧安全阀（GB/T 12243-2021）、爆破片安全装置（GB/T 567.1-2012）、呼吸阀（SY/T 0511.1-2010）、阻火器（GB/T 13347-2010）、钢制 90° 对焊弯头（GB/T 12459-2025）
+//! - `safety`：弹簧安全阀（GB/T 12243-2021）、爆破片安全装置（GB/T 567.1-2012）、呼吸阀（SY/T 0511.1-2010）、阻火器（GB 5908-2024）、钢制 90° 对焊弯头（GB/T 12459-2025）
+//! - `fittings_steel`：等径三通 / 同心异径管 / 对焊管帽（GB/T 12459-2025）、8字盲板（HG/T 21547-2016）、热轧型钢（GB/T 706-2016 / GB/T 11263-2017）
 //! - `platform_ladder`：操作平台（GB 4053.3-2025）、钢直梯（GB 4053.1-2025）
 
+mod fittings_steel;
 mod helpers;
 mod instrument;
 mod lifting_lug;
@@ -30,6 +32,9 @@ pub(super) struct AccessoryInput {
     pub is_tailing: Option<bool>,
     #[serde(default)]
     pub load_ton: Option<f64>,
+    /// 吊耳系列号（TPA/TPB-1~7、HP-1~6；15t 档 TPB-6/7、HP-5/6 显式选择）
+    #[serde(default)]
+    pub lug_series: Option<u32>,
     #[serde(default)]
     pub angle_deg: f64,
     #[serde(default)]
@@ -50,6 +55,12 @@ pub(super) struct AccessoryInput {
     pub pipe_series: Option<String>,
     #[serde(default)]
     pub wall_thickness_mm: Option<f64>,
+    #[serde(default)]
+    pub small_dn: Option<f64>,
+    #[serde(default)]
+    pub steel_designation: Option<String>,
+    #[serde(default)]
+    pub beam_length_mm: Option<f64>,
     #[serde(default)]
     pub platform_width_mm: Option<f64>,
     #[serde(default)]
@@ -97,12 +108,17 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             | "breather_valve"
             | "flame_arrestor"
             | "elbow"
+            | "tee"
+            | "reducer"
+            | "pipe_cap"
+            | "spectacle_blind"
+            | "steel_beam"
             | "platform"
             | "ladder"
     ) {
         return Err(invalid(
             "accessory_type",
-            "附件类型仅支持 lifting_lug / nameplate / earthing_lug / sight_glass / level_gauge / safety_valve / rupture_disc / breather_valve / flame_arrestor / elbow / platform / ladder",
+            "附件类型仅支持 lifting_lug / nameplate / earthing_lug / sight_glass / level_gauge / safety_valve / rupture_disc / breather_valve / flame_arrestor / elbow / tee / reducer / pipe_cap / spectacle_blind / steel_beam / platform / ladder",
         ));
     }
     if !(0.0..360.0).contains(&input.angle_deg) {
@@ -197,7 +213,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
 
     let default_mat = match atype.as_str() {
         "earthing_lug" | "nameplate" => "S30408",
-        "platform" | "ladder" => "Q235B",
+        "platform" | "ladder" | "steel_beam" => "Q235B",
         _ => "Q345R",
     };
     let grade = input.material.as_deref().unwrap_or(default_mat);
@@ -245,6 +261,11 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             safety::build_breather_or_arrestor(&ctx, &mut params)?
         }
         "elbow" => safety::build_elbow(&ctx, &mut params)?,
+        "tee" => fittings_steel::build_tee(&ctx, &mut params)?,
+        "reducer" => fittings_steel::build_reducer(&ctx, &mut params)?,
+        "pipe_cap" => fittings_steel::build_pipe_cap(&ctx, &mut params)?,
+        "spectacle_blind" => fittings_steel::build_spectacle_blind(&ctx, &mut params)?,
+        "steel_beam" => fittings_steel::build_steel_beam(&ctx, &mut params)?,
         "platform" => platform_ladder::build_platform(&ctx, &mut params)?,
         "ladder" => platform_ladder::build_ladder(&ctx, &mut params)?,
         _ => unreachable!(),

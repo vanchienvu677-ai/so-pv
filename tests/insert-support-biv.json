@@ -1,10 +1,10 @@
 {
   "entry": "insert-support",
-  "description": "DN2400 鞍座 BIV 型 A=400，默认150°",
-  "design": "base_shell.sc",
+  "description": "DN600 鞍座 BIV 型 A=150（120° 带垫板弯制）",
+  "design": "base_shell_dn600.sc",
   "params": {
     "parent_id": "shell_1",
-    "a_mm": 400,
+    "a_mm": 150,
     "saddle_type": "BIV",
     "if_revision": 1
   },
@@ -14,9 +14,9 @@
         "ok": true,
         "kind": "saddle",
         "saddle_type": "BIV",
-        "wrap_angle_deg": 150,
-        "wear_plate": false,
-        "rib_count": 6
+        "wrap_angle_deg": 120,
+        "wear_plate": true,
+        "rib_count": 2
       }
     }
   }

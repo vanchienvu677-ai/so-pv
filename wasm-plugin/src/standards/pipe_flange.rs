@@ -859,9 +859,9 @@ pub fn validate_pipe_flange_combo(
         return Err(format!(
             "HG/T 20592-2009 PN160 管法兰标准覆盖上限为 DN300（当前 DN{dn:.0} 超出标准表）"
         ));
-    } else if rnum == 100 && dn > 400.5 {
+    } else if rnum == 100 && dn > 350.5 {
         return Err(format!(
-            "HG/T 20592-2009 PN100 管法兰标准覆盖上限为 DN400（当前 DN{dn:.0} 超出标准表）"
+            "HG/T 20592-2009 PN100 管法兰标准覆盖上限为 DN350（当前 DN{dn:.0} 超出标准表）"
         ));
     }
     Ok(())
@@ -1460,13 +1460,46 @@ mod tests {
     }
 }
 
-/// 密封面尺寸（HG/T 20592-2009 表 3.2.5-1，本机原件 p14 Vision OCR 重建）。
+/// HG/T 20615-2009 表 3.2.5-2 凹面(MF)/凸面(M)/榫面(T)/槽面(G) 法兰密封面尺寸
+/// （Class300(PN50)~Class2500(PN420) 统一，f2=7、f3=5）。
+/// 列：DN, d, W, X, Y, Z。
+const CLASS_FACING_20615: &[(f64, f64, f64, f64, f64, f64)] = &[
+    (15.0, 46.0, 25.4, 34.9, 36.5, 23.8),
+    (20.0, 54.0, 33.3, 42.9, 44.4, 31.8),
+    (25.0, 62.0, 38.1, 50.8, 52.4, 36.5),
+    (32.0, 75.0, 47.6, 63.5, 65.1, 46.0),
+    (40.0, 84.0, 54.0, 73.0, 74.6, 52.4),
+    (50.0, 103.0, 73.0, 92.1, 93.7, 71.4),
+    (65.0, 116.0, 85.7, 104.8, 106.4, 84.1),
+    (80.0, 138.0, 108.0, 127.0, 128.6, 106.4),
+    (100.0, 168.0, 131.8, 157.2, 158.8, 130.2),
+    (125.0, 197.0, 160.3, 185.7, 187.3, 158.8),
+    (150.0, 227.0, 190.5, 215.9, 217.5, 188.9),
+    (200.0, 281.0, 238.1, 269.9, 271.5, 236.5),
+    (250.0, 335.0, 285.8, 323.8, 325.4, 284.2),
+    (300.0, 392.0, 342.9, 381.0, 382.6, 341.3),
+    (350.0, 424.0, 374.6, 412.8, 414.3, 373.1),
+    (400.0, 481.0, 425.4, 469.9, 471.5, 423.9),
+    (450.0, 544.0, 489.0, 533.4, 535.0, 487.4),
+    (500.0, 595.0, 533.4, 584.2, 585.8, 531.8),
+    (600.0, 703.0, 641.4, 692.2, 693.7, 639.8),
+];
+
+/// 密封面尺寸（HG/T 20592-2009 表 3.2.5-1 / HG/T 20615-2009 表 3.2.5-2）。
 /// 返回 (密封面直径 d_mm, 凹凸面深度 f2, 榫槽面深度 f3)。
-/// - 突面 RF：f1 = 2.0（不随 DN 变）
-/// - 凹凸面 FM/M：f2；榫槽面 T/TG：f3
-///   d 列随 PN 分档（PN2.5/6/10/16/25/≥40）；榫/槽的 d 按同 PN 的 d 列取值。
+/// - PN 系列（HG/T 20592-2009 表 3.2.5-1）：突面 RF f1=2.0（不随 DN 变）；凹凸面 FM/M 取 f2，
+///   榫槽面 T/TG 取 f3；d 列随 PN 分档（PN2.5/6/10/16/25/≥40）。
+/// - Class300~Class2500（HG/T 20615-2009 表 3.2.5-2）：d 按 DN，f2=7、f3=5 全 Class 统一。
+/// - Class150 无 M/FM/T/G 表，沿用表 3.2.5-1 的 RF 突面直径 d 与 PN 深度分档。
 pub fn facing_dims(rating: &str, dn: f64) -> Option<(f64, f64, f64)> {
     let rat_u = rating.to_ascii_uppercase().replace(' ', "");
+    let is_class = rat_u.contains("CLASS") || rat_u.contains("CL");
+    if is_class && parse_rating_num(rating) >= 300 {
+        let row = CLASS_FACING_20615
+            .iter()
+            .find(|r| (r.0 - dn).abs() < 1e-6)?;
+        return Some((row.1, 7.0, 5.0));
+    }
     // 列顺序：PN2.5, PN6, PN10, PN16, PN25, ≥40
     const D: &[(f64, [f64; 6])] = &[
         (10.0, [35.0, 35.0, 40.0, 40.0, 40.0, 40.0]),
@@ -1493,9 +1526,8 @@ pub fn facing_dims(rating: &str, dn: f64) -> Option<(f64, f64, f64)> {
         (700.0, [775.0, 775.0, 800.0, 795.0, 820.0, 820.0]),
         (800.0, [880.0, 880.0, 905.0, 900.0, 930.0, 930.0]),
     ];
-    let is_class = rat_u.contains("CLASS") || rat_u.contains("CL");
     let d = if is_class {
-        // HG/T 20615-2009 表 3.2.5-1 Class 系列突面直径 d
+        // HG/T 20615-2009 表 3.2.5-1 Class 系列突面直径 d（Class150 无 M/FM/T/G 表，沿用 RF d）
         const D_CLASS: &[(f64, f64)] = &[
             (15.0, 34.9),
             (20.0, 42.9),
@@ -1587,9 +1619,52 @@ mod facing_tests {
 
     #[test]
     fn class_ratings_map_to_hgt20615_facing_diameter() {
+        // Class150 无 M/FM/T/G 表，沿用表 3.2.5-1 的 RF 突面直径 d
         assert_eq!(facing_dims("Class 150", 100.0).unwrap().0, 157.2);
-        assert_eq!(facing_dims("Class 300", 100.0).unwrap().0, 157.2);
-        assert_eq!(facing_dims("Class 600", 200.0).unwrap().0, 269.9);
+        // Class300~Class2500 取表 3.2.5-2 的 d（DN100=168、DN200=281）
+        assert_eq!(facing_dims("Class 300", 100.0).unwrap(), (168.0, 7.0, 5.0));
+        assert_eq!(facing_dims("Class 600", 200.0).unwrap(), (281.0, 7.0, 5.0));
+    }
+
+    /// 黄金锚点：HG/T 20615-2009 表 3.2.5-2（Class300~Class2500，f2=7、f3=5）。
+    #[test]
+    fn class_facing_dims_match_hgt20615_table_3_2_5_2() {
+        // DN100 Class600：M/FM/T/G 共用 d=168、W=131.8、X=157.2、Y=158.8、Z=130.2
+        for cls in ["Class 300", "Class 600", "Class 900", "Class 1500", "Class 2500"] {
+            let (d, f2, f3) = facing_dims(cls, 100.0).expect("Class DN100");
+            assert_eq!((d, f2, f3), (168.0, 7.0, 5.0), "{cls} DN100");
+            let (w, x, y, z, f2w, f3w) = facing_wxyz_dims(cls, 100.0).expect("Class wxyz DN100");
+            assert_eq!((w, x, y, z, f2w, f3w), (131.8, 157.2, 158.8, 130.2, 7.0, 5.0), "{cls} DN100");
+        }
+        // M：X=157.2、f2=7；FM：d=168、Y=158.8、f3=5；T：W=131.8、X=157.2、f2=7；G：d=168、Y=158.8、Z=130.2、f3=5
+        let (d_m, f2_m, _) = facing_dims("Class 600", 100.0).unwrap();
+        let (_, x_m, _, _, f2_w, _) = facing_wxyz_dims("Class 600", 100.0).unwrap();
+        assert_eq!((d_m, x_m, f2_m, f2_w), (168.0, 157.2, 7.0, 7.0));
+        let (d_fm, _, f3_fm) = facing_dims("Class 600", 100.0).unwrap();
+        let (_, _, y_fm, _, _, f3_w) = facing_wxyz_dims("Class 600", 100.0).unwrap();
+        assert_eq!((d_fm, y_fm, f3_fm, f3_w), (168.0, 158.8, 5.0, 5.0));
+        let (w_t, x_t, _, _, f2_t, _) = facing_wxyz_dims("Class 600", 100.0).unwrap();
+        assert_eq!((w_t, x_t, f2_t), (131.8, 157.2, 7.0));
+        let (d_g, _, f3_g) = facing_dims("Class 600", 100.0).unwrap();
+        let (_, _, y_g, z_g, _, f3_gw) = facing_wxyz_dims("Class 600", 100.0).unwrap();
+        assert_eq!((d_g, y_g, z_g, f3_g, f3_gw), (168.0, 158.8, 130.2, 5.0, 5.0));
+        // 表 3.2.5-2 全 19 档 DN15~DN600 几何不变量：Z<W<X<Y<d，Y-X 与 W-Z 为 1.5/1.6（英制换算取整）
+        let dns = [
+            15.0, 20.0, 25.0, 32.0, 40.0, 50.0, 65.0, 80.0, 100.0, 125.0, 150.0, 200.0, 250.0,
+            300.0, 350.0, 400.0, 450.0, 500.0, 600.0,
+        ];
+        for dn in dns {
+            let (d, f2, f3) = facing_dims("Class 300", dn).expect("Class facing");
+            let (w, x, y, z, f2w, f3w) = facing_wxyz_dims("Class 300", dn).expect("Class wxyz");
+            assert!(z < w && w < x && x < y && y < d, "Class DN{dn}: {z}/{w}/{x}/{y}/{d}");
+            assert!(
+                (1.4..=1.7).contains(&(y - x)) && (1.4..=1.7).contains(&(w - z)),
+                "Class DN{dn}: Y-X={} W-Z={}",
+                y - x,
+                w - z
+            );
+            assert_eq!((f2, f3, f2w, f3w), (7.0, 5.0, 7.0, 5.0), "Class DN{dn}");
+        }
     }
 
     #[test]
@@ -1599,7 +1674,7 @@ mod facing_tests {
             250.0, 300.0, 350.0, 400.0, 450.0, 500.0, 600.0,
         ];
         for dn in dns {
-            let (w, x, y, z, f2, f3) = facing_wxyz_dims(dn).expect("wxyz present");
+            let (w, x, y, z, f2, f3) = facing_wxyz_dims("PN16", dn).expect("wxyz present");
             let (d_rf, f2_d, f3_d) = facing_dims("PN16", dn).expect("rf facing");
             assert!(z < w && w < x && x < y && y < d_rf, "DN{dn}: {z}/{w}/{x}/{y} vs {d_rf}");
             assert!((y - x - 1.0).abs() < 1e-6, "DN{dn}: Y-X=1");
@@ -1608,7 +1683,10 @@ mod facing_tests {
             assert_eq!(f3, f3_d);
             assert!(f2 > f3, "DN{dn}: 榫高 f2 须大于槽深 f3 防止压死");
         }
-        assert_eq!(facing_wxyz_dims(100.0), Some((129.0, 149.0, 150.0, 128.0, 5.0, 4.5)));
+        assert_eq!(
+            facing_wxyz_dims("PN16", 100.0),
+            Some((129.0, 149.0, 150.0, 128.0, 5.0, 4.5))
+        );
     }
 }
 
@@ -1717,13 +1795,22 @@ pub fn rj_facing_dims(rating: &str, dn: f64) -> Option<(f64, f64)> {
         .map(|(_, d_min, e)| (*d_min, *e))
 }
 
-/// 密封面凹凸/榫槽精确环形尺寸（HG/T 20592-2009 表 3.2.5-1，DN10~DN600 全 20 档原书表）。
+/// 密封面凹凸/榫槽精确环形尺寸（HG/T 20592-2009 表 3.2.5-1，DN10~DN600 全 20 档原书表；
+/// Class300~Class2500 取 HG/T 20615-2009 表 3.2.5-2，DN15~DN600 全 19 档）。
 /// 返回 `(w_mm, x_mm, y_mm, z_mm, f2_mm, f3_mm)`：
 /// - `M` 凸面外径 = `x_mm`，凸台高 = `f2_mm`
 /// - `FM` 凹面内壁直径 = `y_mm`，凹深 = `f3_mm`（外圈突面直径 `d` 来自 `facing_dims`）
 /// - `T` 榫面环形凸台：内径 = `w_mm`、外径 = `x_mm`、高 = `f2_mm`
 /// - `G` / `TG` 槽面环形凹槽：内径 = `z_mm`、外径 = `y_mm`、深 = `f3_mm`
-pub fn facing_wxyz_dims(dn: f64) -> Option<(f64, f64, f64, f64, f64, f64)> {
+pub fn facing_wxyz_dims(rating: &str, dn: f64) -> Option<(f64, f64, f64, f64, f64, f64)> {
+    let rat_u = rating.to_ascii_uppercase().replace(' ', "");
+    let is_class = rat_u.contains("CLASS") || rat_u.contains("CL");
+    if is_class && parse_rating_num(rating) >= 300 {
+        let r = CLASS_FACING_20615
+            .iter()
+            .find(|r| (r.0 - dn).abs() < 1e-6)?;
+        return Some((r.2, r.3, r.4, r.5, 7.0, 5.0));
+    }
     const WXYZ: &[(f64, f64, f64, f64, f64, f64, f64)] = &[
         (10.0, 24.0, 34.0, 35.0, 23.0, 4.5, 4.0),
         (15.0, 29.0, 39.0, 40.0, 28.0, 4.5, 4.0),

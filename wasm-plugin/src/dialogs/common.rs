@@ -1,6 +1,6 @@
 //! 动态表单公共辅助函数（字段读取、父构件拾取/回填、材质与压力等级常量）。
 
-use crate::schema::MainComponent;
+use crate::schema::{Document, MainComponent};
 use serde_json::{json, Map, Value};
 
 pub(crate) const PN_RATINGS: &[&str] = &[
@@ -16,6 +16,66 @@ pub(crate) const CLASS_RATINGS: &[&str] = &[
     "Class 2500",
 ];
 
+pub(crate) fn is_vertical_doc(doc: Option<&Document>) -> bool {
+    doc.and_then(|d| d.assembly())
+        .map(|a| a.orientation.eq_ignore_ascii_case("vertical"))
+        .unwrap_or(false)
+}
+
+pub(crate) fn component_brief(c: &MainComponent) -> String {
+    let g = |k: &str| c.params.get(k).and_then(|v| v.as_f64());
+    match c.kind.as_str() {
+        "shell" => format!(
+            "{}(筒节 DN{:.0}×L{:.0})",
+            c.id,
+            g("diameter_mm").unwrap_or(0.0),
+            g("length_mm").unwrap_or(0.0)
+        ),
+        "elliptical_head" => format!(
+            "{}(椭圆封头 DN{:.0})",
+            c.id,
+            g("diameter_mm").unwrap_or(0.0)
+        ),
+        "dished_head" => format!(
+            "{}(碟形封头 DN{:.0})",
+            c.id,
+            g("diameter_mm").unwrap_or(0.0)
+        ),
+        "spherical_head" => format!(
+            "{}(球形封头 DN{:.0})",
+            c.id,
+            g("diameter_mm").unwrap_or(0.0)
+        ),
+        "flat_head" => format!(
+            "{}(平盖 DN{:.0})",
+            c.id,
+            g("diameter_mm").unwrap_or(0.0)
+        ),
+        "cone" => format!(
+            "{}(锥段 DN{:.0}→{:.0})",
+            c.id,
+            g("large_diameter_mm").unwrap_or(0.0),
+            g("small_diameter_mm").unwrap_or(0.0)
+        ),
+        _ => c.id.clone(),
+    }
+}
+
+pub(crate) fn patch_axial_ref_hint(
+    out: &mut Map<String, Value>,
+    doc: Option<&Document>,
+    visible: bool,
+) {
+    let hint = if is_vertical_doc(doc) {
+        "立式容器：left_tl=下切线(+Z向上量) / right_tl=上切线(向下量)；面板表格按整机绝对标高显示，自动折算为 left_tl"
+    } else {
+        "卧式容器：left_tl=左切线(+X向右量) / right_tl=右切线(向左量)；面板表格按整机绝对坐标 X 显示，自动折算为 left_tl"
+    };
+    out.insert(
+        "axial_ref".into(),
+        json!({ "visible": visible, "hint": hint }),
+    );
+}
 
 pub(crate) fn str_val<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     v.get(key)
@@ -63,6 +123,7 @@ pub(crate) fn patch_parent_id(
         return current_parent.map(str::to_string);
     }
     let ids: Vec<String> = candidates.iter().map(|c| c.id.clone()).collect();
+    let briefs: Vec<String> = candidates.iter().map(|c| component_brief(c)).collect();
     let default_id = candidates
         .iter()
         .find(|c| c.kind == "shell")
@@ -75,10 +136,15 @@ pub(crate) fn patch_parent_id(
     patch.insert("choices".into(), json!(ids));
     patch.insert("default".into(), json!(default_id));
     if let Some(ref pid) = picked {
+        let brief = candidates
+            .iter()
+            .find(|c| c.id == *pid)
+            .map(|c| component_brief(c))
+            .unwrap_or_else(|| pid.clone());
         patch.insert("value".into(), json!(pid));
         patch.insert(
             "hint".into(),
-            json!(format!("已按 3D 视口拾取自动锁定父构件 {pid}")),
+            json!(format!("已按 3D 视口拾取自动锁定父构件 {brief}")),
         );
     } else {
         if current_parent.is_none() {
@@ -86,7 +152,7 @@ pub(crate) fn patch_parent_id(
         }
         patch.insert(
             "hint".into(),
-            json!(format!("可选父构件：{}", ids.join(" / "))),
+            json!(format!("可选父构件：{}", briefs.join(" / "))),
         );
     }
     out.insert("parent_id".into(), Value::Object(patch));

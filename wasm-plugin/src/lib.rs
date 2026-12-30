@@ -112,9 +112,8 @@ fn init(params: &Value) -> Result<Value, PluginError> {
                 .ok_or_else(|| error::invalid("if_revision", "数据修订号必须是非负整数"))?,
         ),
     };
-    let existing = store::load()?.document;
-    let created = existing.is_none();
-    let mut doc = store::open(if_revision)?;
+    let (mut doc, existed) = store::open_with_existence(if_revision)?;
+    let created = !existed;
     doc.schema_version = schema::SCHEMA_VERSION;
     let mut rotated_components = 0usize;
     if let Some(orient) = params
@@ -171,6 +170,19 @@ impl Guest for SoPv {
     fn execute(entry: String, params: String) -> Result<String, PluginError> {
         log::log(Level::Debug, &format!("so-pv entry={entry}"));
         store::begin_run();
+        let is_job_entry = matches!(
+            entry.as_str(),
+            "pv-adopt"
+                | "pv-adopt-confirm"
+                | "insert-agitator"
+                | "pv-sync"
+                | "pv-wizard-horizontal-tank"
+                | "pv-batch-nozzle"
+                | "insert-tube-bundle"
+                | "insert-shell"
+                | "insert-internal"
+        );
+        store::set_job_budget(is_job_entry);
         let p = parse_params(&params)?;
         // 常规修改入口整段包一次批量事务：命令内部多次 storage.get/set 合并为最后 1 次写盘，
         // 显著压缩宿主调用（塔器/换热器等满配场景 storage 占 40+ 次）。批量管口自带事务，不重复包。
@@ -181,6 +193,7 @@ impl Guest for SoPv {
                 "pv-init"
                     | "pv-tech-spec"
                     | "pv-wizard-horizontal-tank"
+                    | "pv-adopt"
                     | "pv-adopt-confirm"
                     | "pv-delete"
                     | "insert-shell"
@@ -197,6 +210,7 @@ impl Guest for SoPv {
                     | "insert-support"
                     | "insert-vertical-support"
                     | "insert-coil"
+                    | "insert-agitator"
                     | "insert-tube-bundle"
                     | "insert-internal"
                     | "insert-accessory"
@@ -216,6 +230,9 @@ impl Guest for SoPv {
             "pv-export" => match p.get("kind").and_then(|v| v.as_str()).unwrap_or("bom") {
                 k if k.eq_ignore_ascii_case("nozzle_table") => reports::run_nozzle_table(&p)?,
                 k if k.eq_ignore_ascii_case("drawing_sheet") => reports::run_drawing_sheet(&p)?,
+                k if k.eq_ignore_ascii_case("quote") => reports::run_quote(&p)?,
+                k if k.eq_ignore_ascii_case("labels") => reports::run_labels(&p)?,
+                k if k.eq_ignore_ascii_case("print_pack") => reports::run_print_pack(&p)?,
                 _ => reports::run_bom(&p)?,
             },
             "pv-catalog-lookup" => catalog::lookup(&p)?,
@@ -233,12 +250,16 @@ impl Guest for SoPv {
                 json!({ "ok": true })
             }
             "pv-inspect" => {
+                let is_panel_event = p.get("panel").is_some() || p.get("event").is_some();
+                let event_kind = p.get("event").and_then(|v| v.as_str()).unwrap_or("");
                 let explicit_row = p
                     .get("row")
+                    .or_else(|| p.get("target_row"))
                     .or_else(|| p.get("id"))
                     .and_then(|v| v.as_str())
                     .map(str::trim)
                     .filter(|s| !s.is_empty());
+                let requested_open_form = p.get("open_form").and_then(|v| v.as_bool());
                 let (target_row, open_form) = match explicit_row {
                     Some(r) => {
                         let auto_open = r.starts_with("unmanaged:")
@@ -246,28 +267,32 @@ impl Guest for SoPv {
                                 r,
                                 "r_topo" | "r_interf" | "r_tsg21" | "r_mass" | "r_strength"
                             );
-                        (
-                            r.to_string(),
-                            p.get("open_form")
-                                .and_then(|v| v.as_bool())
-                                .unwrap_or(auto_open),
-                        )
+                        let open_form = if is_panel_event {
+                            // 面板表格点选校核凭证/未纳管行直达对应表单；其余面板事件只更新
+                            // 详情与 /edit 编辑表单，避免无界面宿主 forms.open 直接失败。
+                            event_kind.eq_ignore_ascii_case("select") && auto_open
+                        } else {
+                            requested_open_form.unwrap_or(auto_open)
+                        };
+                        (r.to_string(), open_form)
                     }
                     None => (
-                        store::pref_get_str("last_selected_row").unwrap_or_default(),
-                        true,
+                        store::pref_get_str("last_selected_row")
+                            .or_else(|| store::pref_get_str("panel_edit_row"))
+                            .unwrap_or_default(),
+                        !is_panel_event && requested_open_form.unwrap_or(false),
                     ),
                 };
                 let (found, form_opened) = panel::inspect_with_options(&target_row, open_form)?;
                 json!({ "ok": true, "found": found, "form_opened": form_opened })
             }
-            // 工作区进入钩子仅有 1,000,000 fuel / 1s 预算，走超轻量 refresh_workspace_enter
-            // 跳过 component.list、干涉分析、强度计算与全树重建，避免大设备切工作区超预算。
+            // 工作区进入钩子仅有 1,000,000 fuel / 1s 预算：refresh_workspace_enter 零存储读取，
+            // 只写静态占位面板；真实结构树与凭证由工具栏「刷新」或建模提交后加载。
             "pv-ws-enter" => {
                 panel::refresh_workspace_enter()?;
                 json!({ "ok": true })
             }
-            "pv-adopt" => adopt::scan()?,
+            "pv-adopt" => adopt::dispatch(&p)?,
             "pv-adopt-confirm" => adopt::confirm(&p)?,
             "pv-delete" => reconcile::delete_component(&p)?,
             "insert-shell" => {
@@ -318,6 +343,7 @@ impl Guest for SoPv {
                 builders::vertical_support::insert,
             )?,
             "insert-coil" => reconcile::execute_insert("insert-coil", &p, builders::coil::insert)?,
+            "insert-agitator" => reconcile::execute_insert("insert-agitator", &p, builders::agitator::insert)?,
             "insert-tube-bundle" => {
                 reconcile::execute_insert("insert-tube-bundle", &p, builders::tube_bundle::insert)?
             }
@@ -328,36 +354,82 @@ impl Guest for SoPv {
                 reconcile::execute_insert("insert-accessory", &p, builders::accessory::insert)?
             }
             "pv-sync" => {
-                // 前置校验 if_revision 乐观锁，防止存在脏件时绕过并发冲突检测。
-                if let Some(v) = p.get("if_revision").filter(|v| !v.is_null()) {
-                    let rev = v
-                        .as_u64()
-                        .ok_or_else(|| error::invalid("if_revision", "数据修订号必须是非负整数"))?;
-                    let _ = store::open(Some(rev))?;
-                }
-                let (reconciled_dirty, reapplied_openings, reconcile_failures) =
-                    reconcile::reconcile_pending_and_dirty()?;
-                let mut sync_params = p.clone();
-                if (!reconciled_dirty.is_empty() || !reapplied_openings.is_empty())
-                    && sync_params.is_object()
+                let is_ui_event = p.get("panel").is_some() || p.get("event").is_some();
+                let event_kind = p.get("event").and_then(|v| v.as_str()).unwrap_or("");
+                let path = p.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                if is_ui_event && event_kind.eq_ignore_ascii_case("edit") {
+                    // 1) 右侧面板 /nozzles 表格双击行（on_edit: pv-sync）：回填 /edit 编辑表单
+                    if let Some(edit_reply) = reconcile::handle_nozzle_table_event(&p)? {
+                        edit_reply
+                    } else {
+                        json!({ "ok": true, "ignored": true })
+                    }
+                } else if is_ui_event
+                    && event_kind.eq_ignore_ascii_case("change")
+                    && path.trim_end_matches('/').starts_with("/edit/")
                 {
-                    if let Some(obj) = sync_params.as_object_mut() {
-                        obj.remove("if_revision");
+                    // 2) 面板 /edit/* 编辑表单 change 事件：按记起的管口行落盘内联编辑
+                    match reconcile::apply_nozzle_form_change(
+                        path,
+                        p.get("value").unwrap_or(&Value::Null),
+                    )? {
+                        Some(edit_reply) => edit_reply,
+                        None => json!({ "ok": true, "ignored": true }),
                     }
+                } else if !is_ui_event && p.get("row").and_then(|v| v.as_str()).is_some() {
+                    // 3) 程序化内联编辑调用：{row, column/field, value}
+                    if let Some(edit_reply) = reconcile::apply_inline_nozzle_edit(&p)? {
+                        edit_reply
+                    } else {
+                        json!({ "ok": true, "ignored": true })
+                    }
+                } else {
+                    // 前置校验 if_revision 乐观锁，防止存在脏件时绕过并发冲突检测。
+                    if let Some(v) = p.get("if_revision").filter(|v| !v.is_null()) {
+                        let rev = v
+                            .as_u64()
+                            .ok_or_else(|| error::invalid("if_revision", "数据修订号必须是非负整数"))?;
+                        let _ = store::open(Some(rev))?;
+                    }
+                    // 2) 可选双向参数回读：从宿主参数表 PV_Di / PV_L / PV_Tn 反向驱动筒节与整机级联
+                    let host_param_reply = if p
+                        .get("apply_host_params")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false)
+                    {
+                        reconcile::sync_from_host_parameters()?
+                    } else {
+                        None
+                    };
+                    let (reconciled_dirty, reapplied_openings, reconcile_failures) =
+                        reconcile::reconcile_pending_and_dirty()?;
+                    let mut sync_params = p.clone();
+                    if (host_param_reply.is_some()
+                        || !reconciled_dirty.is_empty()
+                        || !reapplied_openings.is_empty())
+                        && sync_params.is_object()
+                    {
+                        if let Some(obj) = sync_params.as_object_mut() {
+                            obj.remove("if_revision");
+                        }
+                    }
+                    let mut out = builders::shell_head::sync_layout(&sync_params)?;
+                    if let Some(obj) = out.as_object_mut() {
+                        if let Some(hp) = host_param_reply {
+                            obj.insert("host_param_sync".into(), hp);
+                        }
+                        if !reconciled_dirty.is_empty() {
+                            obj.insert("reconciled_dirty".into(), json!(reconciled_dirty));
+                        }
+                        if !reapplied_openings.is_empty() {
+                            obj.insert("reapplied_openings".into(), json!(reapplied_openings));
+                        }
+                        if !reconcile_failures.is_empty() {
+                            obj.insert("reconcile_failures".into(), json!(reconcile_failures));
+                        }
+                    }
+                    out
                 }
-                let mut out = builders::shell_head::sync_layout(&sync_params)?;
-                if let Some(obj) = out.as_object_mut() {
-                    if !reconciled_dirty.is_empty() {
-                        obj.insert("reconciled_dirty".into(), json!(reconciled_dirty));
-                    }
-                    if !reapplied_openings.is_empty() {
-                        obj.insert("reapplied_openings".into(), json!(reapplied_openings));
-                    }
-                    if !reconcile_failures.is_empty() {
-                        obj.insert("reconcile_failures".into(), json!(reconcile_failures));
-                    }
-                }
-                out
             }
             other => {
                 return Err(error::invalid("entry", format!("未知入口 {other}")));
@@ -373,6 +445,7 @@ impl Guest for SoPv {
                     | "pv-tech-spec"
                     | "pv-wizard-horizontal-tank"
                     | "pv-batch-nozzle"
+                    | "pv-adopt"
                     | "pv-adopt-confirm"
                     | "pv-delete"
                     | "insert-shell"
@@ -389,6 +462,7 @@ impl Guest for SoPv {
                     | "insert-support"
                     | "insert-vertical-support"
                     | "insert-coil"
+                    | "insert-agitator"
                     | "insert-tube-bundle"
                     | "insert-internal"
                     | "insert-accessory"
@@ -396,12 +470,13 @@ impl Guest for SoPv {
             )
         {
             let used = store::host_calls_used();
-            let refresh_res = if used + 4 >= store::HOST_CALL_LIMIT {
+            let limit = store::effective_host_call_limit();
+            let refresh_res = if used + 4 >= limit {
                 panel::refresh_hint()
-            } else if entry == "pv-wizard-horizontal-tank" || used + 12 >= store::HOST_CALL_LIMIT {
+            } else if entry == "pv-wizard-horizontal-tank" || used + 12 >= limit {
                 panel::refresh_fast()
             } else {
-                panel::refresh()
+                panel::refresh_after_edit()
             };
             if let Err(e) = refresh_res {
                 log::log(Level::Warn, &format!("面板刷新失败：{e:?}"));
@@ -431,6 +506,9 @@ impl ui_provider::Guest for SoPv {
 
 impl dialog_provider::Guest for SoPv {
     fn update_fields(entry: String, values: String) -> Result<String, PluginError> {
+        // 宿主可能复用同一 Wasm 实例：与 execute 一样先清空单次运行态，
+        // 避免表单联动读到上一入口遗留的 committed 文档缓存。
+        store::begin_run();
         dialogs::update_fields(&entry, &values)
     }
 }

@@ -1,5 +1,5 @@
 //! 安全附件与管件建造器：弹簧安全阀（GB/T 12243-2021）、爆破片安全装置（GB/T 567.1-2012）、
-//! 呼吸阀（SY/T 0511.1-2010）、阻火器（GB/T 13347-2010）、钢制 90° 对焊弯头（GB/T 12459-2025）。
+//! 呼吸阀（SY/T 0511.1-2010）、阻火器（GB 5908-2024）、钢制 90° 对焊弯头（GB/T 12459-2025）。
 
 use super::helpers::{add_flange_fasteners_and_gasket, cut_bolt_ring};
 use super::AccessoryCtx;
@@ -785,7 +785,7 @@ pub(super) fn build_breather_or_arrestor(
             )?;
             tools.push(cap);
         } else {
-            // GB/T 13347-2010 阻火器：
+            // GB 5908-2024 阻火器：
             // 下短颈 + 锥扩段 + 扩大波纹阻火芯盒（带中腰双片对夹法兰与紧固螺栓阵列）+ 锥缩段 + 上短颈 + 顶法兰
             let core_r = rec.outer_dia_mm * 0.5;
             let total_mid_h = (rec.total_height_mm - 2.0 * flg_t).max(110.0);

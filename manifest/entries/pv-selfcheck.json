@@ -1,0 +1,11 @@
+{
+  "name": "pv-selfcheck",
+  "effect": "read",
+  "input_schema": {
+    "type": "object",
+    "properties": {},
+    "x-solidcraft-icon": "icons/pv-selfcheck.svg",
+    "title": "模型自检",
+    "x-solidcraft-dialog": false
+  }
+}

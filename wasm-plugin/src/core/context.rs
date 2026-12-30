@@ -4,12 +4,14 @@
 //! 收敛到单一 `RunContext`，确保每次 `begin_run()` 都能无遗漏地重置全量运行态。
 //! 注意：所有访问函数均只做短借用，绝不跨用户闭包持有 `RefMut`。
 
+use crate::schema::Document;
 use serde_json::Value;
 use std::cell::RefCell;
 
 /// 批量事务内存状态（对应 `store::begin_batch` / `commit_batch`）。
+/// 直接缓存类型化 `Document`，避免批内每次 `storage.get` 都克隆整份 JSON 再反序列化。
 pub(crate) struct BatchState {
-    pub document: Value,
+    pub document: Option<Document>,
     pub format: Option<u32>,
     pub start_revision: u64,
     pub dirty: bool,
@@ -33,10 +35,14 @@ pub(crate) struct EditBuild {
 pub(crate) struct RunContext {
     pub preview: Option<bool>,
     pub host_calls: u32,
+    /// 当前入口是否声明了 `job: true`（宿主放宽至 1,048,576 次 host_calls 与 10 分钟时限）。
+    pub job_budget: bool,
     /// 向导批量建模阶段暂缓单件立式旋转，由向导末尾统一绕 Y 轴转至 `+Z`；
     /// 此期间父壳体仍在卧式 `+X` 坐标系，因此开孔圆柱不可提前转到立式。
     pub defer_vertical_transform: bool,
     pub batch: Option<BatchState>,
+    /// 本入口刚提交成功的文档副本：同一入口内后续读（如提交后面板刷新）不再向宿主重读重解析。
+    pub committed: Option<Document>,
     pub rollback: Option<RollbackResources>,
     pub edit_build: Option<EditBuild>,
 }

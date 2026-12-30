@@ -116,10 +116,10 @@ pub(super) fn build_leg(
         }
         cmd("solid.extrude", args)?;
     } else if leg_type.starts_with('C') {
-        // NB/T 47065.2-2018 图 6/7：H 型钢双翼缘沿径向、腹板沿切向居中，两侧对称留出 2-db 地脚螺栓孔。
+        // NB/T 47065.2-2018 表 4：H 型钢 W×W×t1/t2，t1=8 为腹板厚、t2=10/12/14 为翼板厚。
         let w = leg_od;
-        let tf = std_leg.pipe_wall_mm.max(8.0);
-        let tw = (tf * 0.62).max(7.0);
+        let tf = std_leg.flange_thk_mm.max(8.0);
+        let tw = std_leg.web_thk_mm.max(6.0);
         radial_box_yz(
             &format!("Sk_LegCF1_{comp_id}_0"),
             r_leg - w * 0.5,
@@ -194,21 +194,51 @@ pub(super) fn build_leg(
             "join",
             &bname,
         )?;
-        // NB/T 47065.2-2018：仅 B/BN 钢管支腿顶部焊圆形封口盖板防积水；A/AN 角钢与 C/CN H型钢不设大矩形顶盖；
-        // 且所有类型支腿直接满焊于方形底板，不额外加非标 4 块 45° 底板放射三角筋（避免与地脚螺栓孔干涉）。
+        // NB/T 47065.2-2018 表 2/表 4 与图 4/5/6/7：
+        // - A/AN：方形盖板 l×l×3（表 2 边长 l）；
+        // - C/CN：矩形盖板 l1×l2×6（表 4）；
+        // - B/BN：圆形盖板 周边等宽 40、厚 6（图 4/5）。
+        // 所有类型支腿直接满焊于方形底板，不额外加非标 4 块 45° 底板放射三角筋（避免与地脚螺栓孔干涉）。
+        let cap_t = std_leg.cover_thk_mm.max(3.0);
+        let cap_x = if dir == "+X" { x_top } else { x_top - cap_t };
         if leg_type.starts_with('B') {
-            let cap_t = (std_leg.pipe_wall_mm * 1.2).clamp(6.0, 14.0);
-            let cap_x = if dir == "+X" { x_top } else { x_top - cap_t };
             cmd(
                 "solid.cylinder",
                 json!({
-                    "radius": leg_od * 0.5 + 2.0,
+                    "radius": std_leg.cap_width_mm * 0.5,
                     "height": cap_t,
                     "base": [cap_x, d[1] * r_leg, d[2] * r_leg],
                     "axis": [1.0, 0.0, 0.0],
                     "operation": "join",
                     "targets": [bname],
                 }),
+            )?;
+        } else if leg_type.starts_with('A') {
+            let half = std_leg.cap_width_mm * 0.5;
+            radial_box_yz(
+                &format!("Sk_LegCap_{comp_id}_0"),
+                r_leg - half,
+                r_leg + half,
+                -half,
+                half,
+                ang,
+                cap_x,
+                cap_t,
+                "join",
+                &bname,
+            )?;
+        } else {
+            radial_box_yz(
+                &format!("Sk_LegCap_{comp_id}_0"),
+                r_leg - std_leg.cap_width_mm * 0.5,
+                r_leg + std_leg.cap_width_mm * 0.5,
+                -std_leg.cap_depth_mm * 0.5,
+                std_leg.cap_depth_mm * 0.5,
+                ang,
+                cap_x,
+                cap_t,
+                "join",
+                &bname,
             )?;
         }
         if with_pad {
@@ -280,6 +310,11 @@ pub(super) fn build_leg(
     params.insert("count".into(), json!(count));
     params.insert("leg_od_mm".into(), json!(leg_od));
     params.insert("leg_wall_mm".into(), json!(std_leg.pipe_wall_mm));
+    if leg_type.starts_with('C') {
+        params.insert("section_web_thk_mm".into(), json!(std_leg.web_thk_mm));
+        params.insert("section_flange_thk_mm".into(), json!(std_leg.flange_thk_mm));
+    }
+    params.insert("cover_thk_mm".into(), json!(std_leg.cover_thk_mm));
     params.insert("leg_length_mm".into(), json!(leg_len));
     params.insert("base_width_mm".into(), json!(std_leg.base_width_mm));
     params.insert("base_thk_mm".into(), json!(std_leg.base_thk_mm));

@@ -1,0 +1,282 @@
+{
+  "name": "insert-manhole",
+  "effect": "edit",
+  "input_schema": {
+    "type": "object",
+    "required": [
+      "parent_id"
+    ],
+    "properties": {
+      "target_body": {
+        "$ref": "#/$defs/target_body"
+      },
+      "parent_id": {
+        "type": "string",
+        "title": "父主构件 ID",
+        "description": "支持筒节或椭圆/球形/碟形/平盖封头",
+        "x-solidcraft-section": "人孔规格与定位",
+        "x-solidcraft-choices": "hook"
+      },
+      "standard": {
+        "type": "string",
+        "title": "人孔标准",
+        "default": "HG/T 21518-2014",
+        "oneOf": [
+          {
+            "const": "HG/T 21515-2014",
+            "title": "HG/T 21515-2014 常压人孔（FF）"
+          },
+          {
+            "const": "HG/T 21516-2014",
+            "title": "HG/T 21516-2014 回转盖板式平焊（PN6）"
+          },
+          {
+            "const": "HG/T 21517-2014",
+            "title": "HG/T 21517-2014 回转盖带颈平焊（PN10~16）"
+          },
+          {
+            "const": "HG/T 21518-2014",
+            "title": "HG/T 21518-2014 回转盖带颈对焊（PN16~40）"
+          },
+          {
+            "const": "HG/T 21519-2014",
+            "title": "HG/T 21519-2014 垂直吊盖板式平焊（PN6）"
+          },
+          {
+            "const": "HG/T 21520-2014",
+            "title": "HG/T 21520-2014 垂直吊盖带颈平焊（PN10~16）"
+          },
+          {
+            "const": "HG/T 21521-2014",
+            "title": "HG/T 21521-2014 垂直吊盖带颈对焊（PN16~40）"
+          },
+          {
+            "const": "HG/T 21522-2014",
+            "title": "HG/T 21522-2014 水平吊盖板式平焊（PN6）"
+          },
+          {
+            "const": "HG/T 21523-2014",
+            "title": "HG/T 21523-2014 水平吊盖带颈平焊（PN10~16）"
+          },
+          {
+            "const": "HG/T 21524-2014",
+            "title": "HG/T 21524-2014 水平吊盖带颈对焊（PN16~40）"
+          },
+          {
+            "const": "NB/T 47021-2012",
+            "title": "NB/T 47021-2012 甲型平焊容器法兰人孔"
+          },
+          {
+            "const": "HG/T 21529-2014",
+            "title": "HG/T 21529-2014 板式平焊手孔（PN6）"
+          },
+          {
+            "const": "HG/T 21530-2014",
+            "title": "HG/T 21530-2014 带颈平焊手孔（PN10~16）"
+          },
+          {
+            "const": "HG/T 21531-2014",
+            "title": "HG/T 21531-2014 带颈对焊手孔（PN25~63）"
+          },
+          {
+            "const": "HG/T 21525-2014",
+            "title": "HG/T 21525-2014 常压旋柄快开人孔（常压）"
+          },
+          {
+            "const": "HG/T 21526-2014",
+            "title": "HG/T 21526-2014 椭圆形回转盖快开人孔（PN6 450×350）"
+          },
+          {
+            "const": "HG/T 21527-2014",
+            "title": "HG/T 21527-2014 回转拱盖快开人孔（PN6）"
+          },
+          {
+            "const": "HG/T 21528-2014",
+            "title": "HG/T 21528-2014 常压手孔（常压）"
+          },
+          {
+            "const": "HG/T 21532-2014",
+            "title": "HG/T 21532-2014 回转盖带颈对焊法兰手孔（PN25/40/63）"
+          },
+          {
+            "const": "HG/T 21533-2014",
+            "title": "HG/T 21533-2014 常压快开手孔（常压）"
+          },
+          {
+            "const": "HG/T 21534-2014",
+            "title": "HG/T 21534-2014 旋柄快开手孔（常压/PN6）"
+          },
+          {
+            "const": "HG/T 21535-2014",
+            "title": "HG/T 21535-2014 回转盖快开手孔（PN6）"
+          }
+        ]
+      },
+      "dn": {
+        "type": "number",
+        "title": "公称直径 DN (mm)（手孔 150/250 · 人孔 400/450/500/600）",
+        "default": 500,
+        "oneOf": [
+          {
+            "const": 150,
+            "title": "DN150"
+          },
+          {
+            "const": 250,
+            "title": "DN250"
+          },
+          {
+            "const": 400,
+            "title": "DN400"
+          },
+          {
+            "const": 450,
+            "title": "DN450"
+          },
+          {
+            "const": 500,
+            "title": "DN500"
+          },
+          {
+            "const": 600,
+            "title": "DN600"
+          }
+        ]
+      },
+      "pressure_rating": {
+        "type": "string",
+        "title": "压力等级",
+        "default": "PN16",
+        "oneOf": [
+          {
+            "const": "常压",
+            "title": "常压"
+          },
+          {
+            "const": "PN2.5",
+            "title": "PN2.5"
+          },
+          {
+            "const": "PN6",
+            "title": "PN6"
+          },
+          {
+            "const": "PN10",
+            "title": "PN10"
+          },
+          {
+            "const": "PN16",
+            "title": "PN16"
+          },
+          {
+            "const": "PN25",
+            "title": "PN25"
+          },
+          {
+            "const": "PN40",
+            "title": "PN40"
+          },
+          {
+            "const": "PN63",
+            "title": "PN63"
+          },
+          {
+            "const": "Class 150",
+            "title": "Class 150"
+          },
+          {
+            "const": "Class 300",
+            "title": "Class 300"
+          }
+        ]
+      },
+      "facing": {
+        "type": "string",
+        "title": "密封面型式",
+        "default": "RF",
+        "description": "带颈平焊/带颈对焊人孔与手孔支持 RF（突面）/ MFM（凹凸面）/ TG（榫槽面）",
+        "oneOf": [
+          {
+            "const": "RF",
+            "title": "RF 突面（默认）"
+          },
+          {
+            "const": "MFM",
+            "title": "MFM 凹凸面（盖净厚 -3.5 mm）"
+          },
+          {
+            "const": "TG",
+            "title": "TG 榫槽面（盖净厚 -3.5 mm）"
+          }
+        ]
+      },
+      "tag": {
+        "type": "string",
+        "title": "人孔位号",
+        "description": "如 M1 / m1；留空自动编号"
+      },
+      "angle_deg": {
+        "type": "number",
+        "title": "方位角 (°)",
+        "default": 0
+      },
+      "axial_pos_mm": {
+        "type": "number",
+        "title": "轴向位置 (mm)",
+        "description": "挂在筒节时自切线量起；留空取中点"
+      },
+      "axial_ref": {
+        "$ref": "#/$defs/axial_ref"
+      },
+      "radial_offset_mm": {
+        "type": "number",
+        "title": "封头偏心距 (mm)",
+        "default": 0
+      },
+      "projection_mm": {
+        "type": "number",
+        "title": "人孔高度 H1 (mm)",
+        "description": "自壳体外表面至法兰密封面；0 或留空按标准表 H1",
+        "default": 0
+      },
+      "neck_thickness_mm": {
+        "type": "number",
+        "title": "短节壁厚 s (mm)",
+        "description": "0 或留空按标准表 dw×s",
+        "default": 0
+      },
+      "with_davit": {
+        "type": "boolean",
+        "title": "带回转铰链/吊盖吊柱",
+        "default": true,
+        "x-solidcraft-section": "盖板附件与开孔",
+        "description": "仅人孔有效；手孔强制不带吊柱/铰链"
+      },
+      "material": {
+        "$ref": "#/$defs/material_default_q345r"
+      },
+      "if_revision": {
+        "$ref": "#/$defs/if_revision"
+      },
+      "with_bolt_holes": {
+        "type": "boolean",
+        "title": "生成标准螺栓孔",
+        "default": true
+      },
+      "cut_opening": {
+        "type": "boolean",
+        "title": "切除父壳体开孔",
+        "default": false
+      },
+      "edit_id": {
+        "$ref": "#/$defs/edit_id"
+      }
+    },
+    "x-solidcraft-icon": "icons/insert-manhole.svg",
+    "x-solidcraft-field-order": "declared",
+    "title": "标准人孔/手孔",
+    "x-solidcraft-sections": "collapsible",
+    "x-solidcraft-submit-label": "生成 / 更新人孔"
+  },
+  "dialog_hook": true
+}

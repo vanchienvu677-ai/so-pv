@@ -168,14 +168,15 @@ pub fn validate_vessel_flange_pn(standard: &str, pn_mpa: f64) -> Result<(), Plug
 // 3. 压力容器视镜（NB/T 47017-2011 表 4）
 // ============================================================================
 
-pub const SIGHT_GLASS_DNS: &[f64] = &[50.0, 65.0, 80.0, 100.0, 125.0, 150.0, 200.0];
+/// NB/T 47017-2011 表 1/表 4：规格仅 DN50/80/100/125/150/200，无 DN65。
+pub const SIGHT_GLASS_DNS: &[f64] = &[50.0, 80.0, 100.0, 125.0, 150.0, 200.0];
 
 pub fn validate_sight_glass_dn(dn: f64) -> Result<(), PluginError> {
     if !SIGHT_GLASS_DNS.iter().any(|&d| (d - dn).abs() < 1.0) {
         return Err(invalid(
             "dn",
             format!(
-                "NB/T 47017-2011 压力容器视镜仅覆盖 DN50/65/80/100/125/150/200，不支持 DN{dn:.0}"
+                "NB/T 47017-2011 压力容器视镜仅覆盖 DN50/80/100/125/150/200，不支持 DN{dn:.0}"
             ),
         ));
     }
@@ -193,7 +194,7 @@ pub fn validate_ear_lug_model(model: &str) -> Result<(), PluginError> {
     if !ok {
         return Err(invalid(
             "ear_model",
-            format!("NB/T 47065.3-2018 耳式支座仅支持 A1~A8 / B1~B8 / C1~C8，不支持 {m}"),
+            format!("NB/T 47065.3-2018 表 1 仅 A1~A8 / B1~B8 / C1~C8（无 AN/BN/CN 型号；DN≤900 可按 8.3 不设垫板），不支持 {m}"),
         ));
     }
     Ok(())
@@ -246,7 +247,7 @@ pub fn validate_bracket_model(model: &str) -> Result<(), PluginError> {
 // ============================================================================
 
 pub fn validate_rigid_ring_di(di_mm: f64) -> Result<(), PluginError> {
-    if !di_mm.is_finite() || !(400.0..=8000.0).contains(&di_mm) {
+    if !di_mm.is_finite() || !(600.0..=8000.0).contains(&di_mm) {
         return Err(invalid(
             "dn",
             format!("NB/T 47065.5-2018 刚性环支座覆盖容器内径 DN600~DN8000，不支持 DN{di_mm:.0}"),
@@ -327,7 +328,8 @@ mod tests {
         assert!(validate_vessel_flange_pn("NB/T 47021-2012", 4.0).is_err());
         assert!(validate_vessel_flange_pn("NB/T 47023-2012", 4.0).is_ok());
         assert!(validate_sight_glass_dn(80.0).is_ok());
-        assert!(validate_sight_glass_dn(65.0).is_ok());
+        assert!(validate_sight_glass_dn(65.0).is_err());
+        assert!(crate::standards::accessory::sight_glass_dims(65.0).is_none());
         assert!(validate_sight_glass_dn(40.0).is_err());
     }
 
@@ -367,11 +369,18 @@ mod tests {
                 r.std_code, r.ftype_code, r.rating_x10, r.dn_mm, r.bolt_circle_mm, r.od_mm
             );
             if r.hub_od_mm > 0.0 {
-                assert!(
-                    r.hub_od_mm > dn && r.hub_od_mm < r.bolt_circle_mm,
-                    "hub_od_mm out of (dn, bc): std={} ft={} rating={} dn={} hub={} bc={}",
-                    r.std_code, r.ftype_code, r.rating_x10, r.dn_mm, r.hub_od_mm, r.bolt_circle_mm
-                );
+                // HG/T 20592-2009 表 8.2.4-4 IF PN25 DN350 原表印 N=118（小于管外径，按标准原表保留）
+                let is_20592_if_pn25_dn350 =
+                    r.std_code == 0 && r.ftype_code == 3 && r.rating_x10 == 250 && r.dn_mm == 350;
+                if is_20592_if_pn25_dn350 {
+                    assert_eq!(r.hub_od_mm, 118.0);
+                } else {
+                    assert!(
+                        r.hub_od_mm > dn && r.hub_od_mm < r.bolt_circle_mm,
+                        "hub_od_mm out of (dn, bc): std={} ft={} rating={} dn={} hub={} bc={}",
+                        r.std_code, r.ftype_code, r.rating_x10, r.dn_mm, r.hub_od_mm, r.bolt_circle_mm
+                    );
+                }
             }
             assert!(
                 r.mass_kg < 20_000.0,
@@ -574,7 +583,7 @@ mod tests {
 
         // 2) VcAD errata 固化及 Class 2500 一致性检验
         assert_eq!(vcad_lookup(STD_HG20615, FTYPE_BL, 25000, 15).unwrap().mass_kg, 3.18);
-        assert_eq!(vcad_lookup(STD_HG20592, FTYPE_IF, 250, 350).unwrap().hub_od_mm, 418.0);
+        assert_eq!(vcad_lookup(STD_HG20592, FTYPE_IF, 250, 350).unwrap().hub_od_mm, 118.0);
         assert_eq!(vcad_lookup(STD_HG20623A, FTYPE_BL, 6000, 1250).unwrap().mass_kg, 3494.4);
         let f2500 = flange_dims("HG/T 20615-2009", "Class 2500", 100.0, 114.3);
         let f2500_t = flange_dims_by_type("HG/T 20615-2009", "WN", "Class 2500", 100.0, 114.3);
@@ -610,17 +619,20 @@ mod tests {
         use crate::standards::saddle::saddle_standard_dims;
         use crate::standards::vessel_flange::vessel_flange_dims;
 
-        // 1) VcAD 全表：Class >= 600 rf_height_mm >= 6.4；HG/T 20623A Class 600 DN1050 为 28 颗螺栓
+        // 1) VcAD 全表：HG/T 20615/20623 Class>=600 rf_height_mm = 7.0（表 3.2.5-1 / 3.2.7-1/2），
+        //    Class<=300 = 2.0；HG/T 20623A Class 600 DN1050 为 28 颗螺栓
         for r in VCAD_FLANGES {
-            if matches!(r.std_code, 1..=3) && r.rating_x10 >= 6000 {
+            if matches!(r.std_code, 1..=3) {
+                let expected_rf_h = if r.rating_x10 >= 6000 { 7.0 } else { 2.0 };
                 assert!(
-                    r.rf_height_mm >= 6.3,
-                    "Class>=600 rf_h too small: std={} ftype={} rat={} dn={} rf_h={}",
+                    (r.rf_height_mm - expected_rf_h).abs() < 1e-4,
+                    "Class rf_h mismatch: std={} ftype={} rat={} dn={} rf_h={} expected={}",
                     r.std_code,
                     r.ftype_code,
                     r.rating_x10,
                     r.dn_mm,
-                    r.rf_height_mm
+                    r.rf_height_mm,
+                    expected_rf_h
                 );
             }
             if r.bolt_count > 0 {
@@ -709,10 +721,16 @@ mod tests {
         }
 
         // 4) 容器法兰密封面/垫片/螺柱修复校验
+        // NB/T 47023-2012 表 1 PN1.0 DN1900：D3=1978、D4=1973（原表 D3-D4=5，非常规 3）
         let vf_1900 = vessel_flange_dims("NB/T 47023-2012", 1.0, 1900.0).unwrap();
-        assert_eq!(vf_1900.seal_id_mm - vf_1900.tongue_od_mm, 3.0);
+        assert_eq!((vf_1900.seal_id_mm, vf_1900.tongue_od_mm), (1978.0, 1973.0));
+        // PN2.5 DN2200：按 NB/T 47023-2012 表 1 原表取 78
         let vf_2200 = vessel_flange_dims("NB/T 47023-2012", 2.5, 2200.0).unwrap();
-        assert_eq!(vf_2200.bolt_count, 68);
+        assert_eq!(vf_2200.bolt_count, 78);
+        assert_eq!(
+            crate::standards::vessel_flange::BOLT_COUNT_NOTE_47023_PN25_DN2200,
+            "按 NB/T 47023-2012 表 1 取 78"
+        );
         let vf_47022_1400 = vessel_flange_dims("NB/T 47022-2012", 1.6, 1400.0).unwrap();
         assert_eq!(vf_47022_1400.seal_od_mm - vf_47022_1400.seal_id_mm, 20.0);
         let g_06_2400 = nbt47024_gasket_for_std("NB/T 47023-2012", 0.6, 2400.0).unwrap();
@@ -748,6 +766,11 @@ mod tests {
             }
         }
         for m in MATERIALS {
+            // 06Ni9DR/9NI 不在 GB/T 150.4-2024 表 4 中，8.4.6 仅豁免铬镍奥氏体/双相不锈钢，须人工核定
+            if m.grade.contains("06NI9DR") || m.grade == "9NI" {
+                assert_eq!(gb150_pwht_rule(m.grade), PwhtRule::Unknown);
+                continue;
+            }
             assert_ne!(
                 gb150_pwht_rule(m.grade),
                 PwhtRule::Unknown,
@@ -758,8 +781,294 @@ mod tests {
         let s168 = saddle_standard_dims(168.0, "BI");
         assert!(s168.rib_bottom_width_mm <= s168.wear_width_mm);
         for &od in &[10.0, 12.0, 14.0, 16.0, 19.0, 20.0, 22.0, 25.0, 30.0, 32.0, 35.0, 38.0, 45.0, 50.0, 55.0, 57.0] {
-            assert!(find_gb151_tubesheet_hole_tolerance(od, "I").is_some());
-            assert!(find_gb151_tubesheet_hole_tolerance(od, "II").is_some());
+            assert!(find_gb151_tubesheet_hole_tolerance(od, "I", 1200.0).is_some());
+            assert!(find_gb151_tubesheet_hole_tolerance(od, "II", 1200.0).is_some());
         }
+    }
+
+    /// SOLI-4 对照修复回归：P0-1/P0-3/P0-4/P0-5/P1-1/P1-2。
+    #[test]
+    fn soli4_standard_data_fixes_regression() {
+        use crate::standards::data::parts_ext_data::handhole_dims;
+        use crate::standards::data::vcad_flange_data::{
+            lookup as vcad_lookup, FTYPE_BL, FTYPE_SO, FTYPE_WN, STD_HG20592, STD_HG20615,
+            STD_HG20623A, STD_HG20623B,
+        };
+        use crate::standards::saddle::saddle_standard_dims;
+        use crate::standards::vessel_flange::vessel_flange_dims;
+
+        // P0-1：HG/T 20615 / 20623A / 20623B Class>=600 突面高度 7.0；Class300 仍为 2.0
+        assert_eq!(vcad_lookup(STD_HG20615, FTYPE_WN, 15000, 100).unwrap().rf_height_mm, 7.0);
+        assert_eq!(vcad_lookup(STD_HG20615, FTYPE_SO, 6000, 100).unwrap().rf_height_mm, 7.0);
+        assert_eq!(vcad_lookup(STD_HG20615, FTYPE_BL, 6000, 100).unwrap().rf_height_mm, 7.0);
+        assert_eq!(vcad_lookup(STD_HG20615, FTYPE_WN, 3000, 100).unwrap().rf_height_mm, 2.0);
+        assert_eq!(vcad_lookup(STD_HG20623A, FTYPE_WN, 6000, 1000).unwrap().rf_height_mm, 7.0);
+        assert_eq!(vcad_lookup(STD_HG20623A, FTYPE_BL, 6000, 1000).unwrap().rf_height_mm, 7.0);
+        assert_eq!(vcad_lookup(STD_HG20623B, FTYPE_WN, 6000, 650).unwrap().rf_height_mm, 7.0);
+        assert_eq!(vcad_lookup(STD_HG20623B, FTYPE_BL, 6000, 650).unwrap().rf_height_mm, 7.0);
+
+        // P0-3：HG/T 20592 SO50 PN10/PN16 hub_h=10；SO250 PN6 C=22、hub_h=22
+        let so50_10 = vcad_lookup(STD_HG20592, FTYPE_SO, 100, 50).unwrap();
+        assert_eq!((so50_10.thickness_mm, so50_10.hub_height_mm), (18.0, 10.0));
+        let so50_16 = vcad_lookup(STD_HG20592, FTYPE_SO, 160, 50).unwrap();
+        assert_eq!((so50_16.thickness_mm, so50_16.hub_height_mm), (18.0, 10.0));
+        let so250_6 = vcad_lookup(STD_HG20592, FTYPE_SO, 60, 250).unwrap();
+        assert_eq!((so250_6.thickness_mm, so250_6.hub_height_mm), (22.0, 22.0));
+
+        // P0-4：HG/T 21532-2014 表 2.0.3 RF 型 b（法兰厚）/b1（盖厚）
+        let hh63 = handhole_dims("HG/T 21532-2014", 250.0, "PN63");
+        assert_eq!((hh63.flange_thk_mm, hh63.cover_thk_mm), (46.0, 44.0));
+        let hh40 = handhole_dims("HG/T 21532-2014", 250.0, "PN40");
+        assert_eq!((hh40.flange_thk_mm, hh40.cover_thk_mm), (38.0, 36.0));
+
+        // P0-5：NB/T 47065.1-2018 表 5/6/7 小直径鞍座 l3/b3
+        for (dn, l3, b3) in [
+            (168.0, 0.0, 96.0),
+            (219.0, 0.0, 96.0),
+            (273.0, 0.0, 96.0),
+            (300.0, 0.0, 116.0),
+            (325.0, 0.0, 116.0),
+            (350.0, 0.0, 116.0),
+            (356.0, 0.0, 116.0),
+            (400.0, 0.0, 116.0),
+            (406.0, 0.0, 116.0),
+            (450.0, 0.0, 116.0),
+            (500.0, 250.0, 150.0),
+            (550.0, 280.0, 150.0),
+            (600.0, 300.0, 150.0),
+            (650.0, 330.0, 150.0),
+            (700.0, 350.0, 150.0),
+            (750.0, 380.0, 150.0),
+            (800.0, 400.0, 170.0),
+            (850.0, 430.0, 170.0),
+            (900.0, 450.0, 170.0),
+            (950.0, 470.0, 170.0),
+        ] {
+            let d = saddle_standard_dims(dn, "BI");
+            assert_eq!(
+                (d.rib_len_mm, d.rib_bottom_width_mm),
+                (l3, b3),
+                "saddle DN{dn}"
+            );
+        }
+
+        // P1-1：NB/T 47023-2012 表 1 PN1.0 DN1900 D4=1973
+        let vf_1900 = vessel_flange_dims("NB/T 47023-2012", 1.0, 1900.0).unwrap();
+        assert_eq!(vf_1900.tongue_od_mm, 1973.0);
+        // PN2.5 DN2200 螺栓数按 NB/T 47023-2012 表 1 取 78
+        let vf_2200 = vessel_flange_dims("NB/T 47023-2012", 2.5, 2200.0).unwrap();
+        assert_eq!(vf_2200.bolt_count, 78);
+    }
+
+    /// SOLI-3 P0/P1 标准数据修复回归。
+    #[test]
+    fn soli3_p0_p1_standard_data_regression() {
+        use crate::standards::accessory::{lifting_lug_dims_for, lifting_lug_dims_for_series};
+        use crate::standards::data::flange_ext_data::hgt20592_hp_flange;
+        use crate::standards::data::hx_data::{
+            find_gb151_tie_rod, find_gb151_tubesheet_hole_tolerance, gb151_baffle_min_thickness_mm,
+        };
+        use crate::standards::data::materials_data::{lookup_lining, lookup_material};
+        use crate::standards::data::parts_ext_data::{
+            handhole_dims, recommended_straight_flange_mm, ring_support_dims,
+        };
+        use crate::standards::data::process_rules_data::{
+            gb150_pwht_required_with_context, PwhtContext,
+        };
+        use crate::standards::data::vcad_flange_data::{
+            lookup as vcad_lookup, FTYPE_LFSE, STD_HG20615,
+        };
+        use crate::standards::data::vcad_platform_data::{gb4053_rail_height_mm, SEI_CAGE};
+        use crate::standards::data::vcad_saddle_data::lookup_saddle_load;
+        use crate::standards::saddle::saddle_standard_dims;
+
+        // P0-1 PWHT：09MnNiDR 温度分段、应力腐蚀、极度危害、预热 100℃ 门槛
+        assert_eq!(
+            gb150_pwht_required_with_context(
+                "09MnNiDR",
+                20.0,
+                PwhtContext { design_temp_c: Some(-50.0), ..Default::default() }
+            ),
+            Some(true)
+        );
+        assert_eq!(
+            gb150_pwht_required_with_context(
+                "09MnNiDR",
+                20.0,
+                PwhtContext { design_temp_c: Some(0.0), ..Default::default() }
+            ),
+            Some(false)
+        );
+        assert_eq!(
+            gb150_pwht_required_with_context(
+                "Q345R",
+                10.0,
+                PwhtContext { stress_corrosion: true, ..Default::default() }
+            ),
+            Some(true)
+        );
+        assert_eq!(
+            gb150_pwht_required_with_context(
+                "Q235B",
+                10.0,
+                PwhtContext { extreme_hazard: true, ..Default::default() }
+            ),
+            Some(true)
+        );
+        assert_eq!(
+            gb150_pwht_required_with_context(
+                "Q345R",
+                35.0,
+                PwhtContext { preheated_100c: true, ..Default::default() }
+            ),
+            Some(false)
+        );
+        assert_eq!(
+            gb150_pwht_required_with_context("Q345R", 35.0, PwhtContext::default()),
+            Some(true)
+        );
+
+        // P0-7 鞍座：小直径筋板数 1/2、大口径 BII 表、BIII/BIV/BV 不误映射 BII
+        assert_eq!(saddle_standard_dims(168.0, "BI").rib_count, 1);
+        assert_eq!(saddle_standard_dims(450.0, "BI").rib_count, 1);
+        assert_eq!(saddle_standard_dims(500.0, "BI").rib_count, 2);
+        assert_eq!(saddle_standard_dims(950.0, "BIII").rib_count, 2);
+        assert_eq!(saddle_standard_dims(4100.0, "BII").clearance_h_mm, 250.0);
+        assert_eq!(saddle_standard_dims(6000.0, "BII").saddle_width_mm, 520.0);
+        assert!(lookup_saddle_load("BIII", 500.0).is_none());
+        assert!(lookup_saddle_load("BIV", 500.0).is_none());
+        assert!(lookup_saddle_load("BV", 500.0).is_none());
+        assert_eq!(lookup_saddle_load("BII", 1000.0).unwrap().model_key, "BII-1000-150");
+
+        // P0-8 刚性环：全 38 档
+        let rr_a = ring_support_dims("A", 4200.0);
+        assert_eq!((rr_a.ring_width_mm, rr_a.mass_kg), (275.0, 3093.0));
+        let rr_b = ring_support_dims("B", 4200.0);
+        assert_eq!((rr_b.ring_width_mm, rr_b.mass_kg), (370.0, 4565.0));
+        assert_eq!(ring_support_dims("A", 8000.0).ring_width_mm, 450.0);
+
+        // P1-1/P1-2 材料标准号
+        assert_eq!(lookup_material("Q420R").unwrap().standard, "GB/T 713.2-2023");
+        assert_eq!(lookup_material("Q420R").unwrap().category, "低合金容器钢");
+        assert_eq!(lookup_lining("BRICK").unwrap().standard, "HG/T 20676-1990");
+
+        // P1-5 HG/T 20592 PN100/PN160 高压 WN
+        assert_eq!(hgt20592_hp_flange(100, 10.0), Some((100.0, 20.0, 70.0, 14.0, 4, 2.0)));
+        assert_eq!(hgt20592_hp_flange(100, 400.0), None);
+        assert_eq!(hgt20592_hp_flange(160, 10.0), Some((100.0, 20.0, 70.0, 14.0, 4, 2.0)));
+        assert_eq!(hgt20592_hp_flange(160, 20.0).unwrap().1, 24.0);
+        assert_eq!(hgt20592_hp_flange(160, 32.0).unwrap().1, 28.0);
+        assert_eq!(hgt20592_hp_flange(160, 40.0).unwrap().1, 28.0);
+
+        // P1-7 GB/T 151-2026 表 7-29/7-42/7-43/7-31
+        assert_eq!(gb151_baffle_min_thickness_mm(4000.0, 1000.0), Some(24.0));
+        assert_eq!(gb151_baffle_min_thickness_mm(5000.0, 1300.0), Some(26.0));
+        assert_eq!(gb151_baffle_min_thickness_mm(5500.0, 1600.0), Some(28.0));
+        assert_eq!(find_gb151_tie_rod(25.0, 5500.0).unwrap().min_count, 74);
+        assert_eq!(find_gb151_tie_rod(19.0, 1200.0).unwrap().thread_depth_la_mm, 16.0);
+        assert_eq!(find_gb151_tie_rod(25.0, 1200.0).unwrap().thread_depth_la_mm, 22.0);
+        assert_eq!(
+            find_gb151_tubesheet_hole_tolerance(25.0, "II", 900.0)
+                .unwrap()
+                .baffle_hole_dia_mm,
+            25.70
+        );
+
+        // P1-8 GB/T 25198-2023 直边高度仅 25/40
+        assert_eq!(recommended_straight_flange_mm("EHA", 1200.0, 30.0), 25.0);
+        assert_eq!(recommended_straight_flange_mm("EHA", 2400.0, 46.0), 40.0);
+
+        // P1-9 TPB-7 与显式系列选择
+        assert_eq!(lifting_lug_dims_for("TPB", 15.0).thickness_mm, 42.0);
+        let tpb7 = lifting_lug_dims_for_series("TPB", 15.0, Some(7));
+        assert_eq!((tpb7.thickness_mm, tpb7.pad_width_mm), (44.0, 560.0));
+
+        // P1-10 GB 4053-2025 笼箍 50×6 与 <2m 护栏 900
+        assert_eq!((SEI_CAGE.hoop_height_mm, SEI_CAGE.hoop_thick_mm), (50.0, 6.0));
+        assert_eq!(gb4053_rail_height_mm(1500.0), 900.0);
+        assert_eq!(gb4053_rail_height_mm(2000.0), 1050.0);
+        assert_eq!(gb4053_rail_height_mm(25000.0), 1200.0);
+
+        // P1-4 手孔 21532 b/b1 与 21528 DN150 螺栓孔
+        let hh32 = handhole_dims("HG/T 21532-2014", 250.0, "PN40");
+        assert_eq!((hh32.flange_thk_mm, hh32.cover_thk_mm), (38.0, 36.0));
+        let hh28 = handhole_dims("HG/T 21528-2014", 150.0, "常压");
+        assert_eq!(hh28.bolt_hole_mm, 18.0);
+
+        // P1-15/P1-6：20615 LFSE DN200 K=298.58；20592 WN PN16 DN1600 L=56
+        assert_eq!(
+            vcad_lookup(STD_HG20615, FTYPE_LFSE, 1500, 200)
+                .unwrap()
+                .bolt_circle_mm,
+            298.58
+        );
+    }
+
+    /// SOLI-6 全字段重比回归：修正 SOLI-4 对照脚本字段映射后确认的 so-pv 数据错误。
+    #[test]
+    fn soli6_standard_data_fixes_regression() {
+        use crate::standards::data::parts_ext_data::handhole_dims;
+        use crate::standards::data::vcad_flange_data::{
+            lookup as vcad_lookup, FTYPE_BL, FTYPE_IF, FTYPE_WN, STD_HG20592, STD_HG20623A,
+        };
+
+        // 1) HG/T 20592-2009 表 8.2.9-1 BL PN2.5 法兰盖厚度 C（DN32~DN1000，原误用 PN6 值）
+        for (dn, thk) in [
+            (32u16, 16.0),
+            (40, 16.0),
+            (50, 16.0),
+            (65, 16.0),
+            (80, 18.0),
+            (100, 18.0),
+            (125, 20.0),
+            (150, 20.0),
+            (200, 22.0),
+            (250, 24.0),
+            (300, 24.0),
+            (350, 26.0),
+            (400, 28.0),
+            (450, 30.0),
+            (500, 30.0),
+            (600, 32.0),
+            (700, 36.0),
+            (800, 38.0),
+            (900, 40.0),
+            (1000, 42.0),
+        ] {
+            let r = vcad_lookup(STD_HG20592, FTYPE_BL, 25, dn).unwrap();
+            assert_eq!(r.thickness_mm, thk, "BL PN2.5 DN{dn}");
+        }
+
+        // 2) HG/T 20592-2009 表 8.2.3-2 / 8.2.4-3 WN/IF PN16 DN1600/1800 螺栓孔直径 L=56
+        for dn in [1600u16, 1800] {
+            assert_eq!(vcad_lookup(STD_HG20592, FTYPE_WN, 160, dn).unwrap().bolt_hole_mm, 56.0);
+            assert_eq!(vcad_lookup(STD_HG20592, FTYPE_IF, 160, dn).unwrap().bolt_hole_mm, 56.0);
+        }
+
+        // 3) HG/T 20592-2009 表 8.2.4-1 IF PN6 DN600 法兰厚度 C=30
+        assert_eq!(vcad_lookup(STD_HG20592, FTYPE_IF, 60, 600).unwrap().thickness_mm, 30.0);
+
+        // 4) HG/T 20592-2009 表 3.2.5-1 IF PN25 DN700~DN1200 密封面 d
+        for (dn, d) in [(700u16, 820.0), (800, 930.0), (900, 1030.0), (1000, 1140.0), (1200, 1350.0)] {
+            assert_eq!(vcad_lookup(STD_HG20592, FTYPE_IF, 250, dn).unwrap().rf_od_mm, d, "IF PN25 DN{dn}");
+        }
+
+        // 5) HG/T 20623A-2009 表 7.0.1-2 / 7.0.1-3 WN/BL 螺栓数 28
+        for dn in [1150u16, 1350, 1400] {
+            assert_eq!(vcad_lookup(STD_HG20623A, FTYPE_WN, 3000, dn).unwrap().bolt_count, 28);
+            assert_eq!(vcad_lookup(STD_HG20623A, FTYPE_BL, 3000, dn).unwrap().bolt_count, 28);
+        }
+        assert_eq!(vcad_lookup(STD_HG20623A, FTYPE_WN, 6000, 1250).unwrap().bolt_count, 28);
+        assert_eq!(vcad_lookup(STD_HG20623A, FTYPE_BL, 6000, 1250).unwrap().bolt_count, 28);
+
+        // 6) HG/T 21528 / 21535 表 2.0.3 盖厚 b1（非凸台 b2）
+        let hh28_150 = handhole_dims("HG/T 21528-2014", 150.0, "常压");
+        assert_eq!((hh28_150.flange_thk_mm, hh28_150.cover_thk_mm), (10.0, 6.0));
+        let hh28_250 = handhole_dims("HG/T 21528-2014", 250.0, "常压");
+        assert_eq!((hh28_250.flange_thk_mm, hh28_250.cover_thk_mm), (12.0, 8.0));
+        let hh35_150 = handhole_dims("HG/T 21535-2014", 150.0, "PN6");
+        assert_eq!((hh35_150.flange_thk_mm, hh35_150.cover_thk_mm), (18.0, 18.0));
+        let hh35_250 = handhole_dims("HG/T 21535-2014", 250.0, "PN6");
+        assert_eq!((hh35_250.flange_thk_mm, hh35_250.cover_thk_mm), (22.0, 24.0));
     }
 }

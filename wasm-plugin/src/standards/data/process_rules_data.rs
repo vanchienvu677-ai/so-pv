@@ -15,13 +15,25 @@ pub enum PwhtRule {
     Unknown,
 }
 
-/// 依据 GB/T 150.4-2024 表 4（非应力腐蚀、不预热保守口径）判定牌号 PWHT 规则。
-pub fn gb150_pwht_rule(material: &str) -> PwhtRule {
-    let m = material.trim().to_uppercase();
-    if let Some((base, _)) = m.split_once('+') {
-        return gb150_pwht_rule(base);
-    }
-    if m.contains("304")
+/// PWHT 判定上下文（GB/T 150.4-2024 表 4 + 8.4.3 b)/c)）。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PwhtContext {
+    /// 设计温度（℃）；09MnNiDR/09MnNiD、15MnNiNbDR、20MnMoD 的低温分档必需。
+    pub design_temp_c: Option<f64>,
+    /// 8.4.3 b) 设计文件注明有应力腐蚀压力容器。
+    pub stress_corrosion: bool,
+    /// 8.4.3 c) 盛装毒性为极度危害介质。
+    pub extreme_hazard: bool,
+    /// 表 4 焊前预热至 100℃ 以上（Fe-1-1/Fe-1-2/Fe-1-3/Fe-1-4 的 >38 口径）。
+    pub preheated_100c: bool,
+}
+
+fn normalize_pwht_grade(material: &str) -> String {
+    material.trim().to_uppercase().replace(' ', "")
+}
+
+fn is_austenitic_or_duplex_stainless(m: &str) -> bool {
+    m.contains("304")
         || m.contains("316")
         || m.contains("321")
         || m.contains("310")
@@ -37,7 +49,10 @@ pub fn gb150_pwht_rule(material: &str) -> PwhtRule {
         || m.contains("S22053")
         || m.contains("2507")
         || m.contains("S25073")
-        || m.contains("N08904")
+}
+
+fn is_nonferrous(m: &str) -> bool {
+    m.contains("N08904")
         || m.contains("904L")
         || m.contains("C276")
         || m.contains("C-276")
@@ -54,22 +69,72 @@ pub fn gb150_pwht_rule(material: &str) -> PwhtRule {
         || m.contains("3003")
         || m.contains("HSN70")
         || m == "T2"
-        || m.contains("06NI9DR")
-        || m == "9NI"
-    {
+}
+
+/// 8.4.3 c) 仅适用于非合金钢、低合金钢制压力容器（含基层复合板）；奥氏体/双相/铁素体不锈钢与有色金属不在此列。
+fn is_non_alloy_or_low_alloy_steel(m: &str) -> bool {
+    !(is_austenitic_or_duplex_stainless(m)
+        || is_nonferrous(m)
+        || m.contains("S11306")
+        || m.contains("S11348")
+        || m.contains("S11972"))
+}
+
+fn pwht_temp_band(base: &str) -> Option<(f64, f64)> {
+    if base.contains("09MNNID") || base.contains("15MNNINBDR") {
+        Some((20.0, -45.0))
+    } else if base.contains("20MNMOD") {
+        Some((20.0, -30.0))
+    } else {
+        None
+    }
+}
+
+/// 依据 GB/T 150.4-2024 表 4 判定牌号 PWHT 规则（材料维度，不含设计温度/介质条件）。
+pub fn gb150_pwht_rule(material: &str) -> PwhtRule {
+    let m = normalize_pwht_grade(material);
+    if let Some((base, _)) = m.split_once('+') {
+        return gb150_pwht_rule(base);
+    }
+    if is_austenitic_or_duplex_stainless(&m) || is_nonferrous(&m) {
         return PwhtRule::AvoidOrProhibited;
     }
-    if m.contains("CRMO") || m.contains("15CR") || m.contains("14CR") || m.contains("12CR") {
-        return PwhtRule::MandatoryAnyThickness;
+    // 06Ni9DR/9NI 不在表 4 中；8.4.6 仅豁免铬镍奥氏体型/奥氏体-铁素体型不锈钢，无依据判为可免除。
+    if m.contains("06NI9DR") || m == "9NI" {
+        return PwhtRule::Unknown;
     }
-    if m.contains("Q370") || m.contains("Q420") || m.contains("09MNNIDR") || m.contains("08NI3DR") {
+    if m.contains("09MNNID") || m.contains("15MNNINBDR") || m.contains("20MNMOD") {
+        return PwhtRule::RequiredByThickness(20.0);
+    }
+    if m.contains("16MND") {
         return PwhtRule::RequiredByThickness(25.0);
+    }
+    if m.contains("S11306") || m.contains("S11348") || m.contains("S11972") {
+        return PwhtRule::RequiredByThickness(10.0);
+    }
+    if m.contains("CRMO")
+        || m.contains("15CR")
+        || m.contains("14CR")
+        || m.contains("12CR")
+        || m.contains("08NI3D")
+        || m.contains("13MNNIMOR")
+        || m.contains("18MNMO")
+        || m.contains("20MNNIMO")
+        || m.contains("20MNMO")
+        || m.contains("15NICU")
+        || m.contains("09CRCUSB")
+        || m.contains("08CR2ALMO")
+        || m.contains("10CR9MO")
+    {
+        return PwhtRule::MandatoryAnyThickness;
     }
     if m.contains("Q235")
         || m.contains("Q245")
         || m.contains("Q345")
         || m.contains("Q355")
-        || m.contains("16MND")
+        || m.contains("Q370")
+        || m.contains("Q420")
+        || m.contains("Q490")
         || m.contains("16MNR")
         || m == "16MN"
         || m.contains("20R")
@@ -77,25 +142,110 @@ pub fn gb150_pwht_rule(material: &str) -> PwhtRule {
         || m.contains("20#")
         || m == "20"
         || m == "10"
+        || m.contains("12MNNIVR")
+        || m.contains("08MNNIMO")
+        || m.contains("10NI3MO")
+        || m.contains("SA-516")
+        || m.contains("SA-537")
     {
         return PwhtRule::RequiredByThickness(32.0);
     }
     PwhtRule::Unknown
 }
 
-/// 判定给定牌号在焊缝/名义壁厚 `thickness_mm` 下是否需要 PWHT；未收录牌号返回 `None`（待人工核定）。
-pub fn gb150_pwht_required(material: &str, thickness_mm: f64) -> Option<bool> {
+/// 依据 GB/T 150.4-2024 表 4 与 8.4.3 b)/c) 完整判定是否需要 PWHT；未收录牌号或缺少必需的设计温度返回 `None`。
+pub fn gb150_pwht_required_with_context(
+    material: &str,
+    thickness_mm: f64,
+    ctx: PwhtContext,
+) -> Option<bool> {
     if !thickness_mm.is_finite() || thickness_mm <= 0.0 {
         return Some(false);
     }
-    match gb150_pwht_rule(material) {
-        PwhtRule::RequiredByThickness(limit) => Some(thickness_mm > limit),
+    let m = normalize_pwht_grade(material);
+    let base = m.split_once('+').map(|(b, _)| b).unwrap_or(m.as_str());
+    if ctx.stress_corrosion {
+        return Some(true);
+    }
+    if ctx.extreme_hazard && is_non_alloy_or_low_alloy_steel(base) {
+        return Some(true);
+    }
+    if let Some((limit_mm, temp_limit_c)) = pwht_temp_band(base) {
+        if thickness_mm > limit_mm {
+            return Some(true);
+        }
+        return match ctx.design_temp_c {
+            Some(t) if t < temp_limit_c => Some(true),
+            Some(_) => Some(false),
+            None => None,
+        };
+    }
+    match gb150_pwht_rule(base) {
+        PwhtRule::RequiredByThickness(limit) => {
+            let eff = if ctx.preheated_100c && (limit - 32.0).abs() < 1e-9 {
+                38.0
+            } else {
+                limit
+            };
+            Some(thickness_mm > eff)
+        }
         PwhtRule::MandatoryAnyThickness => Some(true),
         PwhtRule::AvoidOrProhibited => Some(false),
         PwhtRule::Unknown => None,
     }
 }
 
+/// 返回需进行 PWHT 的厚度门槛（0.0 表示任意厚度必须；None 表示未收录/可免除）。
+pub fn gb150_pwht_threshold_mm(material: &str, ctx: PwhtContext) -> Option<f64> {
+    let m = normalize_pwht_grade(material);
+    let base = m.split_once('+').map(|(b, _)| b).unwrap_or(m.as_str());
+    if ctx.stress_corrosion || (ctx.extreme_hazard && is_non_alloy_or_low_alloy_steel(base)) {
+        return Some(0.0);
+    }
+    if let Some((limit_mm, temp_limit_c)) = pwht_temp_band(base) {
+        return Some(if ctx.design_temp_c.is_some_and(|t| t < temp_limit_c) {
+            0.0
+        } else {
+            limit_mm
+        });
+    }
+    match gb150_pwht_rule(base) {
+        PwhtRule::RequiredByThickness(limit) => {
+            Some(if ctx.preheated_100c && (limit - 32.0).abs() < 1e-9 {
+                38.0
+            } else {
+                limit
+            })
+        }
+        PwhtRule::MandatoryAnyThickness => Some(0.0),
+        PwhtRule::AvoidOrProhibited | PwhtRule::Unknown => None,
+    }
+}
+
+/// 判定给定牌号在焊缝/名义壁厚 `thickness_mm` 下是否需要 PWHT；未收录牌号/缺少设计温度返回 `None`（待人工核定）。
+#[allow(dead_code)]
+pub fn gb150_pwht_required(material: &str, thickness_mm: f64) -> Option<bool> {
+    gb150_pwht_required_with_context(material, thickness_mm, PwhtContext::default())
+}
+
+/// 依据 GB/T 150.4-2024 表 4（含设计温度判定，如 09MnNiDR 低于 -45℃ 任意厚度均需 PWHT）判定是否需要 PWHT。
+#[allow(dead_code)]
+pub fn gb150_pwht_required_with_temp(
+    material: &str,
+    thickness_mm: f64,
+    design_temp_c: Option<f64>,
+) -> Option<bool> {
+    gb150_pwht_required_with_context(
+        material,
+        thickness_mm,
+        PwhtContext {
+            design_temp_c,
+            ..Default::default()
+        },
+    )
+}
+
+/// NB/T 47041-2014《塔式容器》标准释义地脚螺栓座表（12 档 M24~M90）。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct SkirtChairDimRecord {
     pub bolt_spec: &'static str,
@@ -112,12 +262,16 @@ pub struct SkirtChairDimRecord {
     pub pad_width_l1_mm: f64,
     pub pad_inner_l5_mm: f64,
     pub pad_slot_l4_mm: f64,
+    /// 垫板地脚螺栓孔直径 d2（mm，标准释义表 d2，约 d+3）
     pub bolt_hole_d2_mm: f64,
+    /// 盖板地脚螺栓孔直径 d3（mm，标准释义表 d3，字段名为历史兼容保留）
     pub washer_od_d3_mm: f64,
+    /// 基础环板地脚螺栓孔直径 d4（mm，标准释义表 d4，字段名为历史兼容保留）
     pub cap_hole_d4_mm: f64,
     pub base_ring_ref_thk_mm: f64,
 }
 
+/// 数据来源：NB/T 47041-2014 标准释义地脚螺栓座表（非正文表 11）。
 pub const SKIRT_CHAIR_DIM_STANDARDS: &[SkirtChairDimRecord] = &[
     SkirtChairDimRecord {
         bolt_spec: "M24×3",
@@ -733,6 +887,32 @@ mod tests {
         assert_eq!(gb150_pwht_required("Q245R", 36.0), Some(true));
         assert_eq!(gb150_pwht_required("20", 34.0), Some(true));
         assert_eq!(gb150_pwht_required("15CrMoR", 8.0), Some(true));
+        assert_eq!(gb150_pwht_required("08Ni3DR", 10.0), Some(true));
+        assert_eq!(gb150_pwht_required("16MnDR", 26.0), Some(true));
+        assert_eq!(gb150_pwht_required("16MnDR", 24.0), Some(false));
+        assert_eq!(gb150_pwht_required("09MnNiDR", 22.0), Some(true));
+        // 不传设计温度时不得判为可免除（低温 < -45℃ 任意厚度均需 PWHT）
+        assert_eq!(gb150_pwht_required("09MnNiDR", 18.0), None);
+        assert_eq!(gb150_pwht_required_with_temp("09MnNiDR", 18.0, Some(-20.0)), Some(false));
+        assert_eq!(gb150_pwht_required_with_temp("09MnNiDR", 18.0, Some(-45.0)), Some(false));
+        assert_eq!(gb150_pwht_required_with_temp("09MnNiDR", 14.0, Some(-50.0)), Some(true));
+        assert_eq!(gb150_pwht_required_with_temp("15MnNiNbDR", 18.0, Some(-50.0)), Some(true));
+        assert_eq!(gb150_pwht_required_with_temp("15MnNiNbDR", 18.0, Some(-20.0)), Some(false));
+        assert_eq!(gb150_pwht_required_with_temp("20MnMoD", 18.0, Some(-35.0)), Some(true));
+        assert_eq!(gb150_pwht_required_with_temp("20MnMoD", 18.0, Some(-25.0)), Some(false));
+        assert_eq!(gb150_pwht_rule("06Ni9DR"), PwhtRule::Unknown);
+        assert_eq!(gb150_pwht_required("06Ni9DR", 30.0), None);
+        assert_eq!(gb150_pwht_rule("S11306"), PwhtRule::RequiredByThickness(10.0));
+        assert_eq!(gb150_pwht_required("S11306", 8.0), Some(false));
+        assert_eq!(gb150_pwht_required("S11306", 12.0), Some(true));
+        assert_eq!(gb150_pwht_required("Q490R", 34.0), Some(true));
+        assert_eq!(gb150_pwht_required_with_context("Q490R", 34.0, PwhtContext { preheated_100c: true, ..Default::default() }), Some(false));
+        assert_eq!(gb150_pwht_required_with_context("Q345R", 10.0, PwhtContext { stress_corrosion: true, ..Default::default() }), Some(true));
+        assert_eq!(gb150_pwht_required_with_context("Q345R", 10.0, PwhtContext { extreme_hazard: true, ..Default::default() }), Some(true));
+        assert_eq!(gb150_pwht_required_with_context("S30408", 10.0, PwhtContext { extreme_hazard: true, ..Default::default() }), Some(false));
+        assert_eq!(gb150_pwht_required("Q370R", 30.0), Some(false));
+        assert_eq!(gb150_pwht_required("Q370R", 34.0), Some(true));
+        assert_eq!(gb150_pwht_required("Q420R", 34.0), Some(true));
         assert_eq!(gb150_pwht_required("S30408", 60.0), Some(false));
         assert_eq!(gb150_pwht_required("C-276", 20.0), Some(false));
         assert_eq!(gb150_pwht_required("N10276", 20.0), Some(false));

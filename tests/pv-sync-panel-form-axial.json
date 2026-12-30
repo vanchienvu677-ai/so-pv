@@ -1,0 +1,27 @@
+{
+  "entry": "pv-sync",
+  "description": "面板 /edit 编辑表单改轴向绝对坐标：折算为 left_tl 相对位置并原位重建管口",
+  "design": "base_shell_nozzle.sc",
+  "ui_event": {
+    "panel": "vessel",
+    "event": "change",
+    "path": "/edit/axial",
+    "row": null,
+    "value": {
+      "number": 1500
+    }
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "action": "inline_edit",
+        "row": "nozzle_1",
+        "column": "axial",
+        "edited": true,
+        "id": "nozzle_1",
+        "x_mm": 1500.0
+      }
+    }
+  }
+}

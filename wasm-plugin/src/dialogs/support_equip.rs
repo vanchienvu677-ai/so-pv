@@ -273,6 +273,10 @@ pub(crate) fn patch_accessory(values: &Value, doc: Option<&Document>) -> Map<Str
             | "breather_valve"
             | "flame_arrestor"
             | "elbow"
+            | "tee"
+            | "reducer"
+            | "pipe_cap"
+            | "spectacle_blind"
     );
     let uses_standoff = matches!(atype, "nameplate" | "platform" | "ladder");
     let mut dn_patch = Map::new();
@@ -287,7 +291,7 @@ pub(crate) fn patch_accessory(values: &Value, doc: Option<&Document>) -> Map<Str
         }
         dn_patch.insert(
             "hint".into(),
-            json!("NB/T 47017-2011 压力容器视镜标准规格：DN50 / DN65 / DN80 / DN100 / DN125 / DN150 / DN200"),
+            json!("NB/T 47017-2011 压力容器视镜标准规格：DN50 / DN80 / DN100 / DN125 / DN150 / DN200"),
         );
     }
     out.insert("dn".into(), Value::Object(dn_patch));
@@ -299,7 +303,7 @@ pub(crate) fn patch_accessory(values: &Value, doc: Option<&Document>) -> Map<Str
     );
     out.insert(
         "pn_bar".into(),
-        json!({ "visible": matches!(atype, "safety_valve" | "rupture_disc") }),
+        json!({ "visible": matches!(atype, "safety_valve" | "rupture_disc" | "spectacle_blind") }),
     );
     out.insert(
         "elbow_radius_kind".into(),
@@ -307,11 +311,23 @@ pub(crate) fn patch_accessory(values: &Value, doc: Option<&Document>) -> Map<Str
     );
     out.insert(
         "pipe_series".into(),
-        json!({ "visible": atype == "elbow" }),
+        json!({ "visible": matches!(atype, "elbow" | "tee" | "pipe_cap") }),
     );
     out.insert(
         "wall_thickness_mm".into(),
-        json!({ "visible": atype == "elbow" }),
+        json!({ "visible": matches!(atype, "elbow" | "tee" | "reducer" | "pipe_cap") }),
+    );
+    out.insert(
+        "small_dn".into(),
+        json!({ "visible": atype == "reducer" }),
+    );
+    out.insert(
+        "steel_designation".into(),
+        json!({ "visible": atype == "steel_beam" }),
+    );
+    out.insert(
+        "beam_length_mm".into(),
+        json!({ "visible": atype == "steel_beam" }),
     );
     out.insert(
         "platform_width_mm".into(),
@@ -435,6 +451,94 @@ pub(crate) fn patch_accessory(values: &Value, doc: Option<&Document>) -> Map<Str
                 );
             }
         }
+        "tee" => {
+            let dn = num_val(values, "dn").unwrap_or(100.0).round() as u32;
+            if let Some(t) = catalog::find_tee(dn) {
+                out.insert(
+                    "dn".into(),
+                    json!({
+                        "visible": true,
+                        "hint": format!(
+                            "{} 表8 等径三通 DN{}：A系列 Ø{:.1} · 中心至端面 C={:.0} mm",
+                            t.standard, t.dn_mm, t.od_series_i_mm, t.center_to_end_c_mm
+                        )
+                    }),
+                );
+            }
+        }
+        "reducer" => {
+            let dn = num_val(values, "dn").unwrap_or(150.0).round() as u32;
+            let sdn = num_val(values, "small_dn")
+                .unwrap_or(if dn >= 150 { 100.0 } else { 50.0 })
+                .round() as u32;
+            if let Some(r) = catalog::find_reducer(dn, sdn) {
+                out.insert(
+                    "small_dn".into(),
+                    json!({
+                        "visible": true,
+                        "hint": format!(
+                            "{} 表10 同心异径管 DN{}×DN{}：Ø{:.1}→Ø{:.1} · 长度 H={:.0} mm",
+                            r.standard, r.large_dn_mm, r.small_dn_mm, r.large_od_i_mm, r.small_od_i_mm, r.length_h_mm
+                        )
+                    }),
+                );
+            }
+        }
+        "pipe_cap" => {
+            let dn = num_val(values, "dn").unwrap_or(100.0).round() as u32;
+            if let Some(c) = catalog::find_pipe_cap(dn) {
+                out.insert(
+                    "dn".into(),
+                    json!({
+                        "visible": true,
+                        "hint": format!(
+                            "{} 表9 对焊管帽 DN{}：A系列 Ø{:.1} · 总高 E={:.0} mm",
+                            c.standard, c.dn_mm, c.od_series_i_mm, c.length_e_mm
+                        )
+                    }),
+                );
+            }
+        }
+        "spectacle_blind" => {
+            let dn = num_val(values, "dn").unwrap_or(100.0).round() as u32;
+            let pn = values.get("pn_bar").and_then(|v| v.as_u64()).unwrap_or(16) as u32;
+            if let Some(sb) = catalog::find_spectacle_blind(dn, pn) {
+                out.insert(
+                    "dn".into(),
+                    json!({
+                        "visible": true,
+                        "hint": format!(
+                            "{} 8字盲板 DN{} PN{}：外径 Ø{:.0} · 内径 Ø{:.0} · 厚 {:.0} · 中心距 A={:.0} mm · 约 {:.1} kg",
+                            sb.standard, sb.dn_mm, sb.pn_bar, sb.outer_d_mm, sb.inner_d_mm, sb.thickness_t_mm, sb.center_dist_a_mm, sb.unit_weight_kg
+                        )
+                    }),
+                );
+            }
+        }
+        "steel_beam" => {
+            let desig = str_val(values, "steel_designation").unwrap_or("[10");
+            let len = num_val(values, "beam_length_mm").unwrap_or(1000.0);
+            if let Some(s) = catalog::find_structural_steel(desig) {
+                let est_kg = s.weight_kg_per_m * len * 1e-3;
+                let cat_cn = match s.category {
+                    "CHANNEL" => "槽钢",
+                    "IBEAM" => "工字钢",
+                    "ANGLE" => "等边角钢",
+                    "HBEAM" => "H型钢",
+                    other => other,
+                };
+                out.insert(
+                    "steel_designation".into(),
+                    json!({
+                        "visible": true,
+                        "hint": format!(
+                            "{} {} {}：{:.0}×{:.0}×{:.1}×{:.1} · 米重 {:.2} kg/m · L={:.0} 约 {:.2} kg",
+                            s.standard, cat_cn, s.designation, s.height_h_mm, s.width_b_mm, s.web_thk_d_mm, s.flange_thk_t_mm, s.weight_kg_per_m, len, est_kg
+                        )
+                    }),
+                );
+            }
+        }
         _ => {}
     }
     out
@@ -464,6 +568,15 @@ pub(crate) fn patch_internal(values: &Value, doc: Option<&Document>) -> Map<Stri
     );
     out.insert("lining_material".into(), json!({ "visible": is_lining }));
     out.insert("lining_length_mm".into(), json!({ "visible": is_lining }));
+    out.insert("lining_layers".into(), json!({ "visible": is_lining }));
+    out.insert(
+        "base_layer_thickness_mm".into(),
+        json!({ "visible": is_lining }),
+    );
+    out.insert("corner_fillet_r_mm".into(), json!({ "visible": is_lining }));
+    out.insert("nozzle_fillet_r_mm".into(), json!({ "visible": is_lining }));
+    out.insert("cover_heads".into(), json!({ "visible": is_lining }));
+    out.insert("cover_nozzles".into(), json!({ "visible": is_lining }));
     out.insert("with_vent_hole".into(), json!({ "visible": is_lining }));
     out.insert("angle_deg".into(), json!({ "visible": needs_angle }));
     out.insert(
@@ -479,6 +592,7 @@ pub(crate) fn patch_internal(values: &Value, doc: Option<&Document>) -> Map<Stri
     if is_lining {
         let lcode = str_val(values, "lining_material").unwrap_or("PTFE_LINED");
         if let Some(ls) = crate::standards::data::materials_data::lookup_lining(lcode) {
+            let is_rubber = crate::builders::lining::is_rubber_lining(ls.code);
             let vent_note = if ls.vent_hole_allowed {
                 "允许开 Φ6 壳体通气检漏孔"
             } else {
@@ -488,9 +602,100 @@ pub(crate) fn patch_internal(values: &Value, doc: Option<&Document>) -> Map<Stri
                 "lining_material".into(),
                 json!({
                     "hint": format!(
-                        "{}（{}）：默认 δ={:.1} mm · 最高 {:.0}℃ · {}",
-                        ls.name_cn, ls.standard, ls.default_thickness_mm, ls.max_temp_c, vent_note
+                        "{}（{}）：默认 δ={:.1} mm · 最高 {:.0}℃ · {}{}",
+                        ls.name_cn,
+                        ls.standard,
+                        ls.default_thickness_mm,
+                        ls.max_temp_c,
+                        vent_note,
+                        if is_rubber {
+                            " · HG/T 20677-2013 推荐硬胶底层+软胶面层（1~2 层，总厚 3~8 mm）+全包覆+圆角≥R5"
+                        } else {
+                            ""
+                        }
                     )
+                }),
+            );
+            let cur_layers = values
+                .get("lining_layers")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(if is_rubber { 2 } else { 1 });
+            let cur_total = num_val(values, "thickness_mm").unwrap_or(ls.default_thickness_mm);
+            let default_base =
+                crate::builders::lining::default_double_layer_base_mm(cur_total, is_rubber);
+            let cur_base = num_val(values, "base_layer_thickness_mm")
+                .unwrap_or(default_base)
+                .clamp(0.5, (cur_total - 0.5).max(0.5));
+            let cur_top = (cur_total - cur_base).max(0.0);
+
+            out.insert(
+                "thickness_mm".into(),
+                json!({
+                    "visible": true,
+                    "default": ls.default_thickness_mm,
+                    "hint": if is_rubber {
+                        format!(
+                            "衬胶总厚度 δ (mm)：HG/T 20677-2013 推荐 1~2 层、总厚 3~8 mm（常用 4mm(2+2)、5mm(3+2)、6mm(3+3)）；当前按 {:.1}+{:.1} mm 分层",
+                            cur_base, cur_top
+                        )
+                    } else {
+                        format!("{} 推荐衬厚 {:.1} mm", ls.name_cn, ls.default_thickness_mm)
+                    }
+                }),
+            );
+            out.insert(
+                "lining_layers".into(),
+                json!({
+                    "visible": true,
+                    "default": if is_rubber { 2 } else { 1 },
+                    "hint": if is_rubber {
+                        "HG/T 20677-2013 推荐硬胶底层+软胶面层（1~2 层，总厚 3~8 mm，如硬胶 3 + 软胶 2 mm）；单层硬/半硬胶亦允许"
+                    } else {
+                        "单层/双层结构（塑料/砖板常用单层）"
+                    }
+                }),
+            );
+            out.insert(
+                "base_layer_thickness_mm".into(),
+                json!({
+                    "visible": cur_layers >= 2,
+                    "default": default_base,
+                    "hint": format!(
+                        "当前分层：底层 {:.1} mm + 面层 {:.1} mm = 总厚 {:.1} mm（国标压延胶板常用 2mm/3mm，5mm 默认 3+2）",
+                        cur_base, cur_top, cur_total
+                    )
+                }),
+            );
+            out.insert(
+                "corner_fillet_r_mm".into(),
+                json!({
+                    "visible": true,
+                    "default": if is_rubber { 10.0 } else { 5.0 },
+                    "hint": "HG/T 20678-2023（推荐性标准）建议衬胶钢壳内转角圆弧半径不小于 R5 mm，推荐 R10 mm（原文条款待核）"
+                }),
+            );
+            out.insert(
+                "nozzle_fillet_r_mm".into(),
+                json!({
+                    "visible": true,
+                    "default": if is_rubber { 6.0 } else { 4.0 },
+                    "hint": "HG/T 20677-2013 建议接管根部及法兰密封面翻边转角圆弧 ≥ R5 mm，推荐 R6 mm"
+                }),
+            );
+            out.insert(
+                "cover_heads".into(),
+                json!({
+                    "visible": true,
+                    "default": is_rubber,
+                    "hint": "自动连续包覆相邻左/右封头内表面（平盖/椭圆/碟形/半球）"
+                }),
+            );
+            out.insert(
+                "cover_nozzles".into(),
+                json!({
+                    "visible": true,
+                    "default": is_rubber,
+                    "hint": "自动衬覆管口/人孔内壁并翻边至法兰密封面（避让螺栓孔）及人孔盖内衬"
                 }),
             );
             if !ls.vent_hole_allowed {
@@ -585,5 +790,84 @@ pub(crate) fn patch_coil(values: &Value, doc: Option<&Document>) -> Map<String, 
             );
         }
     }
+    out
+}
+
+pub(super) fn patch_agitator(values: &Value, doc: Option<&Document>) -> Map<String, Value> {
+    let mut out = Map::new();
+    let q = AssemblyQuery::new(doc);
+    let candidates = q.parent_choices(&[
+        "elliptical_head",
+        "dished_head",
+        "spherical_head",
+        "flat_head",
+        "shell",
+    ]);
+    let selected_parent_id =
+        patch_parent_id(&mut out, values, &candidates, str_val(values, "parent_id"));
+    let parent = selected_parent_id
+        .as_deref()
+        .and_then(|pid| candidates.iter().find(|c| c.id == pid));
+
+    let power_kw = values
+        .get("motor_power_kw")
+        .and_then(Value::as_f64)
+        .unwrap_or(5.5);
+    let speed_rpm = values
+        .get("speed_rpm")
+        .and_then(Value::as_f64)
+        .unwrap_or(85.0);
+    let motor_series = str_val(values, "motor_series").unwrap_or("YE3");
+    let reducer_series = str_val(values, "reducer_series").unwrap_or("BLD");
+    let frame_type = str_val(values, "frame_type").unwrap_or("DJ");
+    let seal_type = str_val(values, "seal_type").unwrap_or("single_mech");
+    let impeller_type = str_val(values, "impeller_type").unwrap_or("paddle");
+    let di = parent.map(|c| main_di_mm(c)).filter(|&d| d > 0.0).unwrap_or(2000.0);
+
+    let sel = crate::standards::data::agitator_data::select_agitator_drive(
+        motor_series,
+        power_kw,
+        reducer_series,
+        speed_rpm,
+        frame_type,
+        seal_type,
+        impeller_type,
+        2,
+        di,
+        None,
+        2400.0,
+        None,
+        7930.0,
+    );
+
+    out.insert(
+        "motor_power_kw".into(),
+        json!({
+            "hint": format!(
+                "匹配电机 {} ({:.1}kW, {:.0}kg) + 减速机 {} ({:.0}kg)",
+                sel.motor_model, sel.motor.power_kw, sel.motor_mass_kg, sel.reducer.model, sel.reducer.mass_kg
+            ),
+        }),
+    );
+    out.insert(
+        "shaft_diam_mm".into(),
+        json!({
+            "default": sel.shaft_diam_mm,
+            "hint": format!(
+                "按 HG/T 20569 扭转刚度推荐 Ø{:.0} mm，配机架 {}（安装口 DN{:.0}）",
+                sel.shaft_diam_mm, sel.frame_model, sel.frame.mounting_dn_mm
+            ),
+        }),
+    );
+    out.insert(
+        "impeller_diam_mm".into(),
+        json!({
+            "default": sel.impeller_diam_mm,
+            "hint": format!(
+                "容器内径 DN{di:.0}，{} 推荐桨径 Ø{:.0} mm（整套预估 {:.0} kg）",
+                sel.impeller.label_cn, sel.impeller_diam_mm, sel.total_mass_kg
+            ),
+        }),
+    );
     out
 }

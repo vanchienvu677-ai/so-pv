@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M 14 14 L 38 14 C 43 14 45 18 45 23 C 45 28 43 32 38 32 L 14 32 C 9 32 7 28 7 23 C 7 18 9 14 14 14 Z" fill="none" stroke="currentColor" stroke-width="2.4" />
+  <path d="M 14 14 L 14 32 M 38 14 L 38 32" fill="none" stroke="currentColor" stroke-width="1.8" />
+  <path d="M 16 18 L 36 18" fill="none" stroke="currentColor" stroke-width="2" />
+  <path d="M 14 9 L 38 9 M 14 7 L 14 11 M 38 7 L 38 11" fill="none" stroke="currentColor" stroke-width="2" />
+  <path d="M 44 45 L 55 56" fill="none" stroke="currentColor" stroke-width="7.2" />
+  <path d="M 44 45 L 55 56" fill="none" stroke="currentColor" stroke-width="3.4" />
+  <path d="M 48.5 36 C 48.5 43.46 42.46 49.5 35 49.5 C 27.54 49.5 21.5 43.46 21.5 36 C 21.5 28.54 27.54 22.5 35 22.5 C 42.46 22.5 48.5 28.54 48.5 36 Z" fill="none" stroke="currentColor" stroke-width="2.6" />
+  <path d="M 45.2 36 C 45.2 41.63 40.63 46.2 35 46.2 C 29.37 46.2 24.8 41.63 24.8 36 C 24.8 30.37 29.37 25.8 35 25.8 C 40.63 25.8 45.2 30.37 45.2 36 Z" fill="none" stroke="currentColor" stroke-width="1.6" />
+  <path d="M 29 36 L 41 36 M 35 30 L 35 42" fill="none" stroke="currentColor" stroke-width="1.8" />
+  <path d="M 38 36 C 38 37.66 36.66 39 35 39 C 33.34 39 32 37.66 32 36 C 32 34.34 33.34 33 35 33 C 36.66 33 38 34.34 38 36 Z" fill="none" stroke="currentColor" stroke-width="1.8" />
+</svg>

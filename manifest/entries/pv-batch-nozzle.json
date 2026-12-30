@@ -1,0 +1,104 @@
+{
+  "name": "pv-batch-nozzle",
+  "effect": "edit",
+  "input_schema": {
+    "type": "object",
+    "required": [
+      "csv_text"
+    ],
+    "properties": {
+      "default_parent_id": {
+        "type": "string",
+        "title": "默认父筒节 ID",
+        "description": "留空自动绑定首个筒节"
+      },
+      "csv_text": {
+        "type": "string",
+        "title": "管口 CSV 多行文本",
+        "description": "支持中英文表头，默认列序：位号,DN,方位角,轴向位置,外伸,法兰标准,压力等级,密封面,材质"
+      },
+      "default_flange_standard": {
+        "type": "string",
+        "title": "默认法兰标准",
+        "default": "HG/T 20592-2009",
+        "oneOf": [
+          {
+            "const": "HG/T 20592-2009",
+            "title": "HG/T 20592-2009（PN）"
+          },
+          {
+            "const": "HG/T 20615-2009",
+            "title": "HG/T 20615-2009（Class）"
+          }
+        ]
+      },
+      "default_pressure_rating": {
+        "type": "string",
+        "title": "默认压力等级",
+        "enum": [
+          "PN6",
+          "PN10",
+          "PN16",
+          "PN25",
+          "PN40",
+          "PN63",
+          "PN100",
+          "PN160",
+          "Class 150",
+          "Class 300",
+          "Class 600",
+          "Class 900",
+          "Class 1500",
+          "Class 2500"
+        ],
+        "default": "PN16"
+      },
+      "default_facing": {
+        "type": "string",
+        "title": "默认密封面",
+        "enum": [
+          "RF",
+          "FF",
+          "M",
+          "FM",
+          "T",
+          "TG"
+        ],
+        "default": "RF"
+      },
+      "default_material": {
+        "type": "string",
+        "title": "默认材质",
+        "enum": [
+          "S30408",
+          "S31603",
+          "Q345R",
+          "Q245R",
+          "20",
+          "16MnDR"
+        ],
+        "default": "S30408"
+      },
+      "default_projection_mm": {
+        "type": "number",
+        "title": "默认外伸长度 (mm)",
+        "default": 200
+      },
+      "with_bolt_holes": {
+        "type": "boolean",
+        "title": "生成标准螺栓孔",
+        "default": true
+      },
+      "cut_opening": {
+        "type": "boolean",
+        "title": "切除父壳体开孔",
+        "default": false
+      }
+    },
+    "x-solidcraft-icon": "icons/pv-batch-nozzle.svg",
+    "title": "批量管口",
+    "x-solidcraft-preview": false,
+    "x-solidcraft-submit-label": "批量生成管口"
+  },
+  "job": true
+}

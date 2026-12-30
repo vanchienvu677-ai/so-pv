@@ -196,6 +196,7 @@
         "group": [
           15,
           6,
+          20,
           16,
           7,
           8
@@ -236,7 +237,7 @@
           ],
           "select": "single",
           "on_select": "pv-inspect",
-          "on_edit": null
+          "on_edit": "pv-sync"
         }
       }
     },
@@ -298,7 +299,8 @@
       "widget": {
         "group": [
           3,
-          11
+          11,
+          19
         ]
       }
     },
@@ -386,7 +388,7 @@
     },
     {
       "widget": {
-        "text": "管口清单（点击行查看详情）"
+        "text": "管口清单（点选查看详情 · 双击行载入下方编辑表单，改值后生效）"
       }
     },
     {
@@ -424,6 +426,59 @@
           "select": "single",
           "on_select": "pv-inspect",
           "on_edit": null
+        }
+      }
+    },
+    {
+      "widget": {
+        "button": {
+          "label": "编辑当前选中构件参数",
+          "entry": "pv-inspect",
+          "icon": "icons/pv-edit.svg"
+        }
+      }
+    },
+    {
+      "widget": {
+        "form": {
+          "bind": "/edit",
+          "fields": [
+            {
+              "key": "target",
+              "label": "当前编辑构件",
+              "kind": "text",
+              "choices": [],
+              "on_change": null
+            },
+            {
+              "key": "tag",
+              "label": "管口位号",
+              "kind": "text",
+              "choices": [],
+              "on_change": "pv-sync"
+            },
+            {
+              "key": "dn",
+              "label": "公称直径 DN",
+              "kind": "number",
+              "choices": [],
+              "on_change": "pv-sync"
+            },
+            {
+              "key": "angle",
+              "label": "方位角 (°)",
+              "kind": "angle",
+              "choices": [],
+              "on_change": "pv-sync"
+            },
+            {
+              "key": "axial",
+              "label": "轴向绝对坐标 (mm)",
+              "kind": "length",
+              "choices": [],
+              "on_change": "pv-sync"
+            }
+          ]
         }
       }
     }

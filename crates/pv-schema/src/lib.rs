@@ -21,7 +21,7 @@ fn default_assembly_id() -> String {
     "ap_1".into()
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Document {
     #[serde(default = "default_schema_version")]
     pub schema_version: u32,
@@ -88,7 +88,7 @@ impl Document {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct TechSpec {
     #[serde(default)]
     pub vessel_tag: String,
@@ -143,7 +143,7 @@ impl Default for TechSpec {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Chamber {
     pub id: String,
     #[serde(default)]
@@ -186,7 +186,7 @@ pub struct Chamber {
     pub extra: Map<String, Value>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AngleConvention {
     #[serde(default = "one")]
     pub version: u32,
@@ -221,7 +221,7 @@ impl Default for AngleConvention {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct AxisRule {
     #[serde(default)]
     pub view_along_axis: String,
@@ -231,7 +231,7 @@ pub struct AxisRule {
     pub rotation: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Assembly {
     #[serde(default = "default_assembly_id")]
     pub id: String,
@@ -279,7 +279,7 @@ impl Default for Assembly {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct MainComponent {
     pub id: String,
     #[serde(rename = "type", alias = "kind")]
@@ -292,7 +292,7 @@ pub struct MainComponent {
     pub extra: Map<String, Value>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Attachment {
     pub id: String,
     #[serde(rename = "type", alias = "kind")]
@@ -308,7 +308,7 @@ pub struct Attachment {
     pub extra: Map<String, Value>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Weld {
     pub id: String,
     /// girth / longitudinal / nozzle

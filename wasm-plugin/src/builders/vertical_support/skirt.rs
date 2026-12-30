@@ -37,7 +37,7 @@ pub(super) fn build_skirt(
     let chair = crate::standards::data::process_rules_data::find_skirt_chair_dim(default_bolt_spec);
     let br_w = input
         .base_ring_width_mm
-        .unwrap_or_else(|| chair.map(|c| c.cap_width_d_mm).unwrap_or(180.0));
+        .unwrap_or_else(|| chair.map(|c| c.cap_width_wide_d_mm).unwrap_or(180.0));
     let br_t = input
         .base_ring_thickness_mm
         .unwrap_or_else(|| chair.map(|c| c.base_ring_ref_thk_mm).unwrap_or(28.0));
@@ -124,22 +124,23 @@ pub(super) fn build_skirt(
             }),
         )?;
 
-        // 地脚螺栓座盖板与竖筋（按 NB/T 47041-2014 查表高度 A，避免与参数表不一致）
+        // 地脚螺栓座盖板与竖筋（按 NB/T 47041-2014 标准释义地脚螺栓座表取盖板厚 DETC 与高度 A）
         let chair_h = chair
             .map(|c| c.height_a_mm)
             .unwrap_or(220.0)
             .max(br_t + 60.0);
+        let cap_t = chair.map(|c| c.cap_thickness_mm).unwrap_or(18.0);
         let cap_x = if dir == "+X" {
             x0 + sk_len - chair_h
         } else {
-            x0 + chair_h - 18.0
+            x0 + chair_h - cap_t
         };
         let cap_body = format!("{bname}_cap");
         cmd(
             "solid.cylinder",
             json!({
                 "radius": r_br_out,
-                "height": 18.0,
+                "height": cap_t,
                 "base": [cap_x, 0.0, 0.0],
                 "axis": [1.0, 0.0, 0.0],
                 "operation": "new",
@@ -150,7 +151,7 @@ pub(super) fn build_skirt(
             "solid.cylinder",
             json!({
                 "radius": r_out - 2.0,
-                "height": 38.0,
+                "height": cap_t + 20.0,
                 "base": [cap_x - 10.0, 0.0, 0.0],
                 "axis": [1.0, 0.0, 0.0],
                 "operation": "cut",
@@ -167,33 +168,96 @@ pub(super) fn build_skirt(
             }),
         )?;
 
-        // 环向均布地脚螺栓孔 + 筋板
+        // 环向均布地脚螺栓孔 + 垫板 + 筋板
         let r_bolt = r_out + br_w * 0.38;
         let rib_x0 = if dir == "+X" {
             x0 + sk_len - chair_h
         } else {
             x0 + br_t - 1.0
         };
-        // 地脚螺栓孔：1 次环形切除 + 1 次圆周阵列，替代逐孔切除
-        let bolt_hole_r = chair.map(|c| c.bolt_hole_d2_mm * 0.5).unwrap_or(20.0);
+        let ang0 = 180.0 / n_bolts as f64;
+        // NB/T 47041-2014 标准释义地脚螺栓座表：d4 基础环孔、d3 盖板孔、d2 垫板孔
+        let base_hole_r = chair.map(|c| c.cap_hole_d4_mm * 0.5).unwrap_or(25.0);
+        let cap_hole_r = chair.map(|c| c.washer_od_d3_mm * 0.5).unwrap_or(20.0);
+        let pad_hole_r = chair.map(|c| c.bolt_hole_d2_mm * 0.5).unwrap_or(13.5);
         cut_bolt_circle_pattern(
             &bname,
-            &format!("SkirtBolt_{comp_id}"),
-            [rib_x0 - 20.0, 0.0, 0.0],
+            &format!("SkirtBaseBolt_{comp_id}"),
+            [br_x - 1.0, 0.0, 0.0],
             [1.0, 0.0, 0.0],
             [0.0, 1.0, 0.0],
             [0.0, 0.0, 1.0],
             r_bolt,
-            bolt_hole_r,
+            base_hole_r,
             0.0,
-            chair_h + 40.0,
+            br_t + 2.0,
+            n_bolts,
+            true,
+        )?;
+        cut_bolt_circle_pattern(
+            &bname,
+            &format!("SkirtCapBolt_{comp_id}"),
+            [cap_x - 1.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            r_bolt,
+            cap_hole_r,
+            0.0,
+            cap_t + 2.0,
             n_bolts,
             true,
         )?;
 
+        // 盖板顶部垫板（图 21：宽 l5、长 l4、厚 δ，孔 d2），吊装就位后与盖板焊牢
+        if let Some(c) = chair {
+            let pad_t = c.pad_thickness_mm;
+            let pad_w = c.pad_inner_l5_mm.max(20.0);
+            let pad_len = c.pad_slot_l4_mm.max(20.0);
+            let pad_x = if dir == "+X" { cap_x - pad_t } else { cap_x + cap_t };
+            let r_pad_in = (r_bolt - pad_len * 0.5).max(r_out + 2.0);
+            let r_pad_out = (r_bolt + pad_len * 0.5).min(r_br_out - 1.0);
+            let pad_feat = radial_box_yz_feature(
+                &format!("Sk_SkirtPad_{comp_id}_0"),
+                r_pad_in,
+                r_pad_out,
+                -pad_w * 0.5,
+                pad_w * 0.5,
+                ang0,
+                pad_x,
+                pad_t,
+                "join",
+                &bname,
+            )?;
+            if n_bolts > 1 {
+                cmd(
+                    "solid.pattern.circular",
+                    json!({
+                        "features": [pad_feat],
+                        "axis": { "origin": [0.0, 0.0, 0.0], "dir": [1.0, 0.0, 0.0] },
+                        "count": n_bolts,
+                        "angle": "360 deg",
+                    }),
+                )?;
+            }
+            cut_bolt_circle_pattern(
+                &bname,
+                &format!("SkirtPadBolt_{comp_id}"),
+                [pad_x - 1.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 1.0],
+                r_bolt,
+                pad_hole_r,
+                0.0,
+                pad_t + 2.0,
+                n_bolts,
+                true,
+            )?;
+        }
+
         // 螺栓座左右双竖筋（±l3/2，对称夹持每个地脚螺栓孔，NB/T 47041-2014）：
         // 先建 1 组左右双筋，再绕筒体轴线圆周阵列成 n_bolts 组（仅 7 次调用）
-        let ang0 = 180.0 / n_bolts as f64;
         let half_span = chair.map(|c| c.rib_clear_span_l3_mm * 0.5).unwrap_or(35.0);
         let rib_t = chair.map(|c| c.rib_thickness_mm).unwrap_or(12.0);
         let r_rib_in = (arc_chord_r(r_out, half_span + rib_t) - 3.0).max(r_out - sk_thk + 1.0);
@@ -301,6 +365,13 @@ pub(super) fn build_skirt(
     if let Some(ch) = chair {
         params.insert("anchor_bolt_spec".into(), json!(ch.bolt_spec));
         params.insert("chair_height_mm".into(), json!(ch.height_a_mm));
+        params.insert("cap_thickness_mm".into(), json!(ch.cap_thickness_mm));
+        params.insert("pad_thickness_mm".into(), json!(ch.pad_thickness_mm));
+        params.insert("pad_width_mm".into(), json!(ch.pad_inner_l5_mm));
+        params.insert("pad_length_mm".into(), json!(ch.pad_slot_l4_mm));
+        params.insert("bolt_hole_d2_mm".into(), json!(ch.bolt_hole_d2_mm));
+        params.insert("bolt_hole_d3_mm".into(), json!(ch.washer_od_d3_mm));
+        params.insert("bolt_hole_d4_mm".into(), json!(ch.cap_hole_d4_mm));
     }
     params.insert("direction".into(), json!(dir));
     params.insert("with_access_hole".into(), json!(with_hole));

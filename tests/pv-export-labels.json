@@ -1,0 +1,18 @@
+{
+  "entry": "pv-export",
+  "description": "生成零件标签（CSV、Markdown 与 A4 可打印 HTML）",
+  "design": "base_shell.sc",
+  "params": {
+    "kind": "labels",
+    "include_fasteners": false
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "kind": "labels",
+        "label_count": 1
+      }
+    }
+  }
+}

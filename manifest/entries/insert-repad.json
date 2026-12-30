@@ -1,0 +1,81 @@
+{
+  "name": "insert-repad",
+  "effect": "edit",
+  "input_schema": {
+    "type": "object",
+    "required": [
+      "parent_id"
+    ],
+    "properties": {
+      "target_body": {
+        "$ref": "#/$defs/target_body"
+      },
+      "parent_id": {
+        "type": "string",
+        "title": "父筒节 ID",
+        "description": "只能挂在筒节上；封头接管补强随后续增量",
+        "x-solidcraft-choices": "hook"
+      },
+      "nozzle_tag": {
+        "type": "string",
+        "title": "关联管口位号",
+        "description": "填写后方位角与轴向位置按该管口取值，并切出管孔",
+        "x-solidcraft-choices": "hook"
+      },
+      "repad_od_mm": {
+        "type": "number",
+        "title": "补强圈外径 D (mm)",
+        "description": "留空按 NB/T 11025-2022 表 A.1 标准外径 D2 取值"
+      },
+      "pad_width_mm": {
+        "type": "number",
+        "title": "补强圈轴向长度 (mm)",
+        "description": "留空取外径；须落在父筒节轴向范围内"
+      },
+      "thickness_mm": {
+        "type": "number",
+        "title": "补强圈厚度 δ (mm)",
+        "description": "不得大于壳体名义厚度的 1.5 倍；留空取壳体厚度"
+      },
+      "material": {
+        "$ref": "#/$defs/material_description_cr_mo_title_"
+      },
+      "angle_deg": {
+        "type": "number",
+        "title": "方位角 (°)",
+        "description": "未关联管口时使用；沿 +X 看，0° 为 +Y，顺时针"
+      },
+      "axial_pos_mm": {
+        "type": "number",
+        "title": "轴向位置 (mm)",
+        "description": "未关联管口时使用；留空取筒节中点"
+      },
+      "axial_ref": {
+        "$ref": "#/$defs/axial_ref"
+      },
+      "with_signal_hole": {
+        "type": "boolean",
+        "title": "设泄漏信号孔 M10",
+        "default": true
+      },
+      "fatigue_design": {
+        "type": "boolean",
+        "title": "疲劳设计",
+        "description": "为真时按 NB/T 11025-2022 §1.4 拒绝补强圈",
+        "default": false
+      },
+      "if_revision": {
+        "$ref": "#/$defs/if_revision"
+      },
+      "edit_id": {
+        "$ref": "#/$defs/edit_id"
+      }
+    },
+    "x-solidcraft-icon": "icons/insert-repad.svg",
+    "x-solidcraft-field-order": "declared",
+    "title": "补强圈",
+    "x-solidcraft-sections": "collapsible",
+    "x-solidcraft-submit-label": "生成 / 更新补强圈"
+  },
+  "dialog_hook": true
+}

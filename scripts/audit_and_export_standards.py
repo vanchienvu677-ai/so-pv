@@ -218,7 +218,8 @@ def export_handholes() -> list[list[object]]:
     rows: list[list[object]] = []
     for hm in re.finditer(r"hh!\s*\((.*?)\)", clean, re.S):
         parts = [p.strip().strip('"') for p in hm.group(1).split(",") if p.strip() != ""]
-        if len(parts) == 15:
+        if len(parts) == 15 and parts[1] != "200.0":
+            # DN200 仅为旧项目兼容行（非 HG/T 21528~21535 原表规格），不导出到核查表
             rows.append(parts)
     write_csv(
         "06_HG_T_21528-21535_手孔尺寸表.csv",
@@ -237,7 +238,7 @@ def export_gb151_matrices() -> tuple[int, list[list[object]]]:
     rows: list[list[object]] = []
 
     bm = re.search(r"GB151_BAFFLE_MIN_THICKNESS_MM[^=]*=\s*\[(.*?)\];", src, re.S)
-    dn_labels = ["<400", "400~700", ">700~900", ">900~1500", ">1500~2000", ">2000~2600"]
+    dn_labels = ["<400", "400~700", ">700~900", ">900~1500", ">1500~2000", ">2000~2600", ">2600~3200", ">3200~4000", ">4000~5000", ">5000~6000"]
     span_labels = ["<=300", ">300~600", ">600~900", ">900~1200", ">1200~1500", ">1500"]
     if bm:
         mat = re.findall(r"\[([^\[\]]+)\]", bm.group(1))
@@ -248,7 +249,7 @@ def export_gb151_matrices() -> tuple[int, list[list[object]]]:
 
     tm = re.search(r"GB151_TIE_ROD_MIN_COUNTS[^=]*=\s*\[(.*?)\];", src, re.S)
     rod_labels = ["d0=10 (管10~14)", "d0=12 (管14<d<25)", "d0=16 (管25~57)"]
-    rod_dn = ["<400", "400~<700", "700~<900", "900~<1300", "1300~<1500", "1500~<1800", "1800~<2000", "2000~<2300", "2300~<2600", "2600~<2800"]
+    rod_dn = ["<400", "400~<700", "700~<900", "900~<1300", "1300~<1500", "1500~<1800", "1800~<2000", "2000~<2300", "2300~<2600", "2600~<2800", "2800~<3000", "3000~<3200", "3200~<3400", "3400~<3600", "3600~<3800", "3800~≤4000", "4000~≤5000", "5000~≤6000"]
     if tm:
         mat = re.findall(r"\[([^\[\]]+)\]", tm.group(1))
         for r_i, line in enumerate(mat):
@@ -291,7 +292,11 @@ def export_ring_and_skirt() -> tuple[list[list[object]], list[dict[str, float | 
             if arr:
                 for tup in parse_tuples(arr.group(1)):
                     if len(tup) == 7 and fnum(tup[0]) is not None:
-                        ring_rows.append(["NB/T 47065.5-2018 刚性环", series, *tup, "", ""])
+                        ring_rows.append([
+                            "NB/T 47065.5-2018 刚性环", series, tup[0], tup[1], "",
+                            tup[2], tup[3], "", tup[4], tup[5], "", "", "", "", "",
+                            tup[6], "", "",
+                        ])
 
     pr_src = (STD_DIR / "data" / "process_rules_data.rs").read_text(encoding="utf-8")
     sm = re.search(r"SKIRT_CHAIR_DIM_STANDARDS[^=]*=\s*&\[(.*?)\];", pr_src, re.S)
@@ -310,10 +315,17 @@ def export_ring_and_skirt() -> tuple[list[list[object]], list[dict[str, float | 
                 rec.get("bolt_spec", ""),
                 "",
                 rec.get("cap_width_d_mm", ""),
+                rec.get("cap_width_wide_d_mm", ""),
                 rec.get("height_a_mm", ""),
                 rec.get("rib_thickness_mm", ""),
+                rec.get("cap_thickness_mm", ""),
                 "",
                 rec.get("bolt_hole_d2_mm", ""),
+                rec.get("pad_thickness_mm", ""),
+                rec.get("pad_inner_l5_mm", ""),
+                rec.get("pad_slot_l4_mm", ""),
+                rec.get("washer_od_d3_mm", ""),
+                rec.get("cap_hole_d4_mm", ""),
                 "",
                 rec.get("rib_clear_span_l3_mm", ""),
                 rec.get("base_ring_ref_thk_mm", ""),
@@ -322,8 +334,9 @@ def export_ring_and_skirt() -> tuple[list[list[object]], list[dict[str, float | 
     write_csv(
         "08_NB_T_47065.5_刚性环与裙座螺栓座表.csv",
         [
-            "标准/类别", "型式/螺栓规格", "DN(mm)", "环宽/盖宽D(mm)",
-            "高度H/A(mm)", "环厚/筋厚(mm)", "支耳数", "螺栓M/孔径d2(mm)",
+            "标准/类别", "型式/螺栓规格", "DN(mm)", "环宽/盖宽D(mm)", "(D)基础环宽(mm)",
+            "高度H/A(mm)", "环厚/筋厚(mm)", "盖板厚DETC(mm)", "支耳数", "螺栓M/孔径d2(mm)",
+            "垫板厚(mm)", "垫板宽l5(mm)", "垫板长l4(mm)", "盖板孔d3(mm)", "基础环孔d4(mm)",
             "参考质量(kg)", "双筋净距l3(mm)", "底环参考厚(mm)",
         ],
         ring_rows,
@@ -394,8 +407,8 @@ def audit_all(hh_rows, v_parsed, ring_rows, skirt_recs, f47023_rows) -> None:
         if rf_d and rf_d > 0 and rf_d >= K - L + 0.1:
             issues.append(f"[管法兰] {std} {ftype} {pn} DN{dn:.0f}: 突面d({rf_d}) >= K-L({K-L:.1f})")
             fl_err += 1
-        if "Class " in pn and int(pn.split()[1]) >= 600 and (rf_h is None or rf_h < 6.3):
-            issues.append(f"[管法兰] {std} {ftype} {pn} DN{dn:.0f}: Class>=600 突面高 f1={rf_h} < 6.4")
+        if "Class " in pn and int(pn.split()[1]) >= 600 and (rf_h is None or rf_h < 6.9):
+            issues.append(f"[管法兰] {std} {ftype} {pn} DN{dn:.0f}: Class>=600 突面高 f1={rf_h} < 7.0")
             fl_err += 1
         if n < 4 or int(n) % 4 != 0:
             issues.append(f"[管法兰] {std} {ftype} {pn} DN{dn:.0f}: 螺栓数非 4 的倍数 n={n}")
@@ -425,15 +438,25 @@ def audit_all(hh_rows, v_parsed, ring_rows, skirt_recs, f47023_rows) -> None:
         if Db + hole >= D:
             issues.append(f"[容器法兰] {std} {pn} DN{dn:.0f}: Db+hole({Db+hole:.1f}) >= D({D})")
             vf_err += 1
-        if n < 4 or int(n) % 4 != 0:
+        # NB/T 47023-2012 表 1 PN2.5 DN2200 原表螺栓数印 78（非 4 的倍数），按用户指示照原表执行，不作异常
+        is_47023_78 = (
+            "47023" in str(std)
+            and str(pn).replace(" ", "").upper() == "PN2.5"
+            and abs(dn - 2200.0) < 1.0
+        )
+        if n < 4 or (int(n) % 4 != 0 and not is_47023_78):
             issues.append(f"[容器法兰] {std} {pn} DN{dn:.0f}: 螺栓数非 4 的倍数 n={n}")
             vf_err += 1
         if thk <= 0:
             issues.append(f"[容器法兰] {std} {pn} DN{dn:.0f}: 法兰厚 δ={thk} <= 0")
             vf_err += 1
     for pn, dn, D, D1, D2, D3, D4, thk, H, h, d_hole, n in f47023_rows:
-        if abs((D3 - D4) - 3.0) > 1e-6:
-            issues.append(f"[容器法兰47023] PN{pn:g} DN{dn:.0f}: D3-D4={D3-D4:g} != 3.0")
+        # NB/T 47023-2012 表 1：D3-D4 常规为 3 mm；PN1.0 DN1900 原表 D3=1978、D4=1973（差 5 mm）
+        expected_gap = 5.0 if (abs(pn - 1.0) < 1e-6 and abs(dn - 1900.0) < 1e-6) else 3.0
+        if abs((D3 - D4) - expected_gap) > 1e-6:
+            issues.append(
+                f"[容器法兰47023] PN{pn:g} DN{dn:.0f}: D3-D4={D3-D4:g} != {expected_gap:g}"
+            )
             vf_err += 1
     print(f"[2] 容器法兰 CSV (实核 {vf_checked}/{len(vf_rows)} 行): 异常 {vf_err} 条")
 
@@ -566,6 +589,187 @@ def audit_all(hh_rows, v_parsed, ring_rows, skirt_recs, f47023_rows) -> None:
         print(f"  ... 其余 {len(issues) - 30} 条略")
 
 
+def export_structural_steel() -> list[dict[str, object]]:
+    """从 structural_steel_data.rs 导出全部热轧型钢至 10_GB_T_706_11263_常用型钢截面与米重表.csv。"""
+    src = (STD_DIR / "data" / "structural_steel_data.rs").read_text(encoding="utf-8")
+    rows: list[list[object]] = []
+    recs: list[dict[str, object]] = []
+    pat = re.compile(
+        r'StructuralSteelSpec\s*\{\s*category:\s*"([^"]+)",\s*designation:\s*"([^"]+)",\s*standard:\s*"([^"]+)",\s*'
+        r'height_h_mm:\s*([\d.]+),\s*width_b_mm:\s*([\d.]+),\s*web_thk_d_mm:\s*([\d.]+),\s*flange_thk_t_mm:\s*([\d.]+),\s*'
+        r'area_cm2:\s*([\d.]+),\s*weight_kg_per_m:\s*([\d.]+)\s*,?\s*\}'
+    )
+    for m in pat.finditer(src):
+        cat, desig, std = m.group(1), m.group(2), m.group(3)
+        h, b, d, t, area, wt = map(float, m.groups()[3:])
+        recs.append({"cat": cat, "desig": desig, "std": std, "h": h, "b": b, "d": d, "t": t, "area": area, "wt": wt})
+        rows.append([cat, desig, std, h, b, d, t, area, wt])
+    write_csv(
+        "10_GB_T_706_11263_常用型钢截面与米重表.csv",
+        ["类别", "型号", "执行标准", "截面高h(mm)", "腿宽/翼缘宽b(mm)", "腰厚/腹板厚d(mm)", "翼缘厚t(mm)", "截面积A(cm²)", "理论米重(kg/m)"],
+        rows,
+    )
+    return recs
+
+
+def export_head_repad_sight_glass() -> tuple[list[list[object]], list[dict[str, object]]]:
+    """导出 GB/T 25198 封头、NB/T 11025 补强圈、NB/T 47017/HG/T 21619 视镜汇总核查表（11）。"""
+    hr_src = (STD_DIR / "head_repad.rs").read_text(encoding="utf-8")
+    acc_src = (STD_DIR / "accessory.rs").read_text(encoding="utf-8")
+    rows: list[list[object]] = []
+    sg_recs: list[dict[str, object]] = []
+
+    m_dns = re.search(r"HEAD_STANDARD_DNS_MM[^=]*=\s*&\[(.*?)\];", hr_src, re.S)
+    if m_dns:
+        for dn_s in re.findall(r"[\d.]+", m_dns.group(1)):
+            dn = float(dn_s)
+            hi = dn * 0.25
+            h2 = 25.0 if dn <= 2000.0 else 40.0
+            r = dn * 0.5
+            area = round((math.pi * r * r * 1.380172998 + math.pi * dn * h2) * 1e-6, 3)
+            vol = round(((2.0 / 3.0) * math.pi * r * r * hi + math.pi * r * r * h2) * 1e-9, 4)
+            rows.append(["封头(EHA)", "GB/T 25198-2023", f"DN{dn:.0f}", "-", f"hi={hi:g}, h2={h2:g}", f"内面积={area}m²", f"内水容积={vol}m³", ""])
+
+    m_rp = re.search(r"REPAD_NBT11025_TABLE[^=]*=\s*&\[(.*?)\];", hr_src, re.S)
+    if m_rp:
+        for tup in parse_tuples(m_rp.group(1)):
+            if len(tup) == 3:
+                dn, pod, d2 = map(float, tup)
+                d1 = math.floor(pod + 4.0)
+                rows.append(["补强圈", "NB/T 11025-2022", f"DN{dn:.0f}", "-", f"管OD={pod:g}, D1={d1:g}, D2={d2:g}", "信号孔 M10", "", ""])
+
+    sg_pat = re.compile(
+        r'SightGlassSpec\s*\{\s*standard:\s*"([^"]+)",\s*dn_mm:\s*([\d.]+),\s*rating:\s*"([^"]+)",\s*'
+        r'od_mm:\s*([\d.]+),\s*bolt_circle_mm:\s*([\d.]+),\s*pipe_od_mm:\s*([\d.]+),\s*total_height_mm:\s*([\d.]+),\s*'
+        r'glass_dia_mm:\s*([\d.]+),\s*glass_thk_mm:\s*([\d.]+),\s*bolt_spec:\s*"([^"]+)",\s*bolt_hole_mm:\s*([\d.]+),\s*'
+        r'bolt_count:\s*(\d+),\s*unit_weight_kg:\s*([\d.]+)\s*,?\s*\}'
+    )
+    for m in sg_pat.finditer(acc_src):
+        std, dn, rat, od, K, pod, H, gd, gt, bspec, bhole, bn, wt = (
+            m.group(1), float(m.group(2)), m.group(3), float(m.group(4)), float(m.group(5)),
+            float(m.group(6)), float(m.group(7)), float(m.group(8)), float(m.group(9)),
+            m.group(10), float(m.group(11)), int(m.group(12)), float(m.group(13)),
+        )
+        sg_recs.append({"std": std, "dn": dn, "rat": rat, "D": od, "K": K, "L": bhole, "gd": gd, "n": bn, "wt": wt})
+        rows.append([
+            "视镜", std, f"DN{dn:.0f}", rat,
+            f"D={od:g}, K={K:g}, G={pod:g}, X={H:g}",
+            f"玻璃Φ{gd:g}×{gt:g}",
+            f"{bn}×{bspec}(孔Φ{bhole:g})",
+            f"{wt:g} kg",
+        ])
+
+    write_csv(
+        "11_GB_T_25198_NBT11025_47017_封头补强圈视镜表.csv",
+        ["类别", "标准号", "公称直径DN", "压力等级", "主要几何尺寸(mm)", "核心特征/玻璃/内面积", "螺栓/容积", "参考质量"],
+        rows,
+    )
+    return rows, sg_recs
+
+
+def export_fittings_blinds_and_gaskets() -> tuple[list[dict[str, object]], list[dict[str, object]], list[dict[str, object]], list[dict[str, object]], list[dict[str, object]]]:
+    """导出 GB/T 12459 三通/异径管/管帽 + HG/T 21547 8字盲板（表12）与 HG/T 20606/20610 管法兰垫片（表13）。"""
+    src = (STD_DIR / "data" / "pipe_fittings_ext_data.rs").read_text(encoding="utf-8")
+
+    tees, reducers, caps, blinds, gaskets = [], [], [], [], []
+    rows_12: list[list[object]] = []
+    rows_13: list[list[object]] = []
+
+    for m in re.finditer(
+        r'TeeSpec\s*\{\s*standard:\s*"([^"]+)",\s*dn_mm:\s*(\d+),\s*od_series_i_mm:\s*([\d.]+),\s*od_series_ii_mm:\s*([\d.]+),\s*center_to_end_c_mm:\s*([\d.]+),\s*branch_to_end_m_mm:\s*([\d.]+)\s*,?\s*\}',
+        src,
+    ):
+        std, dn, od1, od2, c, bm = m.group(1), int(m.group(2)), float(m.group(3)), float(m.group(4)), float(m.group(5)), float(m.group(6))
+        tees.append({"standard": std, "dn_mm": dn, "od_series_i_mm": od1, "od_series_ii_mm": od2, "center_to_end_c_mm": c, "branch_to_end_m_mm": bm})
+        od2_str = f"{od2:g}" if od2 > 0 else "—"
+        cm_str = f"中心至端面 C={c:g}" if abs(bm - c) < 1e-6 else f"主管 C={c:g}, 支管 M={bm:g}"
+        rows_12.append(["等径三通", std, f"DN{dn}", "-", f"OD_I={od1:g}, OD_II={od2_str}", cm_str, ""])
+
+    for m in re.finditer(
+        r'ReducerSpec\s*\{\s*standard:\s*"([^"]+)",\s*large_dn_mm:\s*(\d+),\s*small_dn_mm:\s*(\d+),\s*large_od_i_mm:\s*([\d.]+),\s*small_od_i_mm:\s*([\d.]+),\s*length_h_mm:\s*([\d.]+)\s*,?\s*\}',
+        src,
+    ):
+        std, ldn, sdn, lod, sod, h = m.group(1), int(m.group(2)), int(m.group(3)), float(m.group(4)), float(m.group(5)), float(m.group(6))
+        reducers.append({"standard": std, "large_dn_mm": ldn, "small_dn_mm": sdn, "large_od_i_mm": lod, "small_od_i_mm": sod, "length_h_mm": h})
+        rows_12.append(["异径管(大小头)", std, f"DN{ldn}×DN{sdn}", "-", f"大端OD={lod:g}, 小端OD={sod:g}", f"结构长度 H={h:g}", ""])
+
+    for m in re.finditer(
+        r'PipeCapSpec\s*\{\s*standard:\s*"([^"]+)",\s*dn_mm:\s*(\d+),\s*od_series_i_mm:\s*([\d.]+),\s*od_series_ii_mm:\s*([\d.]+),\s*length_e_mm:\s*([\d.]+),\s*limit_thickness_mm:\s*([\d.]+),\s*thick_length_e1_mm:\s*([\d.]+)\s*,?\s*\}',
+        src,
+    ):
+        std, dn, od1, od2, e, lim_t, e1 = m.group(1), int(m.group(2)), float(m.group(3)), float(m.group(4)), float(m.group(5)), float(m.group(6)), float(m.group(7))
+        caps.append({"standard": std, "dn_mm": dn, "od_series_i_mm": od1, "od_series_ii_mm": od2, "length_e_mm": e, "limit_thickness_mm": lim_t, "thick_length_e1_mm": e1})
+        od2_str = f"{od2:g}" if od2 > 0 else "—"
+        e_str = f"总长 E={e:g} (壁厚>{lim_t:g}时 E1={e1:g})" if lim_t > 0 else f"总长 E={e:g}"
+        rows_12.append(["对焊管帽", std, f"DN{dn}", "-", f"OD_I={od1:g}, OD_II={od2_str}", e_str, ""])
+
+    for m in re.finditer(
+        r'SpectacleBlindSpec\s*\{\s*standard:\s*"([^"]+)",\s*pn_bar:\s*(\d+),\s*dn_mm:\s*(\d+),\s*inner_d_mm:\s*([\d.]+),\s*outer_d_mm:\s*([\d.]+),\s*center_dist_a_mm:\s*([\d.]+),\s*thickness_t_mm:\s*([\d.]+),\s*web_width_mm:\s*([\d.]+),\s*unit_weight_kg:\s*([\d.]+)\s*,?\s*\}',
+        src,
+    ):
+        std, pn, dn = m.group(1), int(m.group(2)), int(m.group(3))
+        id_, od, a, t, w, wt = map(float, m.groups()[3:])
+        blinds.append({
+            "standard": std, "pn_bar": pn, "dn_mm": dn,
+            "inner_d_mm": id_, "outer_d_mm": od, "center_dist_a_mm": a,
+            "thickness_t_mm": t, "web_width_mm": w, "unit_weight_kg": wt,
+        })
+        rows_12.append(["8字盲板(RF)", std, f"DN{dn}", f"PN{pn}", f"内径B={id_:g}, 外径D={od:g}, 中心距A={a:g}", f"厚t={t:g}, 连板宽W={w:g}", f"{wt:g} kg"])
+
+    for m in re.finditer(
+        r'PipeFlangeGasketSpec\s*\{\s*standard:\s*"([^"]+)",\s*gasket_kind:\s*"([^"]+)",\s*pn_bar:\s*(\d+),\s*dn_mm:\s*(\d+),\s*inner_d1_mm:\s*([\d.]+),\s*sealing_d2_mm:\s*([\d.]+),\s*sealing_d3_mm:\s*([\d.]+),\s*outer_d4_mm:\s*([\d.]+),\s*thickness_mm:\s*([\d.]+)\s*,?\s*\}',
+        src,
+    ):
+        std, gk, pn, dn = m.group(1), m.group(2), int(m.group(3)), int(m.group(4))
+        d1, d2, d3, d4, thk = map(float, m.groups()[4:])
+        gaskets.append({
+            "standard": std, "gasket_kind": gk, "pn_bar": pn, "dn_mm": dn,
+            "inner_d1_mm": d1, "sealing_d2_mm": d2, "sealing_d3_mm": d3,
+            "outer_d4_mm": d4, "thickness_mm": thk,
+        })
+        rows_13.append([gk, std, f"PN{pn}", dn, d1, d2, d3, d4, thk])
+
+    write_csv(
+        "12_GB_T_12459_HGT21547_管件与8字盲板表.csv",
+        ["类别", "标准号", "公称规格DN", "压力等级", "主直径/外径(mm)", "结构长度/厚度(mm)", "参考质量"],
+        rows_12,
+    )
+    write_csv(
+        "13_HGT20606_20610_管法兰平垫与缠绕垫表.csv",
+        ["垫片型式", "标准号", "压力等级", "DN(mm)", "内径d1(mm)", "密封内径d2(mm)", "密封外径d3(mm)", "外径d4(mm)", "名义厚(mm)"],
+        rows_13,
+    )
+    return tees, reducers, caps, blinds, gaskets
+
+
+def export_master_json(steel_recs, sg_recs, tees, reducers, caps, blinds, gaskets) -> pathlib.Path:
+    """导出可供 pv-dossier 与报价表直接消费的统一标准件 JSON 主库快照。"""
+    import json
+    master = {
+        "schema_version": "so-pv-standards-master/1.0",
+        "source_repo": "so-pv",
+        "counts": {
+            "structural_steel": len(steel_recs),
+            "sight_glass": len(sg_recs),
+            "tee": len(tees),
+            "reducer": len(reducers),
+            "pipe_cap": len(caps),
+            "spectacle_blind": len(blinds),
+            "pipe_flange_gasket": len(gaskets),
+        },
+        "structural_steel": steel_recs,
+        "sight_glass": sg_recs,
+        "tee": tees,
+        "reducer": reducers,
+        "pipe_cap": caps,
+        "spectacle_blind": blinds,
+        "pipe_flange_gasket": gaskets,
+    }
+    out_path = OUT_DIR / "so_pv_standards_master.json"
+    out_path.write_text(json.dumps(master, ensure_ascii=False, indent=2), encoding="utf-8")
+    return out_path
+
+
 def main() -> None:
     fl_cnt = export_pipe_flanges()
     vf_cnt, f47023_rows = export_vessel_flanges()
@@ -573,11 +777,70 @@ def main() -> None:
     gb_cnt, _ = export_gb151_matrices()
     ring_rows, skirt_recs = export_ring_and_skirt()
     v_parsed = export_vertical_supports()
+    steel_recs = export_structural_steel()
+    hrs_rows, sg_recs = export_head_repad_sight_glass()
+    tees, reducers, caps, blinds, gaskets = export_fittings_blinds_and_gaskets()
+    master_path = export_master_json(steel_recs, sg_recs, tees, reducers, caps, blinds, gaskets)
+    fit_cnt = len(tees) + len(reducers) + len(caps) + len(blinds)
     print(
         f"已导出核查表：01 管法兰 {fl_cnt} 行，04 容器法兰 {vf_cnt} 行，06 手孔 {len(hh)} 行，"
-        f"07 GB/T 151 矩阵 {gb_cnt} 行，08 刚性环与裙座 {len(ring_rows)} 行，09 立式支座 {sum(len(v) for v in v_parsed.values())} 行\n"
+        f"07 GB/T 151 矩阵 {gb_cnt} 行，08 刚性环与裙座 {len(ring_rows)} 行，09 立式支座 {sum(len(v) for v in v_parsed.values())} 行，"
+        f"10 常用型钢 {len(steel_recs)} 行，11 封头/补强圈/视镜 {len(hrs_rows)} 行，"
+        f"12 管件与8字盲板 {fit_cnt} 行，13 管法兰垫片 {len(gaskets)} 行；主库快照 {master_path.name}\n"
     )
     audit_all(hh, v_parsed, ring_rows, skirt_recs, f47023_rows)
+
+    st_err = 0
+    for r in steel_recs:
+        calc = r["area"] * 0.785
+        if abs(r["wt"] - calc) / calc >= 0.015:
+            print(f"  ! [型钢] {r['desig']}: 米重 {r['wt']} 与截面积换算 {calc:.2f} 偏差超 1.5%")
+            st_err += 1
+    sg_err = 0
+    for r in sg_recs:
+        if r["K"] + r["L"] >= r["D"] or r["gd"] >= r["K"]:
+            print(f"  ! [视镜] {r['std']} {r['rat']} DN{r['dn']:.0f}: 几何越界 D={r['D']} K={r['K']} L={r['L']} gd={r['gd']}")
+            sg_err += 1
+
+    # 交叉校验 8字盲板与管法兰垫片外径 < HG/T 20592-2009 对应 PN×DN 螺栓孔内切圆 (K - L)
+    fl_lookup: dict[tuple[str, int], tuple[float, float]] = {}
+    for r in read_csv_dicts("01_HG_T_20592_20615_20623_管法兰尺寸表.csv"):
+        if r["标准号"] == "HG/T 20592-2009" and r["法兰类型"] == "WN":
+            dn_i = int(float(r["DN(mm)"]))
+            fl_lookup[(r["压力等级"], dn_i)] = (float(r["螺栓圆K(mm)"]), float(r["孔径L(mm)"]))
+
+    fit_err = 0
+    for r in reducers:
+        if not (r["large_dn_mm"] > r["small_dn_mm"] and r["large_od_i_mm"] > r["small_od_i_mm"] and r["length_h_mm"] > 0):
+            print(f"  ! [异径管] DN{r['large_dn_mm']}x{r['small_dn_mm']}: 尺寸倒挂")
+            fit_err += 1
+    for b in blinds:
+        key = (f"PN{b['pn_bar']}", b["dn_mm"])
+        if key in fl_lookup:
+            K, L = fl_lookup[key]
+            if b["outer_d_mm"] >= K - L + 0.5:
+                print(f"  ! [8字盲板] PN{b['pn_bar']} DN{b['dn_mm']}: 外径D={b['outer_d_mm']} >= 法兰螺栓内切圆K-L={K-L:.1f}")
+                fit_err += 1
+        if not (b["inner_d_mm"] < b["outer_d_mm"] < b["center_dist_a_mm"]):
+            print(f"  ! [8字盲板] PN{b['pn_bar']} DN{b['dn_mm']}: B/D/A 几何越界")
+            fit_err += 1
+
+    gk_err = 0
+    for g in gaskets:
+        if not (g["inner_d1_mm"] <= g["sealing_d2_mm"] < g["sealing_d3_mm"] <= g["outer_d4_mm"]):
+            print(f"  ! [管法兰垫片] {g['standard']} PN{g['pn_bar']} DN{g['dn_mm']}: d1/d2/d3/d4 越界")
+            gk_err += 1
+        key = (f"PN{g['pn_bar']}", g["dn_mm"])
+        if key in fl_lookup:
+            K, L = fl_lookup[key]
+            if g["outer_d4_mm"] >= K - L + 1.0:
+                print(f"  ! [管法兰垫片] {g['standard']} PN{g['pn_bar']} DN{g['dn_mm']}: 外径d4={g['outer_d4_mm']} >= K-L={K-L:.1f} 碰螺栓")
+                gk_err += 1
+
+    print(f"[7] 常用型钢 CSV (实核 {len(steel_recs)} 行): 物理米重异常 {st_err} 条")
+    print(f"[8] 视镜 CSV (实核 {len(sg_recs)} 行): 几何越界异常 {sg_err} 条")
+    print(f"[9] 管件与8字盲板 CSV (实核 {fit_cnt} 行): 几何/螺栓干涉异常 {fit_err} 条")
+    print(f"[10] 管法兰垫片 CSV (实核 {len(gaskets)} 行): 几何/螺栓干涉异常 {gk_err} 条")
 
 
 if __name__ == "__main__":

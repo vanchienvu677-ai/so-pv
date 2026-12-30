@@ -1,0 +1,58 @@
+{
+  "name": "insert-dished-head",
+  "effect": "edit",
+  "input_schema": {
+    "type": "object",
+    "required": [
+      "diameter_mm",
+      "nominal_thickness_mm"
+    ],
+    "properties": {
+      "diameter_basis": {
+        "$ref": "#/$defs/diameter_basis"
+      },
+      "diameter_mm": {
+        "type": "number",
+        "title": "直径 (mm)",
+        "default": 2000
+      },
+      "nominal_thickness_mm": {
+        "type": "number",
+        "title": "名义壁厚 δn (mm)",
+        "default": 12
+      },
+      "crown_radius_mm": {
+        "type": "number",
+        "title": "球面内半径 Ri (mm)",
+        "description": "留空取 Di"
+      },
+      "knuckle_radius_mm": {
+        "type": "number",
+        "title": "过渡转角半径 r (mm)",
+        "description": "留空取 0.10·Di"
+      },
+      "straight_flange_mm": {
+        "type": "number",
+        "title": "直边高度 h2 (mm)"
+      },
+      "direction": {
+        "$ref": "#/$defs/direction"
+      },
+      "material": {
+        "$ref": "#/$defs/material_default_q345r"
+      },
+      "if_revision": {
+        "$ref": "#/$defs/if_revision"
+      },
+      "edit_id": {
+        "$ref": "#/$defs/edit_id"
+      }
+    },
+    "x-solidcraft-icon": "icons/insert-dished-head.svg",
+    "x-solidcraft-field-order": "declared",
+    "title": "碟形封头",
+    "x-solidcraft-sections": "collapsible",
+    "x-solidcraft-submit-label": "生成 / 更新碟形封头"
+  },
+  "dialog_hook": true
+}

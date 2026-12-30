@@ -1,0 +1,24 @@
+{
+  "name": "pv-sync",
+  "effect": "edit",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "if_revision": {
+        "$ref": "#/$defs/if_revision"
+      },
+      "apply_host_params": {
+        "type": "boolean",
+        "title": "从宿主参数表 (PV_Di/PV_L/PV_Tn) 驱动更新整机",
+        "description": "勾选后若检测到原生参数表主控尺寸已修改，将自动按新尺寸级联重建整机",
+        "default": false
+      }
+    },
+    "x-solidcraft-icon": "icons/pv-sync.svg",
+    "title": "重排串联",
+    "x-solidcraft-submit-label": "执行同步重排",
+    "x-solidcraft-sections": "collapsible",
+    "x-solidcraft-preview": false
+  },
+  "job": true
+}

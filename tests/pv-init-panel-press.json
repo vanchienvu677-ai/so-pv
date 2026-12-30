@@ -1,0 +1,21 @@
+{
+  "entry": "pv-init",
+  "description": "面板工具栏「初始化」press 事件：空设计建立 Schema v2 数据",
+  "ui_event": {
+    "panel": "vessel",
+    "event": "press",
+    "path": "pv-init",
+    "row": null,
+    "value": null
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "created": true,
+        "schema_version": 2,
+        "data_revision": 1
+      }
+    }
+  }
+}

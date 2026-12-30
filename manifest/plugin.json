@@ -1,0 +1,1465 @@
+{
+  "id": "so-pv",
+  "name": "湖阳 PV 压力容器",
+  "version": "0.9.6",
+  "min_host_version": "0.60.0",
+  "description": "压力容器国标/行标全标准件参数化建模与校核（GB/T 150-2024、NB/T 47021-2012~47065-2018、HG/T 20592-2009/20615-2009、GB 4053.1~3-2009）",
+  "updates": {
+    "github": "vanchienvu677-ai/so-pv"
+  },
+  "capabilities": [
+    "commands@0.2",
+    "design@0.1",
+    "storage@0.1",
+    "ui@0.1",
+    "forms@0.1",
+    "user-storage@0.1",
+    "dialog@0.1"
+  ],
+  "runtime": {
+    "module": "plugin.wasm",
+    "limits": {
+      "fuel": 50000000000,
+      "memory_mib": 64,
+      "deadline_ms": 30000,
+      "host_calls": 256
+    },
+    "permissions": {
+      "files": [],
+      "clock": false,
+      "net": false,
+      "command_groups": [
+        "file"
+      ]
+    },
+    "commands": [
+      "component.create",
+      "component.rename",
+      "component.delete",
+      "component.activate",
+      "component.list",
+      "document.inspect",
+      "parameters.add",
+      "parameters.change",
+      "parameters.delete",
+      "solid.cylinder",
+      "solid.cone",
+      "solid.combine",
+      "solid.extrude",
+      "solid.revolve",
+      "sketch.spline.control_point",
+      "sketch.line",
+      "sketch.create",
+      "solid.move",
+      "material.assign",
+      "storage.get",
+      "storage.set",
+      "plugin.preview",
+      "solid.coil",
+      "model.faces",
+      "inspect.measure",
+      "solid.pattern.circular",
+      "solid.box",
+      "sketch.arc.center_point",
+      "sketch.insert_dxf",
+      "selection.delete"
+    ],
+    "listeners": [
+      {
+        "entry": "pv-refresh",
+        "on": [
+          "design.changed"
+        ]
+      }
+    ],
+    "entries": [],
+    "ui": {
+      "ui_version": 1,
+      "panels": [
+        {
+          "id": "vessel",
+          "title": "压力容器",
+          "zones": [
+            "right",
+            "bottom"
+          ],
+          "layout": {
+            "file": "layouts/vessel_panel.json"
+          },
+          "default_height": 360
+        }
+      ],
+      "workspaces": [
+        {
+          "id": "vessel",
+          "name": "压力容器",
+          "icon": "ws_design",
+          "applies_to": [
+            "part",
+            "assembly",
+            "drawing"
+          ],
+          "ribbon": [
+            {
+              "name": "开始",
+              "groups": [
+                {
+                  "name": "设备与向导",
+                  "entries": [
+                    "pv-init",
+                    "pv-wizard-horizontal-tank",
+                    "pv-tech-spec",
+                    "pv-sync",
+                    "pv-delete"
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "主壳体",
+              "groups": [
+                {
+                  "name": "常用主件",
+                  "entries": [
+                    "insert-shell",
+                    "insert-head",
+                    "insert-vessel-flange"
+                  ]
+                },
+                {
+                  "name": "特种封头与锥段",
+                  "entries": [
+                    "insert-cone",
+                    "insert-dished-head",
+                    "insert-spherical-head",
+                    "insert-flat-head"
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "支座与管口",
+              "groups": [
+                {
+                  "name": "支座",
+                  "entries": [
+                    "insert-support",
+                    "insert-vertical-support"
+                  ]
+                },
+                {
+                  "name": "管口与人孔",
+                  "entries": [
+                    "insert-nozzle",
+                    "insert-manhole",
+                    "pv-batch-nozzle"
+                  ]
+                },
+                {
+                  "name": "补强与加强",
+                  "entries": [
+                    "insert-repad",
+                    "insert-stiffener"
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "内件与附件",
+              "groups": [
+                {
+                  "name": "换热与内件",
+                  "entries": [
+                    "insert-tube-bundle",
+                    "insert-coil",
+                    "insert-agitator",
+                    "insert-internal"
+                  ]
+                },
+                {
+                  "name": "外部附件",
+                  "entries": [
+                    "insert-accessory"
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "校核与输出",
+              "groups": [
+                {
+                  "name": "校核",
+                  "entries": [
+                    "pv-selfcheck",
+                    "pv-check-interference",
+                    "pv-refresh"
+                  ]
+                },
+                {
+                  "name": "导出与工具",
+                  "entries": [
+                    "pv-export",
+                    "pv-catalog-lookup",
+                    "pv-adopt",
+                    "pv-inspect"
+                  ]
+                }
+              ]
+            }
+          ],
+          "panels": [
+            [
+              "right",
+              [
+                "vessel"
+              ]
+            ]
+          ],
+          "builtin_panels": [
+            "browser"
+          ],
+          "on_enter": "pv-ws-enter",
+          "on_exit": null
+        }
+      ]
+    },
+    "data_format": 2,
+    "ribbon_groups": [
+      {
+        "label": "设备向导",
+        "icon": "icons/grp-vessel.svg",
+        "entries": [
+          "pv-wizard-horizontal-tank",
+          "pv-init",
+          "pv-tech-spec",
+          "-",
+          "pv-sync",
+          "pv-adopt",
+          "pv-delete"
+        ]
+      },
+      {
+        "label": "主壳体",
+        "icon": "icons/grp-shell.svg",
+        "entries": [
+          "insert-shell",
+          "insert-head",
+          "insert-vessel-flange",
+          "-",
+          "insert-cone",
+          "insert-dished-head",
+          "insert-spherical-head",
+          "insert-flat-head"
+        ]
+      },
+      {
+        "label": "支座管口",
+        "icon": "icons/grp-nozzle.svg",
+        "entries": [
+          "insert-support",
+          "insert-vertical-support",
+          "-",
+          "insert-nozzle",
+          "insert-manhole",
+          "pv-batch-nozzle",
+          "-",
+          "insert-repad",
+          "insert-stiffener"
+        ]
+      },
+      {
+        "label": "内件附件",
+        "icon": "icons/grp-internal.svg",
+        "entries": [
+          "insert-tube-bundle",
+          "insert-coil",
+          "insert-agitator",
+          "-",
+          "insert-internal",
+          "insert-accessory"
+        ]
+      },
+      {
+        "label": "校核导出",
+        "icon": "icons/grp-check.svg",
+        "entries": [
+          "pv-selfcheck",
+          "pv-check-interference",
+          "-",
+          "pv-export",
+          "pv-catalog-lookup",
+          "-",
+          "pv-inspect",
+          "pv-refresh"
+        ]
+      }
+    ]
+  },
+  "$defs": {
+    "diameter_basis": {
+      "type": "string",
+      "title": "直径基准",
+      "default": "ID",
+      "oneOf": [
+        {
+          "const": "ID",
+          "title": "内径 (ID)"
+        },
+        {
+          "const": "OD",
+          "title": "外径 (OD)"
+        }
+      ]
+    },
+    "axial_ref": {
+      "type": "string",
+      "title": "轴向基准",
+      "default": "left_tl",
+      "oneOf": [
+        {
+          "const": "left_tl",
+          "title": "左/下切线 (left_tl)"
+        },
+        {
+          "const": "right_tl",
+          "title": "右/上切线 (right_tl)"
+        }
+      ]
+    },
+    "direction": {
+      "type": "string",
+      "title": "朝向",
+      "default": "+X",
+      "oneOf": [
+        {
+          "const": "+X",
+          "title": "+X 右/上端",
+          "x-solidcraft-image": "images/head-right.png"
+        },
+        {
+          "const": "-X",
+          "title": "-X 左/下端（首件）",
+          "x-solidcraft-image": "images/head-left.png"
+        }
+      ]
+    },
+    "target_body": {
+      "type": "array",
+      "title": "视口拾取父构件（可选）",
+      "description": "在 3D 视口点选筒节/封头实体，自动锁定下方父构件",
+      "maxItems": 1,
+      "x-solidcraft-selection": {
+        "version": 1,
+        "accept": [
+          "body"
+        ]
+      }
+    },
+    "if_revision": {
+      "type": "integer",
+      "title": "数据修订号",
+      "description": "可选并发保护，桌面端留空自动读取",
+      "x-solidcraft-section": "高级",
+      "x-solidcraft-section-open": false
+    },
+    "edit_id": {
+      "type": "string",
+      "title": "原位编辑 ID（留空新建）",
+      "x-solidcraft-section": "高级",
+      "x-solidcraft-section-open": false
+    },
+    "pressure_rating": {
+      "type": "string",
+      "title": "压力等级",
+      "default": "PN16",
+      "oneOf": [
+        { "const": "PN6", "title": "PN6" },
+        { "const": "PN10", "title": "PN10" },
+        { "const": "PN16", "title": "PN16" },
+        { "const": "PN25", "title": "PN25" },
+        { "const": "PN40", "title": "PN40" },
+        { "const": "PN63", "title": "PN63" },
+        { "const": "PN100", "title": "PN100" },
+        { "const": "PN160", "title": "PN160" },
+        { "const": "Class 150", "title": "Class 150" },
+        { "const": "Class 300", "title": "Class 300" },
+        { "const": "Class 600", "title": "Class 600" },
+        { "const": "Class 900", "title": "Class 900" },
+        { "const": "Class 1500", "title": "Class 1500" },
+        { "const": "Class 2500", "title": "Class 2500" }
+      ]
+    },
+    "material_default_q345r": {
+      "type": "string",
+      "title": "材质牌号",
+      "oneOf": [
+        {
+          "const": "Q345R",
+          "title": "Q345R",
+          "x-solidcraft-swatch": "images/swatch-carbon.png"
+        },
+        {
+          "const": "Q245R",
+          "title": "Q245R",
+          "x-solidcraft-swatch": "images/swatch-carbon.png"
+        },
+        {
+          "const": "Q235B",
+          "title": "Q235B",
+          "x-solidcraft-swatch": "images/swatch-carbon.png"
+        },
+        {
+          "const": "20",
+          "title": "20",
+          "x-solidcraft-swatch": "images/swatch-carbon.png"
+        },
+        {
+          "const": "Q355D",
+          "title": "Q355D",
+          "x-solidcraft-swatch": "images/swatch-carbon.png"
+        },
+        {
+          "const": "16MnDR",
+          "title": "16MnDR",
+          "x-solidcraft-swatch": "images/swatch-alloy.png"
+        },
+        {
+          "const": "09MnNiDR",
+          "title": "09MnNiDR",
+          "x-solidcraft-swatch": "images/swatch-alloy.png"
+        },
+        {
+          "const": "15CrMoR",
+          "title": "15CrMoR",
+          "x-solidcraft-swatch": "images/swatch-alloy.png"
+        },
+        {
+          "const": "14Cr1MoR",
+          "title": "14Cr1MoR",
+          "x-solidcraft-swatch": "images/swatch-alloy.png"
+        },
+        {
+          "const": "12Cr2Mo1R",
+          "title": "12Cr2Mo1R",
+          "x-solidcraft-swatch": "images/swatch-alloy.png"
+        },
+        {
+          "const": "S30408",
+          "title": "S30408",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "S31603",
+          "title": "S31603",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "S31608",
+          "title": "S31608",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "S32168",
+          "title": "S32168",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "S31008",
+          "title": "S31008",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "S22053",
+          "title": "S22053",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "N08904",
+          "title": "N08904",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "TA2",
+          "title": "TA2",
+          "x-solidcraft-swatch": "images/swatch-ti.png"
+        },
+        {
+          "const": "N10276",
+          "title": "N10276",
+          "x-solidcraft-swatch": "images/swatch-ti.png"
+        },
+        {
+          "const": "N06625",
+          "title": "N06625",
+          "x-solidcraft-swatch": "images/swatch-ti.png"
+        },
+        {
+          "const": "Q345R+S30408",
+          "title": "Q345R+S30408",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "Q345R+S31603",
+          "title": "Q345R+S31603",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "Q345R+TA2",
+          "title": "Q345R+TA2",
+          "x-solidcraft-swatch": "images/swatch-ti.png"
+        },
+        {
+          "const": "Q345R+PTFE",
+          "title": "Q345R+PTFE",
+          "x-solidcraft-swatch": "images/swatch-ptfe.png"
+        },
+        {
+          "const": "Q235B+PO",
+          "title": "Q235B+PO",
+          "x-solidcraft-swatch": "images/swatch-ptfe.png"
+        },
+        {
+          "const": "Q235B+UHMWPE",
+          "title": "Q235B+UHMWPE",
+          "x-solidcraft-swatch": "images/swatch-ptfe.png"
+        },
+        {
+          "const": "Q345R+IIR",
+          "title": "Q345R+IIR",
+          "x-solidcraft-swatch": "images/swatch-rubber.png"
+        },
+        {
+          "const": "Q245R+搪玻璃",
+          "title": "Q245R+搪玻璃",
+          "x-solidcraft-swatch": "images/swatch-rubber.png"
+        }
+      ],
+      "default": "Q345R"
+    },
+    "material_default_s30408_x_solidcraft_section_": {
+      "type": "string",
+      "title": "材质牌号",
+      "oneOf": [
+        {
+          "const": "Q345R",
+          "title": "Q345R",
+          "x-solidcraft-swatch": "images/swatch-carbon.png"
+        },
+        {
+          "const": "Q245R",
+          "title": "Q245R",
+          "x-solidcraft-swatch": "images/swatch-carbon.png"
+        },
+        {
+          "const": "Q235B",
+          "title": "Q235B",
+          "x-solidcraft-swatch": "images/swatch-carbon.png"
+        },
+        {
+          "const": "20",
+          "title": "20",
+          "x-solidcraft-swatch": "images/swatch-carbon.png"
+        },
+        {
+          "const": "Q355D",
+          "title": "Q355D",
+          "x-solidcraft-swatch": "images/swatch-carbon.png"
+        },
+        {
+          "const": "16MnDR",
+          "title": "16MnDR",
+          "x-solidcraft-swatch": "images/swatch-alloy.png"
+        },
+        {
+          "const": "09MnNiDR",
+          "title": "09MnNiDR",
+          "x-solidcraft-swatch": "images/swatch-alloy.png"
+        },
+        {
+          "const": "15CrMoR",
+          "title": "15CrMoR",
+          "x-solidcraft-swatch": "images/swatch-alloy.png"
+        },
+        {
+          "const": "14Cr1MoR",
+          "title": "14Cr1MoR",
+          "x-solidcraft-swatch": "images/swatch-alloy.png"
+        },
+        {
+          "const": "12Cr2Mo1R",
+          "title": "12Cr2Mo1R",
+          "x-solidcraft-swatch": "images/swatch-alloy.png"
+        },
+        {
+          "const": "S30408",
+          "title": "S30408",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "S31603",
+          "title": "S31603",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "S31608",
+          "title": "S31608",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "S32168",
+          "title": "S32168",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "S31008",
+          "title": "S31008",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "S22053",
+          "title": "S22053",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "N08904",
+          "title": "N08904",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "TA2",
+          "title": "TA2",
+          "x-solidcraft-swatch": "images/swatch-ti.png"
+        },
+        {
+          "const": "N10276",
+          "title": "N10276",
+          "x-solidcraft-swatch": "images/swatch-ti.png"
+        },
+        {
+          "const": "N06625",
+          "title": "N06625",
+          "x-solidcraft-swatch": "images/swatch-ti.png"
+        },
+        {
+          "const": "Q345R+S30408",
+          "title": "Q345R+S30408",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "Q345R+S31603",
+          "title": "Q345R+S31603",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "Q345R+TA2",
+          "title": "Q345R+TA2",
+          "x-solidcraft-swatch": "images/swatch-ti.png"
+        },
+        {
+          "const": "Q345R+PTFE",
+          "title": "Q345R+PTFE",
+          "x-solidcraft-swatch": "images/swatch-ptfe.png"
+        },
+        {
+          "const": "Q235B+PO",
+          "title": "Q235B+PO",
+          "x-solidcraft-swatch": "images/swatch-ptfe.png"
+        },
+        {
+          "const": "Q235B+UHMWPE",
+          "title": "Q235B+UHMWPE",
+          "x-solidcraft-swatch": "images/swatch-ptfe.png"
+        },
+        {
+          "const": "Q345R+IIR",
+          "title": "Q345R+IIR",
+          "x-solidcraft-swatch": "images/swatch-rubber.png"
+        },
+        {
+          "const": "Q245R+搪玻璃",
+          "title": "Q245R+搪玻璃",
+          "x-solidcraft-swatch": "images/swatch-rubber.png"
+        }
+      ],
+      "default": "S30408",
+      "x-solidcraft-section": "材质与开孔选项"
+    },
+    "target_body_x_solidcraft_section_": {
+      "type": "array",
+      "title": "视口拾取父构件（可选）",
+      "description": "在 3D 视口点选筒节/封头实体，自动锁定下方父构件",
+      "maxItems": 1,
+      "x-solidcraft-selection": {
+        "version": 1,
+        "accept": [
+          "body"
+        ]
+      },
+      "x-solidcraft-section": "基础与定位"
+    },
+    "material_default_q235b": {
+      "type": "string",
+      "title": "材质牌号",
+      "oneOf": [
+        {
+          "const": "Q345R",
+          "title": "Q345R",
+          "x-solidcraft-swatch": "images/swatch-carbon.png"
+        },
+        {
+          "const": "Q245R",
+          "title": "Q245R",
+          "x-solidcraft-swatch": "images/swatch-carbon.png"
+        },
+        {
+          "const": "Q235B",
+          "title": "Q235B",
+          "x-solidcraft-swatch": "images/swatch-carbon.png"
+        },
+        {
+          "const": "20",
+          "title": "20",
+          "x-solidcraft-swatch": "images/swatch-carbon.png"
+        },
+        {
+          "const": "Q355D",
+          "title": "Q355D",
+          "x-solidcraft-swatch": "images/swatch-carbon.png"
+        },
+        {
+          "const": "16MnDR",
+          "title": "16MnDR",
+          "x-solidcraft-swatch": "images/swatch-alloy.png"
+        },
+        {
+          "const": "09MnNiDR",
+          "title": "09MnNiDR",
+          "x-solidcraft-swatch": "images/swatch-alloy.png"
+        },
+        {
+          "const": "15CrMoR",
+          "title": "15CrMoR",
+          "x-solidcraft-swatch": "images/swatch-alloy.png"
+        },
+        {
+          "const": "14Cr1MoR",
+          "title": "14Cr1MoR",
+          "x-solidcraft-swatch": "images/swatch-alloy.png"
+        },
+        {
+          "const": "12Cr2Mo1R",
+          "title": "12Cr2Mo1R",
+          "x-solidcraft-swatch": "images/swatch-alloy.png"
+        },
+        {
+          "const": "S30408",
+          "title": "S30408",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "S31603",
+          "title": "S31603",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "S31608",
+          "title": "S31608",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "S32168",
+          "title": "S32168",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "S31008",
+          "title": "S31008",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "S22053",
+          "title": "S22053",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "N08904",
+          "title": "N08904",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "TA2",
+          "title": "TA2",
+          "x-solidcraft-swatch": "images/swatch-ti.png"
+        },
+        {
+          "const": "N10276",
+          "title": "N10276",
+          "x-solidcraft-swatch": "images/swatch-ti.png"
+        },
+        {
+          "const": "N06625",
+          "title": "N06625",
+          "x-solidcraft-swatch": "images/swatch-ti.png"
+        },
+        {
+          "const": "Q345R+S30408",
+          "title": "Q345R+S30408",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "Q345R+S31603",
+          "title": "Q345R+S31603",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "Q345R+TA2",
+          "title": "Q345R+TA2",
+          "x-solidcraft-swatch": "images/swatch-ti.png"
+        },
+        {
+          "const": "Q345R+PTFE",
+          "title": "Q345R+PTFE",
+          "x-solidcraft-swatch": "images/swatch-ptfe.png"
+        },
+        {
+          "const": "Q235B+PO",
+          "title": "Q235B+PO",
+          "x-solidcraft-swatch": "images/swatch-ptfe.png"
+        },
+        {
+          "const": "Q235B+UHMWPE",
+          "title": "Q235B+UHMWPE",
+          "x-solidcraft-swatch": "images/swatch-ptfe.png"
+        },
+        {
+          "const": "Q345R+IIR",
+          "title": "Q345R+IIR",
+          "x-solidcraft-swatch": "images/swatch-rubber.png"
+        },
+        {
+          "const": "Q245R+搪玻璃",
+          "title": "Q245R+搪玻璃",
+          "x-solidcraft-swatch": "images/swatch-rubber.png"
+        }
+      ],
+      "default": "Q235B"
+    },
+    "material_default_q235b_x_solidcraft_section_": {
+      "type": "string",
+      "title": "材质牌号",
+      "oneOf": [
+        {
+          "const": "Q345R",
+          "title": "Q345R",
+          "x-solidcraft-swatch": "images/swatch-carbon.png"
+        },
+        {
+          "const": "Q245R",
+          "title": "Q245R",
+          "x-solidcraft-swatch": "images/swatch-carbon.png"
+        },
+        {
+          "const": "Q235B",
+          "title": "Q235B",
+          "x-solidcraft-swatch": "images/swatch-carbon.png"
+        },
+        {
+          "const": "20",
+          "title": "20",
+          "x-solidcraft-swatch": "images/swatch-carbon.png"
+        },
+        {
+          "const": "Q355D",
+          "title": "Q355D",
+          "x-solidcraft-swatch": "images/swatch-carbon.png"
+        },
+        {
+          "const": "16MnDR",
+          "title": "16MnDR",
+          "x-solidcraft-swatch": "images/swatch-alloy.png"
+        },
+        {
+          "const": "09MnNiDR",
+          "title": "09MnNiDR",
+          "x-solidcraft-swatch": "images/swatch-alloy.png"
+        },
+        {
+          "const": "15CrMoR",
+          "title": "15CrMoR",
+          "x-solidcraft-swatch": "images/swatch-alloy.png"
+        },
+        {
+          "const": "14Cr1MoR",
+          "title": "14Cr1MoR",
+          "x-solidcraft-swatch": "images/swatch-alloy.png"
+        },
+        {
+          "const": "12Cr2Mo1R",
+          "title": "12Cr2Mo1R",
+          "x-solidcraft-swatch": "images/swatch-alloy.png"
+        },
+        {
+          "const": "S30408",
+          "title": "S30408",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "S31603",
+          "title": "S31603",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "S31608",
+          "title": "S31608",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "S32168",
+          "title": "S32168",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "S31008",
+          "title": "S31008",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "S22053",
+          "title": "S22053",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "N08904",
+          "title": "N08904",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "TA2",
+          "title": "TA2",
+          "x-solidcraft-swatch": "images/swatch-ti.png"
+        },
+        {
+          "const": "N10276",
+          "title": "N10276",
+          "x-solidcraft-swatch": "images/swatch-ti.png"
+        },
+        {
+          "const": "N06625",
+          "title": "N06625",
+          "x-solidcraft-swatch": "images/swatch-ti.png"
+        },
+        {
+          "const": "Q345R+S30408",
+          "title": "Q345R+S30408",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "Q345R+S31603",
+          "title": "Q345R+S31603",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "Q345R+TA2",
+          "title": "Q345R+TA2",
+          "x-solidcraft-swatch": "images/swatch-ti.png"
+        },
+        {
+          "const": "Q345R+PTFE",
+          "title": "Q345R+PTFE",
+          "x-solidcraft-swatch": "images/swatch-ptfe.png"
+        },
+        {
+          "const": "Q235B+PO",
+          "title": "Q235B+PO",
+          "x-solidcraft-swatch": "images/swatch-ptfe.png"
+        },
+        {
+          "const": "Q235B+UHMWPE",
+          "title": "Q235B+UHMWPE",
+          "x-solidcraft-swatch": "images/swatch-ptfe.png"
+        },
+        {
+          "const": "Q345R+IIR",
+          "title": "Q345R+IIR",
+          "x-solidcraft-swatch": "images/swatch-rubber.png"
+        },
+        {
+          "const": "Q245R+搪玻璃",
+          "title": "Q245R+搪玻璃",
+          "x-solidcraft-swatch": "images/swatch-rubber.png"
+        }
+      ],
+      "default": "Q235B",
+      "x-solidcraft-section": "材质与修订"
+    },
+    "target_body_x_solidcraft_section__1": {
+      "type": "array",
+      "title": "视口拾取父构件（可选）",
+      "description": "在 3D 视口点选筒节/封头实体，自动锁定下方父构件",
+      "maxItems": 1,
+      "x-solidcraft-selection": {
+        "version": 1,
+        "accept": [
+          "body"
+        ]
+      },
+      "x-solidcraft-section": "基础"
+    },
+    "material_description_cr_mo_title_": {
+      "type": "string",
+      "title": "补强圈材质",
+      "oneOf": [
+        {
+          "const": "Q345R",
+          "title": "Q345R",
+          "x-solidcraft-swatch": "images/swatch-carbon.png"
+        },
+        {
+          "const": "Q245R",
+          "title": "Q245R",
+          "x-solidcraft-swatch": "images/swatch-carbon.png"
+        },
+        {
+          "const": "Q235B",
+          "title": "Q235B",
+          "x-solidcraft-swatch": "images/swatch-carbon.png"
+        },
+        {
+          "const": "20",
+          "title": "20",
+          "x-solidcraft-swatch": "images/swatch-carbon.png"
+        },
+        {
+          "const": "Q355D",
+          "title": "Q355D",
+          "x-solidcraft-swatch": "images/swatch-carbon.png"
+        },
+        {
+          "const": "16MnDR",
+          "title": "16MnDR",
+          "x-solidcraft-swatch": "images/swatch-alloy.png"
+        },
+        {
+          "const": "09MnNiDR",
+          "title": "09MnNiDR",
+          "x-solidcraft-swatch": "images/swatch-alloy.png"
+        },
+        {
+          "const": "15CrMoR",
+          "title": "15CrMoR",
+          "x-solidcraft-swatch": "images/swatch-alloy.png"
+        },
+        {
+          "const": "14Cr1MoR",
+          "title": "14Cr1MoR",
+          "x-solidcraft-swatch": "images/swatch-alloy.png"
+        },
+        {
+          "const": "12Cr2Mo1R",
+          "title": "12Cr2Mo1R",
+          "x-solidcraft-swatch": "images/swatch-alloy.png"
+        },
+        {
+          "const": "S30408",
+          "title": "S30408",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "S31603",
+          "title": "S31603",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "S31608",
+          "title": "S31608",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "S32168",
+          "title": "S32168",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "S31008",
+          "title": "S31008",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "S22053",
+          "title": "S22053",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "N08904",
+          "title": "N08904",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "TA2",
+          "title": "TA2",
+          "x-solidcraft-swatch": "images/swatch-ti.png"
+        },
+        {
+          "const": "N10276",
+          "title": "N10276",
+          "x-solidcraft-swatch": "images/swatch-ti.png"
+        },
+        {
+          "const": "N06625",
+          "title": "N06625",
+          "x-solidcraft-swatch": "images/swatch-ti.png"
+        },
+        {
+          "const": "Q345R+S30408",
+          "title": "Q345R+S30408",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "Q345R+S31603",
+          "title": "Q345R+S31603",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "Q345R+TA2",
+          "title": "Q345R+TA2",
+          "x-solidcraft-swatch": "images/swatch-ti.png"
+        },
+        {
+          "const": "Q345R+PTFE",
+          "title": "Q345R+PTFE",
+          "x-solidcraft-swatch": "images/swatch-ptfe.png"
+        },
+        {
+          "const": "Q235B+PO",
+          "title": "Q235B+PO",
+          "x-solidcraft-swatch": "images/swatch-ptfe.png"
+        },
+        {
+          "const": "Q235B+UHMWPE",
+          "title": "Q235B+UHMWPE",
+          "x-solidcraft-swatch": "images/swatch-ptfe.png"
+        },
+        {
+          "const": "Q345R+IIR",
+          "title": "Q345R+IIR",
+          "x-solidcraft-swatch": "images/swatch-rubber.png"
+        },
+        {
+          "const": "Q245R+搪玻璃",
+          "title": "Q245R+搪玻璃",
+          "x-solidcraft-swatch": "images/swatch-rubber.png"
+        }
+      ],
+      "description": "留空与父件同材质；Cr-Mo 钢将被拒绝"
+    },
+    "material_default_s30408": {
+      "type": "string",
+      "title": "材质牌号",
+      "oneOf": [
+        {
+          "const": "Q345R",
+          "title": "Q345R",
+          "x-solidcraft-swatch": "images/swatch-carbon.png"
+        },
+        {
+          "const": "Q245R",
+          "title": "Q245R",
+          "x-solidcraft-swatch": "images/swatch-carbon.png"
+        },
+        {
+          "const": "Q235B",
+          "title": "Q235B",
+          "x-solidcraft-swatch": "images/swatch-carbon.png"
+        },
+        {
+          "const": "20",
+          "title": "20",
+          "x-solidcraft-swatch": "images/swatch-carbon.png"
+        },
+        {
+          "const": "Q355D",
+          "title": "Q355D",
+          "x-solidcraft-swatch": "images/swatch-carbon.png"
+        },
+        {
+          "const": "16MnDR",
+          "title": "16MnDR",
+          "x-solidcraft-swatch": "images/swatch-alloy.png"
+        },
+        {
+          "const": "09MnNiDR",
+          "title": "09MnNiDR",
+          "x-solidcraft-swatch": "images/swatch-alloy.png"
+        },
+        {
+          "const": "15CrMoR",
+          "title": "15CrMoR",
+          "x-solidcraft-swatch": "images/swatch-alloy.png"
+        },
+        {
+          "const": "14Cr1MoR",
+          "title": "14Cr1MoR",
+          "x-solidcraft-swatch": "images/swatch-alloy.png"
+        },
+        {
+          "const": "12Cr2Mo1R",
+          "title": "12Cr2Mo1R",
+          "x-solidcraft-swatch": "images/swatch-alloy.png"
+        },
+        {
+          "const": "S30408",
+          "title": "S30408",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "S31603",
+          "title": "S31603",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "S31608",
+          "title": "S31608",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "S32168",
+          "title": "S32168",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "S31008",
+          "title": "S31008",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "S22053",
+          "title": "S22053",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "N08904",
+          "title": "N08904",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "TA2",
+          "title": "TA2",
+          "x-solidcraft-swatch": "images/swatch-ti.png"
+        },
+        {
+          "const": "N10276",
+          "title": "N10276",
+          "x-solidcraft-swatch": "images/swatch-ti.png"
+        },
+        {
+          "const": "N06625",
+          "title": "N06625",
+          "x-solidcraft-swatch": "images/swatch-ti.png"
+        },
+        {
+          "const": "Q345R+S30408",
+          "title": "Q345R+S30408",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "Q345R+S31603",
+          "title": "Q345R+S31603",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "Q345R+TA2",
+          "title": "Q345R+TA2",
+          "x-solidcraft-swatch": "images/swatch-ti.png"
+        },
+        {
+          "const": "Q345R+PTFE",
+          "title": "Q345R+PTFE",
+          "x-solidcraft-swatch": "images/swatch-ptfe.png"
+        },
+        {
+          "const": "Q235B+PO",
+          "title": "Q235B+PO",
+          "x-solidcraft-swatch": "images/swatch-ptfe.png"
+        },
+        {
+          "const": "Q235B+UHMWPE",
+          "title": "Q235B+UHMWPE",
+          "x-solidcraft-swatch": "images/swatch-ptfe.png"
+        },
+        {
+          "const": "Q345R+IIR",
+          "title": "Q345R+IIR",
+          "x-solidcraft-swatch": "images/swatch-rubber.png"
+        },
+        {
+          "const": "Q245R+搪玻璃",
+          "title": "Q245R+搪玻璃",
+          "x-solidcraft-swatch": "images/swatch-rubber.png"
+        }
+      ],
+      "default": "S30408"
+    },
+    "axial_ref_default_right_tl": {
+      "type": "string",
+      "title": "轴向基准",
+      "default": "right_tl",
+      "oneOf": [
+        {
+          "const": "left_tl",
+          "title": "左/下切线 (left_tl)"
+        },
+        {
+          "const": "right_tl",
+          "title": "右/上切线 (right_tl)"
+        }
+      ]
+    },
+    "material_default_s30408_title_": {
+      "type": "string",
+      "title": "管束材质牌号",
+      "oneOf": [
+        {
+          "const": "Q345R",
+          "title": "Q345R",
+          "x-solidcraft-swatch": "images/swatch-carbon.png"
+        },
+        {
+          "const": "Q245R",
+          "title": "Q245R",
+          "x-solidcraft-swatch": "images/swatch-carbon.png"
+        },
+        {
+          "const": "Q235B",
+          "title": "Q235B",
+          "x-solidcraft-swatch": "images/swatch-carbon.png"
+        },
+        {
+          "const": "20",
+          "title": "20",
+          "x-solidcraft-swatch": "images/swatch-carbon.png"
+        },
+        {
+          "const": "Q355D",
+          "title": "Q355D",
+          "x-solidcraft-swatch": "images/swatch-carbon.png"
+        },
+        {
+          "const": "16MnDR",
+          "title": "16MnDR",
+          "x-solidcraft-swatch": "images/swatch-alloy.png"
+        },
+        {
+          "const": "09MnNiDR",
+          "title": "09MnNiDR",
+          "x-solidcraft-swatch": "images/swatch-alloy.png"
+        },
+        {
+          "const": "15CrMoR",
+          "title": "15CrMoR",
+          "x-solidcraft-swatch": "images/swatch-alloy.png"
+        },
+        {
+          "const": "14Cr1MoR",
+          "title": "14Cr1MoR",
+          "x-solidcraft-swatch": "images/swatch-alloy.png"
+        },
+        {
+          "const": "12Cr2Mo1R",
+          "title": "12Cr2Mo1R",
+          "x-solidcraft-swatch": "images/swatch-alloy.png"
+        },
+        {
+          "const": "S30408",
+          "title": "S30408",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "S31603",
+          "title": "S31603",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "S31608",
+          "title": "S31608",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "S32168",
+          "title": "S32168",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "S31008",
+          "title": "S31008",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "S22053",
+          "title": "S22053",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "N08904",
+          "title": "N08904",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "TA2",
+          "title": "TA2",
+          "x-solidcraft-swatch": "images/swatch-ti.png"
+        },
+        {
+          "const": "N10276",
+          "title": "N10276",
+          "x-solidcraft-swatch": "images/swatch-ti.png"
+        },
+        {
+          "const": "N06625",
+          "title": "N06625",
+          "x-solidcraft-swatch": "images/swatch-ti.png"
+        },
+        {
+          "const": "Q345R+S30408",
+          "title": "Q345R+S30408",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "Q345R+S31603",
+          "title": "Q345R+S31603",
+          "x-solidcraft-swatch": "images/swatch-stainless.png"
+        },
+        {
+          "const": "Q345R+TA2",
+          "title": "Q345R+TA2",
+          "x-solidcraft-swatch": "images/swatch-ti.png"
+        },
+        {
+          "const": "Q345R+PTFE",
+          "title": "Q345R+PTFE",
+          "x-solidcraft-swatch": "images/swatch-ptfe.png"
+        },
+        {
+          "const": "Q235B+PO",
+          "title": "Q235B+PO",
+          "x-solidcraft-swatch": "images/swatch-ptfe.png"
+        },
+        {
+          "const": "Q235B+UHMWPE",
+          "title": "Q235B+UHMWPE",
+          "x-solidcraft-swatch": "images/swatch-ptfe.png"
+        },
+        {
+          "const": "Q345R+IIR",
+          "title": "Q345R+IIR",
+          "x-solidcraft-swatch": "images/swatch-rubber.png"
+        },
+        {
+          "const": "Q245R+搪玻璃",
+          "title": "Q245R+搪玻璃",
+          "x-solidcraft-swatch": "images/swatch-rubber.png"
+        }
+      ],
+      "default": "S30408"
+    }
+  }
+}

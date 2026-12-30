@@ -1,0 +1,21 @@
+{
+  "entry": "pv-inspect",
+  "description": "面板 /nozzles 表格点选行：事件信封键被接受，只回填详情与编辑表单，不打开原生表单",
+  "design": "base_shell_nozzle.sc",
+  "ui_event": {
+    "panel": "vessel",
+    "event": "select",
+    "path": "/nozzles",
+    "row": "nozzle_1",
+    "value": null
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "found": true,
+        "form_opened": false
+      }
+    }
+  }
+}

@@ -1,0 +1,214 @@
+{
+  "name": "insert-agitator",
+  "effect": "edit",
+  "job": true,
+  "dialog_hook": true,
+  "input_schema": {
+    "type": "object",
+    "x-solidcraft-sections": "collapsible",
+    "required": [
+      "parent_id"
+    ],
+    "properties": {
+      "target_body": {
+        "$ref": "#/$defs/target_body"
+      },
+      "parent_id": {
+        "type": "string",
+        "title": "安装父构件（封头/筒节）",
+        "x-solidcraft-section": "安装位置",
+        "x-solidcraft-choices": "hook"
+      },
+      "motor_series": {
+        "type": "string",
+        "title": "电动机系列",
+        "default": "YE3",
+        "oneOf": [
+          {
+            "const": "YE3",
+            "title": "YE3 高效立式电机 (GB/T 28575)",
+            "x-solidcraft-image": "images/mot-ye3.png"
+          },
+          {
+            "const": "YBX3",
+            "title": "YBX3 隔爆型立式电机 (GB/T 3836)",
+            "x-solidcraft-image": "images/mot-ybx3.png"
+          }
+        ],
+        "x-solidcraft-section": "电机与减速机"
+      },
+      "motor_power_kw": {
+        "type": "number",
+        "title": "电机额定功率 (kW)",
+        "default": 5.5,
+        "minimum": 0.75,
+        "maximum": 90.0,
+        "x-solidcraft-section": "电机与减速机"
+      },
+      "reducer_series": {
+        "type": "string",
+        "title": "减速机系列",
+        "default": "BLD",
+        "oneOf": [
+          {
+            "const": "BLD",
+            "title": "BLD/XLD 立式摆线针轮 (JB/T 2982)",
+            "x-solidcraft-image": "images/red-bld.png"
+          },
+          {
+            "const": "R",
+            "title": "R/RF 同轴斜齿轮减速机 (HG/T 20569)",
+            "x-solidcraft-image": "images/red-r.png"
+          },
+          {
+            "const": "K",
+            "title": "K/KF 伞齿轮直角减速机 (HG/T 20569)",
+            "x-solidcraft-image": "images/red-k.png"
+          }
+        ],
+        "x-solidcraft-section": "电机与减速机"
+      },
+      "speed_rpm": {
+        "type": "number",
+        "title": "搅拌输出转速 (rpm)",
+        "default": 85.0,
+        "minimum": 10.0,
+        "maximum": 1500.0,
+        "x-solidcraft-section": "电机与减速机"
+      },
+      "frame_type": {
+        "type": "string",
+        "title": "机架型式 (HG/T 21567)",
+        "default": "DJ",
+        "oneOf": [
+          {
+            "const": "DJ",
+            "title": "DJ 单支点机架",
+            "x-solidcraft-image": "images/frame-dj.png"
+          },
+          {
+            "const": "SJ",
+            "title": "SJ 双支点机架（重载/长轴）",
+            "x-solidcraft-image": "images/frame-sj.png"
+          }
+        ],
+        "x-solidcraft-section": "机架与轴封"
+      },
+      "seal_type": {
+        "type": "string",
+        "title": "轴封型式 (HG/T 2099)",
+        "default": "single_mech",
+        "oneOf": [
+          {
+            "const": "single_mech",
+            "title": "单端面机械密封",
+            "x-solidcraft-image": "images/seal-single.png"
+          },
+          {
+            "const": "double_mech",
+            "title": "双端面平衡型机封",
+            "x-solidcraft-image": "images/seal-double.png"
+          },
+          {
+            "const": "packing",
+            "title": "釜用填料箱密封",
+            "x-solidcraft-image": "images/seal-packing.png"
+          }
+        ],
+        "x-solidcraft-section": "机架与轴封"
+      },
+      "impeller_type": {
+        "type": "string",
+        "title": "搅拌桨叶型式 (HG/T 20569)",
+        "default": "paddle",
+        "oneOf": [
+          {
+            "const": "paddle",
+            "title": "平直叶/折叶桨式",
+            "x-solidcraft-image": "images/imp-paddle.png"
+          },
+          {
+            "const": "propeller",
+            "title": "三叶推进式",
+            "x-solidcraft-image": "images/imp-propeller.png"
+          },
+          {
+            "const": "turbine",
+            "title": "六直叶圆盘涡轮式",
+            "x-solidcraft-image": "images/imp-turbine.png"
+          },
+          {
+            "const": "frame",
+            "title": "框式搅拌器",
+            "x-solidcraft-image": "images/imp-frame.png"
+          },
+          {
+            "const": "anchor",
+            "title": "锚式搅拌器",
+            "x-solidcraft-image": "images/imp-anchor.png"
+          }
+        ],
+        "x-solidcraft-section": "搅拌轴与桨叶"
+      },
+      "impeller_stages": {
+        "type": "integer",
+        "title": "桨叶层数",
+        "default": 2,
+        "minimum": 1,
+        "maximum": 4,
+        "x-solidcraft-section": "搅拌轴与桨叶"
+      },
+      "impeller_diam_mm": {
+        "type": "number",
+        "title": "桨叶外径 (mm，留空自动推荐)",
+        "minimum": 100.0,
+        "maximum": 6000.0,
+        "x-solidcraft-section": "搅拌轴与桨叶"
+      },
+      "shaft_diam_mm": {
+        "type": "number",
+        "title": "搅拌轴径 (mm，留空按扭矩自动选)",
+        "minimum": 25.0,
+        "maximum": 200.0,
+        "x-solidcraft-section": "搅拌轴与桨叶"
+      },
+      "material": {
+        "$ref": "#/$defs/material_default_s30408"
+      },
+      "shaft_length_mm": {
+        "type": "number",
+        "title": "搅拌轴总长 (mm，留空按容器深度自动算)",
+        "minimum": 400.0,
+        "maximum": 12000.0,
+        "x-solidcraft-section": "高级尺寸与材质"
+      },
+      "bottom_clearance_mm": {
+        "type": "number",
+        "title": "桨底距封头底间隙 (mm)",
+        "default": 250.0,
+        "minimum": 50.0,
+        "maximum": 1500.0,
+        "x-solidcraft-section": "高级尺寸与材质"
+      },
+      "nozzle_height_mm": {
+        "type": "number",
+        "title": "搅拌安装口外伸高 (mm)",
+        "default": 200.0,
+        "minimum": 80.0,
+        "maximum": 600.0,
+        "x-solidcraft-section": "高级尺寸与材质"
+      },
+      "if_revision": {
+        "$ref": "#/$defs/if_revision"
+      },
+      "edit_id": {
+        "$ref": "#/$defs/edit_id"
+      }
+    },
+    "x-solidcraft-icon": "icons/insert-agitator.svg",
+    "title": "搅拌器与传动装置",
+    "description": "按 GB/T 28575(YE3)/GB/T 3836(YBX3) 电机、JB/T 2982/HG/T 20569 减速机、HG/T 21567 机架、HG/T 2099 机封与 HG/T 20569 桨叶成套生成三维搅拌器总成",
+    "x-solidcraft-submit-label": "生成 / 更新搅拌器",
+    "x-solidcraft-field-order": "declared"
+  }
+}

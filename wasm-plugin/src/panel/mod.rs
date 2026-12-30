@@ -7,7 +7,7 @@ mod metrics;
 mod tree;
 
 #[allow(unused_imports)]
-pub use inspect::{form_target_for_row, inspect, inspect_with_options};
+pub use inspect::{form_target_for_row, inspect_with_options};
 pub use layout::declarations;
 #[allow(unused_imports)]
 pub use metrics::{measure_summary, vessel_volume_m3};
@@ -15,7 +15,7 @@ pub use metrics::{measure_summary, vessel_volume_m3};
 use crate::craft::plugin::types::{PluginError, Value as Cell};
 use crate::craft::plugin::ui::{self, Datum};
 use crate::store;
-use metrics::measure_live_bodies;
+use metrics::{managed_body_count, measure_live_bodies, AUTO_MEASURE_BODY_LIMIT};
 use std::collections::{HashMap, HashSet};
 use tree::{live_component_names, project, push_unmanaged_rows, unmanaged_names};
 
@@ -79,77 +79,49 @@ pub fn refresh() -> Result<(), PluginError> {
     refresh_inner(true)
 }
 
-/// 工作区 `on_enter` 钩子专用超轻量刷新：严格控制在 SolidCraft 1,000,000 fuel / 1s 预算内。
-/// 不调用 `component.list`、`inspect.measure`、`interference::analyze` 或 `strength::evaluate`，
-/// 仅读取已存文档写入汇总卡片与状态提示；完整结构树与凭证由工具栏「刷新」或建模提交后加载。
+/// 工作区 `on_enter` 钩子专用超轻量刷新：宿主给 listener / workspace hook 的固定预算只有
+/// 1,000,000 fuel / 1 s / 32 MiB（清单里申请的 500 亿 fuel 不生效）。读一次 `storage.get`
+/// 再反序列化整份 `Document`（大设备文档可达几百 KB）就会撞穿 1M fuel，因此这里零存储读取，
+/// 只写静态占位汇总与提示；真实结构树与校核凭证由工具栏「刷新」或建模提交后加载。
 pub fn refresh_workspace_enter() -> Result<(), PluginError> {
-    let snap = store::load()?;
     ui::clear_data(PANEL_ID)?;
-    let Some(doc) = snap.document else {
-        let data = vec![
-            text("/summary/vessel_tag".into(), "—"),
-            text("/summary/design_code".into(), "GB/T 150-2024"),
-            int("/summary/main_count".into(), 0),
-            int("/summary/attach_count".into(), 0),
-            int("/summary/weld_count".into(), 0),
-            int("/summary/data_revision".into(), 0),
-            text(
-                "/status/message".into(),
-                "已进入压力容器工作区 · 点「初始化」或「刷新」加载设备结构树",
-            ),
-        ];
-        ui::set_data(PANEL_ID, &data)?;
-        return Ok(());
-    };
-    let assembly = doc.assembly();
-    let main_cnt = assembly
-        .map(|a| a.main_components.len() as u64)
-        .unwrap_or(0);
-    let attach_cnt = assembly.map(|a| a.attachments.len() as u64).unwrap_or(0);
-    let weld_cnt = assembly.map(|a| a.welds.len() as u64).unwrap_or(0);
-    let vessel_tag = if doc.tech_spec.vessel_tag.trim().is_empty() {
-        "未设位号"
-    } else {
-        doc.tech_spec.vessel_tag.as_str()
-    };
-    let mut data = vec![
-        text("/summary/vessel_tag".into(), vessel_tag),
+    let data = vec![
+        text("/summary/vessel_tag".into(), "—"),
+        text("/summary/design_code".into(), "GB/T 150-2024"),
+        num("/summary/total_length_mm".into(), 0.0),
+        num("/summary/approx_volume_m3".into(), 0.0),
+        num("/summary/approx_inner_area_m2".into(), 0.0),
+        num("/summary/approx_metal_kg".into(), 0.0),
+        int("/summary/main_count".into(), 0),
+        int("/summary/attach_count".into(), 0),
+        int("/summary/weld_count".into(), 0),
+        int("/summary/data_revision".into(), 0),
+        text("/tree/0/id".into(), "empty"),
+        text("/tree/0/label".into(), "点「刷新」加载设备结构树"),
+        text("/tree/0/type".into(), "—"),
+        text("/tree/0/spec".into(), ""),
+        text("/tree/0/status".into(), "待刷新"),
+        int("/tree/0/indent".into(), 0),
         text(
-            "/summary/design_code".into(),
-            doc.tech_spec.design_code.clone(),
+            "/status/message".into(),
+            "已进入压力容器工作区 · 点工具栏「刷新」加载设备结构树与校核凭证",
         ),
-        int("/summary/main_count".into(), main_cnt),
-        int("/summary/attach_count".into(), attach_cnt),
-        int("/summary/weld_count".into(), weld_cnt),
-        int("/summary/data_revision".into(), doc.data_revision),
     ];
-    if let Some(a) = assembly {
-        data.push(text("/tree/0/id".into(), a.id.clone()));
-        data.push(text("/tree/0/label".into(), a.name.clone()));
-        data.push(text(
-            "/tree/0/type".into(),
-            if a.orientation.eq_ignore_ascii_case("vertical") {
-                "立式装配"
-            } else {
-                "卧式装配"
-            },
-        ));
-        data.push(text(
-            "/tree/0/spec".into(),
-            format!("{main_cnt} 主件 · {attach_cnt} 附属件"),
-        ));
-        data.push(text("/tree/0/status".into(), "点「刷新」展开"));
-        data.push(int("/tree/0/indent".into(), 0));
-    }
-    data.push(text(
-        "/status/message".into(),
-        format!(
-            "已进入压力容器工作区（{} · {main_cnt} 主件 / {attach_cnt} 附属件）· 点工具栏「刷新」核验 B-Rep 几何与强度/干涉",
-            doc.tech_spec.vessel_name
-        ),
-    ));
     ui::set_data(PANEL_ID, &data)?;
     Ok(())
+}
+
+/// 建模提交后的自动刷新：受管实体不超过单批实测上限时照常做 B-Rep 实测；
+/// 大设备（实测要拆多批）自动降级为参数化快速刷新，避免每次插入都整船重测。
+/// 手动点「刷新」、`pv-refresh` 与 `pv-selfcheck` 仍会做全量实测。
+pub fn refresh_after_edit() -> Result<(), PluginError> {
+    let snap = store::load()?;
+    let measure_brep = snap
+        .document
+        .as_ref()
+        .map(|doc| managed_body_count(doc) <= AUTO_MEASURE_BODY_LIMIT)
+        .unwrap_or(true);
+    refresh_snapshot(snap, measure_brep)
 }
 
 /// 快速刷新面板（跳过 `inspect.measure`，仅用参数化 `mass.rs` 估算）。
@@ -159,7 +131,10 @@ pub fn refresh_fast() -> Result<(), PluginError> {
 }
 
 fn refresh_inner(measure_brep: bool) -> Result<(), PluginError> {
-    let snap = store::load()?;
+    refresh_snapshot(store::load()?, measure_brep)
+}
+
+fn refresh_snapshot(snap: store::Snapshot, measure_brep: bool) -> Result<(), PluginError> {
     ui::clear_data(PANEL_ID)?;
     let Some(doc) = snap.document else {
         let mut data = vec![
@@ -202,8 +177,67 @@ fn refresh_inner(measure_brep: bool) -> Result<(), PluginError> {
     } else {
         HashMap::new()
     };
-    ui::set_data(PANEL_ID, &project(&doc, live.as_ref(), &measured))?;
+    let mut data = project(&doc, live.as_ref(), &measured);
+    if let Some(row) = store::pref_get_str("panel_edit_row")
+        .or_else(|| store::pref_get_str("last_selected_row"))
+    {
+        append_nozzle_edit_fields(&mut data, &doc, &row);
+    }
+    ui::set_data(PANEL_ID, &data)?;
     Ok(())
+}
+
+/// `/edit/*` 管口内联编辑表单数据：双击表格行或选中管口后回填当前 tag/dn/angle/轴向绝对坐标。
+fn nozzle_edit_datums(doc: &crate::schema::Document, row_id: &str) -> Option<Vec<Datum>> {
+    let a = doc.assembly()?;
+    let t = a
+        .attachments
+        .iter()
+        .find(|t| t.id == row_id && t.kind == "nozzle_manhole")?;
+    let tag = t.params.get("tag").and_then(|v| v.as_str()).unwrap_or(&t.id);
+    let dn = t.params.get("dn").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let ang = t
+        .params
+        .get("angle_deg")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0);
+    let slots = crate::topology::layout(&a.main_components).unwrap_or_default();
+    let ax = crate::topology::attachment_target(&a.orientation, t, &slots, &a.origin_mm)
+        .or_else(|| {
+            if a.orientation.eq_ignore_ascii_case("vertical") {
+                t.params.get("abs_z_mm").or_else(|| t.params.get("abs_x_mm"))
+            } else {
+                t.params.get("abs_x_mm")
+            }
+            .and_then(|v| v.as_f64())
+        })
+        .unwrap_or(0.0);
+    Some(vec![
+        text("/edit/target".into(), format!("{} · {} DN{:.0}", t.id, tag, dn)),
+        text("/edit/tag".into(), tag.to_string()),
+        num("/edit/dn".into(), dn),
+        num("/edit/angle".into(), ang),
+        num("/edit/axial".into(), ax),
+    ])
+}
+
+fn append_nozzle_edit_fields(data: &mut Vec<Datum>, doc: &crate::schema::Document, row_id: &str) {
+    if let Some(mut edit) = nozzle_edit_datums(doc, row_id) {
+        data.append(&mut edit);
+    }
+}
+
+/// 直接写入 `/edit/*` 管口编辑表单数据（供 pv-inspect / pv-sync 面板事件回填）。
+pub fn set_nozzle_edit_fields(
+    doc: &crate::schema::Document,
+    row_id: &str,
+) -> Result<bool, PluginError> {
+    if let Some(data) = nozzle_edit_datums(doc, row_id) {
+        ui::set_data(PANEL_ID, &data)?;
+        Ok(true)
+    } else {
+        Ok(false)
+    }
 }
 
 #[cfg(test)]

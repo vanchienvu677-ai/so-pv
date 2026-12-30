@@ -1,0 +1,136 @@
+{
+  "name": "insert-flat-head",
+  "effect": "edit",
+  "input_schema": {
+    "type": "object",
+    "required": [
+      "diameter_mm",
+      "thickness_mm"
+    ],
+    "properties": {
+      "diameter_basis": {
+        "$ref": "#/$defs/diameter_basis"
+      },
+      "diameter_mm": {
+        "type": "number",
+        "title": "直径 (mm)",
+        "default": 2400,
+        "description": "GB/T 150.3-2024 平盖，折算内径 300~5000"
+      },
+      "thickness_mm": {
+        "type": "number",
+        "title": "平盖厚度 δ (mm)",
+        "default": 20,
+        "description": "由设计计算给定（GB/T 150.3-2024 平盖计算）"
+      },
+      "flat_head_type": {
+        "type": "string",
+        "title": "平盖型式 (GB/T 150.3-2024)",
+        "default": "welded",
+        "description": "welded 焊接平盖(K=0.40) / flanged 翻边平盖(K=0.33) / bolted_blind 螺栓盲板平盖(K=0.30)",
+        "oneOf": [
+          {
+            "const": "welded",
+            "title": "焊接平盖 (K=0.40)",
+            "x-solidcraft-image": "images/fhead-welded.png"
+          },
+          {
+            "const": "flanged",
+            "title": "翻边平盖 (K=0.33)",
+            "x-solidcraft-image": "images/fhead-flanged.png"
+          },
+          {
+            "const": "bolted_blind",
+            "title": "螺栓盲板平盖 (K=0.30 · 含密封面与螺栓孔)",
+            "x-solidcraft-image": "images/fhead-blind.png"
+          }
+        ]
+      },
+      "shell_thickness_mm": {
+        "type": "number",
+        "title": "翻边直边段壁厚 (mm)",
+        "description": "flanged 翻边平盖对接筒体壁厚，留空默认取平盖厚度或父筒体壁厚",
+        "x-solidcraft-visible-when": {
+          "field": "flat_head_type",
+          "eq": "flanged"
+        }
+      },
+      "facing": {
+        "type": "string",
+        "title": "盲板密封面型式",
+        "default": "RF",
+        "oneOf": [
+          {
+            "const": "RF",
+            "title": "RF 突面",
+            "x-solidcraft-image": "images/facing-rf.png"
+          },
+          {
+            "const": "MFM",
+            "title": "MFM 凹凸面",
+            "x-solidcraft-image": "images/facing-m.png"
+          },
+          {
+            "const": "TG",
+            "title": "TG 榫槽面",
+            "x-solidcraft-image": "images/facing-tg.png"
+          }
+        ],
+        "x-solidcraft-visible-when": {
+          "field": "flat_head_type",
+          "eq": "bolted_blind"
+        }
+      },
+      "flange_od_mm": {
+        "type": "number",
+        "title": "盲板外径 D (mm，留空自动查算)",
+        "x-solidcraft-visible-when": {
+          "field": "flat_head_type",
+          "eq": "bolted_blind"
+        }
+      },
+      "bolt_circle_mm": {
+        "type": "number",
+        "title": "螺栓中心圆直径 K (mm，留空自动查算)",
+        "x-solidcraft-visible-when": {
+          "field": "flat_head_type",
+          "eq": "bolted_blind"
+        }
+      },
+      "bolt_hole_mm": {
+        "type": "number",
+        "title": "螺栓孔径 d (mm，留空自动查算)",
+        "x-solidcraft-visible-when": {
+          "field": "flat_head_type",
+          "eq": "bolted_blind"
+        }
+      },
+      "bolt_count": {
+        "type": "integer",
+        "title": "螺栓数量 n（留空自动查算）",
+        "x-solidcraft-visible-when": {
+          "field": "flat_head_type",
+          "eq": "bolted_blind"
+        }
+      },
+      "direction": {
+        "$ref": "#/$defs/direction"
+      },
+      "material": {
+        "$ref": "#/$defs/material_default_q345r"
+      },
+      "if_revision": {
+        "$ref": "#/$defs/if_revision"
+      },
+      "edit_id": {
+        "$ref": "#/$defs/edit_id"
+      }
+    },
+    "x-solidcraft-icon": "icons/insert-flat-head.svg",
+    "x-solidcraft-field-order": "declared",
+    "title": "平盖封头",
+    "x-solidcraft-sections": "collapsible",
+    "x-solidcraft-submit-label": "生成 / 更新平盖"
+  },
+  "dialog_hook": true
+}

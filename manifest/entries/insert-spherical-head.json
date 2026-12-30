@@ -1,0 +1,50 @@
+{
+  "name": "insert-spherical-head",
+  "effect": "edit",
+  "input_schema": {
+    "type": "object",
+    "required": [
+      "diameter_mm",
+      "nominal_thickness_mm"
+    ],
+    "properties": {
+      "diameter_basis": {
+        "$ref": "#/$defs/diameter_basis"
+      },
+      "diameter_mm": {
+        "type": "number",
+        "title": "直径 (mm)",
+        "default": 2400,
+        "description": "GB/T 25198-2023 EHS 半球形，内径 200~5000"
+      },
+      "nominal_thickness_mm": {
+        "type": "number",
+        "title": "名义壁厚 δn (mm)",
+        "default": 14
+      },
+      "straight_flange_mm": {
+        "type": "number",
+        "title": "直边高度 h2 (mm)",
+        "default": 25
+      },
+      "direction": {
+        "$ref": "#/$defs/direction"
+      },
+      "material": {
+        "$ref": "#/$defs/material_default_q345r"
+      },
+      "if_revision": {
+        "$ref": "#/$defs/if_revision"
+      },
+      "edit_id": {
+        "$ref": "#/$defs/edit_id"
+      }
+    },
+    "x-solidcraft-icon": "icons/insert-spherical-head.svg",
+    "x-solidcraft-field-order": "declared",
+    "title": "半球形封头",
+    "x-solidcraft-sections": "collapsible",
+    "x-solidcraft-submit-label": "生成 / 更新球形封头"
+  },
+  "dialog_hook": true
+}

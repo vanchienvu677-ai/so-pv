@@ -5,6 +5,7 @@ use super::format::round3;
 use super::nozzle_table::build_nozzle_table;
 use crate::craft::plugin::types::PluginError;
 use crate::panel;
+use crate::schema::Document;
 use crate::store;
 use crate::tech_spec;
 use serde_json::{json, Value};
@@ -27,16 +28,21 @@ pub fn run_nozzle_table(_params: &Value) -> Result<Value, PluginError> {
 
 /// 生成 2D 工程图三表合一数据包（技术特性表 + 管口表 + 设备明细表 BOM + GB/T 150.3-2024 强度筛查摘要）。
 pub fn run_drawing_sheet(params: &Value) -> Result<Value, PluginError> {
+    let snap = store::load()?;
+    let doc = snap.document.unwrap_or_default();
+    Ok(build_drawing_sheet(&doc, params))
+}
+
+/// 纯函数版本：供 pv-export 与打印资料包复用，避免重复读 storage。
+pub(crate) fn build_drawing_sheet(doc: &Document, params: &Value) -> Value {
     let include_fasteners = params
         .get("include_fasteners")
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
-    let snap = store::load()?;
-    let doc = snap.document.unwrap_or_default();
-    let bom = build_bom(&doc, include_fasteners);
-    let nozzles = build_nozzle_table(&doc);
-    let strength = crate::strength::evaluate(&doc);
-    let vol_m3 = round3(panel::vessel_volume_m3(&doc));
+    let bom = build_bom(doc, include_fasteners);
+    let nozzles = build_nozzle_table(doc);
+    let strength = crate::strength::evaluate(doc);
+    let vol_m3 = round3(panel::vessel_volume_m3(doc));
 
     let ch = doc.tech_spec.chambers.first();
     let p_des = ch
@@ -76,7 +82,7 @@ pub fn run_drawing_sheet(params: &Value) -> Result<Value, PluginError> {
         bom["markdown"].as_str().unwrap_or(""),
     );
 
-    Ok(json!({
+    json!({
         "ok": true,
         "kind": "drawing_sheet",
         "vessel_tag": doc.tech_spec.vessel_tag,
@@ -86,5 +92,5 @@ pub fn run_drawing_sheet(params: &Value) -> Result<Value, PluginError> {
         "bom": bom,
         "strength_check": strength,
         "markdown": full_markdown,
-    }))
+    })
 }

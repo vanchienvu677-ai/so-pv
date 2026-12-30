@@ -1,0 +1,28 @@
+{
+  "entry": "pv-sync",
+  "description": "面板 /edit 编辑表单改 DN（UiValue number 标签）：落盘并原位重建管口",
+  "design": "base_shell_nozzle.sc",
+  "ui_event": {
+    "panel": "vessel",
+    "event": "change",
+    "path": "/edit/dn",
+    "row": null,
+    "value": {
+      "number": 150
+    }
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "action": "inline_edit",
+        "row": "nozzle_1",
+        "column": "dn",
+        "edited": true,
+        "id": "nozzle_1",
+        "tag": "N1",
+        "x_mm": 1200.0
+      }
+    }
+  }
+}

@@ -26,7 +26,8 @@ impl HostBudget {
 pub(crate) fn try_with_rollback<T>(
     f: impl FnOnce() -> Result<T, PluginError>,
 ) -> Result<Result<T, PluginError>, PluginError> {
-    let before = store::raw_document()?;
+    // 批量事务内只克隆内存里的类型化文档，不触发 storage.get / JSON 往返。
+    let before = store::snapshot()?;
     context::with_mut(|ctx| ctx.rollback = Some(RollbackResources::default()));
     let result = f();
     let resources = context::with_mut(|ctx| ctx.rollback.take()).unwrap_or_default();
@@ -43,9 +44,7 @@ pub(crate) fn try_with_rollback<T>(
         for name in resources.parameters.into_iter().rev() {
             cmd("parameters.delete", json!({ "name": name }))?;
         }
-        if store::raw_document()? != before {
-            cmd("storage.set", json!({ "document": before }))?;
-        }
+        store::restore_snapshot(before)?;
     }
     Ok(result)
 }
@@ -572,7 +571,7 @@ fn build_chamfered_hex_nut_along_x(
 }
 
 /// 将在本地原点沿 `+X` 轴建好的实体旋转并平移至目标 `(origin, axis)`。
-fn orient_body_from_x(
+pub(crate) fn orient_body_from_x(
     body_name: &str,
     origin: [f64; 3],
     axis: [f64; 3],
@@ -967,10 +966,10 @@ pub(crate) fn apply_pipe_flange_facing(
     let (std_d, f2_fb, f3_fb) = crate::catalog::facing_dims(rating, dn).ok_or_else(|| {
         invalid(
             "facing",
-            format!("DN{dn:.0} ({rating}) 的 {facing} 密封面尺寸不在 HG/T 20592-2009 覆盖范围"),
+            format!("DN{dn:.0} ({rating}) 的 {facing} 密封面尺寸不在 HG/T 20592/20615 覆盖范围"),
         )
     })?;
-    let (w, x, y, z, f2, f3) = crate::catalog::facing_wxyz_dims(dn).unwrap_or_else(|| {
+    let (w, x, y, z, f2, f3) = crate::catalog::facing_wxyz_dims(rating, dn).unwrap_or_else(|| {
         let span = (std_d - bore_id_mm.max(dn) - 10.0).clamp(10.0, 26.0);
         let x_fb = (std_d - 6.0).max(bore_id_mm + 8.0);
         let w_fb = (x_fb - span).max(bore_id_mm + 4.0);

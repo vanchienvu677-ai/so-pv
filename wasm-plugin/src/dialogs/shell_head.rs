@@ -1,12 +1,181 @@
-//! 技术特性表、封头、平盖与锥壳动态表单联动。
+//! 技术特性表、筒节、封头、平盖与锥壳动态表单联动。
 
-use super::common::{num_val, prefill_bool, prefill_f64, prefill_str, str_val};
+use super::common::{is_vertical_doc, num_val, prefill_bool, prefill_f64, prefill_str, str_val};
 use crate::panel;
 use crate::query::AssemblyQuery;
 use crate::schema::Document;
 use crate::store;
 use crate::tech_spec;
 use serde_json::{json, Map, Value};
+
+/// `insert-shell` 动态联动：
+/// - 新建时自动继承上一主构件的直径、壁厚与材质；
+/// - 原位编辑（`edit_id` 非空）时提前计算并预告筒径/筒长/壁厚变动将级联更新的下游构件清单。
+pub(crate) fn patch_shell(values: &Value, doc: Option<&Document>) -> Map<String, Value> {
+    let mut out = Map::new();
+    let Some(a) = doc.and_then(|d| d.assembly()) else {
+        return out;
+    };
+    let is_vert = is_vertical_doc(doc);
+
+    if let Some(edit_id) = str_val(values, "edit_id") {
+        if let Some(sh) = a.main_components.iter().find(|c| c.id == edit_id) {
+            let old_di = sh.params.get("diameter_mm").and_then(|v| v.as_f64());
+            let old_len = sh.params.get("length_mm").and_then(|v| v.as_f64());
+            let old_thk = sh
+                .params
+                .get("nominal_thickness_mm")
+                .and_then(|v| v.as_f64());
+
+            let new_di = num_val(values, "diameter_mm").or(old_di);
+            let new_len = num_val(values, "length_mm").or(old_len);
+            let new_thk = num_val(values, "nominal_thickness_mm").or(old_thk);
+
+            let children: Vec<_> = a
+                .attachments
+                .iter()
+                .filter(|t| t.parent_id.as_deref() == Some(edit_id))
+                .collect();
+
+            if let (Some(od), Some(nd)) = (old_di, new_di) {
+                if (nd - od).abs() >= 1e-3 {
+                    let head_cnt = a
+                        .main_components
+                        .iter()
+                        .filter(|c| {
+                            matches!(
+                                c.kind.as_str(),
+                                "elliptical_head"
+                                    | "spherical_head"
+                                    | "dished_head"
+                                    | "flat_head"
+                            ) && c
+                                .params
+                                .get("diameter_mm")
+                                .and_then(|v| v.as_f64())
+                                .map(|d| (d - od).abs() < 1e-3)
+                                .unwrap_or(false)
+                        })
+                        .count();
+                    let lining_cnt = children.iter().filter(|t| t.kind == "lining").count();
+                    let other_att_cnt = children.len().saturating_sub(lining_cnt);
+                    out.insert(
+                        "diameter_mm".into(),
+                        json!({
+                            "hint": format!(
+                                "原位改径 {od:.0} → {nd:.0} mm：提交后将自动级联更新 {head_cnt} 件同径封头、{other_att_cnt} 件挂靠件、{lining_cnt} 套内衬（长任务一次完成）"
+                            )
+                        }),
+                    );
+                }
+            }
+
+            if let (Some(ol), Some(nl)) = (old_len, new_len) {
+                if (nl - ol).abs() >= 1e-3 {
+                    let right_ref_cnt = children
+                        .iter()
+                        .filter(|t| {
+                            t.params
+                                .get("axial_ref")
+                                .or_else(|| t.params.get("ref_end"))
+                                .and_then(|v| v.as_str())
+                                == Some("right_tl")
+                        })
+                        .count();
+                    let full_span_cnt = children
+                        .iter()
+                        .filter(|t| {
+                            matches!(t.kind.as_str(), "lining" | "tube_bundle" | "heating_coil")
+                        })
+                        .count();
+                    let axis_name = if is_vert { "高度" } else { "长度" };
+                    out.insert(
+                        "length_mm".into(),
+                        json!({
+                            "hint": format!(
+                                "原位改{axis_name} {ol:.0} → {nl:.0} mm：将自动平移后续串联主件，并联动重算 {right_ref_cnt} 件上/右切线定位件与 {full_span_cnt} 件内衬/管束"
+                            )
+                        }),
+                    );
+                }
+            }
+
+            if let (Some(ot), Some(nt)) = (old_thk, new_thk) {
+                if (nt - ot).abs() >= 1e-3 {
+                    let od_dep_cnt = children
+                        .iter()
+                        .filter(|t| {
+                            matches!(
+                                t.kind.as_str(),
+                                "saddle"
+                                    | "vertical_support"
+                                    | "nozzle_manhole"
+                                    | "repad"
+                                    | "stiffener_ring"
+                                    | "lining"
+                            )
+                        })
+                        .count();
+                    out.insert(
+                        "nominal_thickness_mm".into(),
+                        json!({
+                            "hint": format!(
+                                "原位改壁厚 {ot:.1} → {nt:.1} mm：将同步校核并级联更新 {od_dep_cnt} 件壳体外径依赖构件（支座/管口/补强/内衬）"
+                            )
+                        }),
+                    );
+                }
+            }
+            return out;
+        }
+    }
+
+    // 新建筒节时继承上一主构件规格
+    let q = AssemblyQuery::new(doc);
+    if let Some(prev) = q.last_shell_or_any() {
+        let basis = prev
+            .params
+            .get("diameter_basis")
+            .and_then(|v| v.as_str())
+            .unwrap_or("ID");
+        let dia = prev.params.get("diameter_mm").and_then(|v| v.as_f64());
+        let thk = prev
+            .params
+            .get("nominal_thickness_mm")
+            .or_else(|| prev.params.get("thickness_mm"))
+            .and_then(|v| v.as_f64());
+        let mat = prev
+            .params
+            .get("material")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Q345R");
+        prefill_str(&mut out, values, "diameter_basis", basis);
+        prefill_f64(&mut out, values, "diameter_mm", dia);
+        prefill_f64(&mut out, values, "nominal_thickness_mm", thk);
+        prefill_str(&mut out, values, "material", mat);
+        if let Some(d) = dia {
+            let entry = out
+                .entry("diameter_mm".to_string())
+                .or_insert_with(|| Value::Object(Map::new()));
+            if let Some(obj) = entry.as_object_mut() {
+                obj.insert(
+                    "hint".into(),
+                    json!(format!(
+                        "已继承 {} 的直径 DN{d:.0}（{mat}），可直接修改或确认串联",
+                        prev.id
+                    )),
+                );
+            }
+        }
+    }
+    if is_vert {
+        out.insert(
+            "length_mm".into(),
+            json!({ "hint": "立式容器沿 +Z 轴高度方向串联" }),
+        );
+    }
+    out
+}
 
 pub(crate) fn patch_tech_spec(values: &Value, doc: Option<&Document>) -> Map<String, Value> {
     let mut out = Map::new();
@@ -466,8 +635,13 @@ pub(crate) fn patch_delete(values: &Value, doc: Option<&Document>) -> Map<String
         return out;
     }
 
-    let pref_row = store::pref_get_str("last_selected_row")
-        .filter(|r| ids.iter().any(|id| id == r));
+    let pref_row = str_val(values, "row")
+        .map(str::to_string)
+        .filter(|r| ids.iter().any(|id| id == r))
+        .or_else(|| {
+            store::pref_get_str("last_selected_row")
+                .filter(|r| ids.iter().any(|id| id == r))
+        });
     let default_id = pref_row
         .or_else(|| ids.last().cloned())
         .unwrap_or_else(|| ids[0].clone());
@@ -523,5 +697,46 @@ pub(crate) fn patch_delete(values: &Value, doc: Option<&Document>) -> Map<String
         out.insert("cascade_attachments".into(), json!({ "visible": false }));
     }
     out.insert("id".into(), Value::Object(id_patch));
+    out
+}
+
+pub(super) fn patch_inspect(values: &Value, doc: Option<&Document>) -> Map<String, Value> {
+    let mut out = Map::new();
+    let Some(a) = doc.and_then(|d| d.assembly()) else {
+        out.insert(
+            "target_row".into(),
+            json!({ "hint": "当前尚无已纳管设备构件，请先插入筒节或运行向导" }),
+        );
+        return out;
+    };
+
+    let mut ids: Vec<String> = Vec::with_capacity(1 + a.main_components.len() + a.attachments.len());
+    ids.push(a.id.clone());
+    for c in &a.main_components {
+        ids.push(c.id.clone());
+    }
+    for t in &a.attachments {
+        ids.push(t.id.clone());
+    }
+    let pref_row = store::pref_get_str("panel_edit_row")
+        .or_else(|| store::pref_get_str("last_selected_row"))
+        .filter(|r| ids.iter().any(|id| id == r));
+    let default_row = pref_row
+        .or_else(|| a.main_components.first().map(|c| c.id.clone()))
+        .unwrap_or_else(|| a.id.clone());
+    let cur_row = str_val(values, "row")
+        .or_else(|| str_val(values, "target_row"))
+        .map(str::to_string)
+        .filter(|r| ids.iter().any(|id| id == r))
+        .unwrap_or_else(|| default_row.clone());
+
+    out.insert(
+        "target_row".into(),
+        json!({
+            "choices": ids,
+            "default": default_row,
+            "hint": format!("当前选中 {cur_row}；勾选「打开参数编辑弹窗」可直接回填修改"),
+        }),
+    );
     out
 }

@@ -6,7 +6,7 @@
 //!   DN≥1000 时底端距底板左右边各内缩 10/15 mm，斜向上至包角下方 50 mm（120°）/ 80 mm（150°）处；
 //! - 筋板全部焊在单腹板同一侧：底部轴宽 b2（贴底板）、顶部轴宽 b3（向上外扩贴垫板）；
 //!   DN1000~2000 为 4 块（外 2 斜 + 内 2 竖），DN2100~6000 为 6 块（外 2 斜 + 内 4 竖，同侧净距 l3，中心线无竖筋）；
-//!   小径 DN168~950 为 1 块或 2 块竖直筋板；BV 弯制支座无筋板；
+//!   小径 DN168~950 为 1 块或 2 块竖直筋板（BIV/BV 弯制支座同样按表 1 设筋板）；
 //! - 垫板（耐磨板）：绕 X 轴旋转生成解析圆柱弧板，轴向以 e = (b4 - δ2 - b3)/2 居中包覆腹板+筋板顶宽，
 //!   包角取 wrap + 12°（120° 对应 132°、150° 对应 162°，符合 NB/T 47065.1-2018 表 8~12 垫板弧长）；
 //! - 左右成对安装（left_tl / right_tl）时自动按图 12 镜像朝向，两支座螺栓孔中线（b1/2）对齐 A 定位。
@@ -191,7 +191,8 @@ fn sloped_rib_length(y_bot: f64, z_bot: f64, tilt_rad: f64, r_target: f64) -> Op
 /// 按 NB/T 47065.1-2018 图 1~图 11 计算内侧竖直筋板的横向中心坐标（+Y / -Y 对称）。
 /// - `rib_count >= 4`（DN1000~2000 为 4 块、DN2100~6000 为 6 块）：最外侧 2 块为斜筋，
 ///   其余 `rib_count - 2` 块按净距 `l3` 向内对称排布，中心线 `y = 0` 不设竖筋；
-/// - `rib_count == 2`（图 5）：2 块竖直筋板按中心距 `l3 + δ3` 对称排布；
+/// - `rib_count == 2`（图 4/图 5）：2 块竖直筋板按中心距 `l3 + δ3` 对称排布；
+///   表 5/6 小直径鞍座无 l3 列（`l3 = 0`）时，2 块筋板贴底板两端对称布置；
 /// - `rib_count == 1`（图 4）：居中 1 块竖直筋板（`y = 0`）。
 fn vertical_rib_y_centers(
     rib_count: usize,
@@ -204,7 +205,11 @@ fn vertical_rib_y_centers(
         0 => Vec::new(),
         1 => vec![0.0],
         2 => {
-            let y_c = (l3_mm * 0.5 + rib_t * 0.5).min(bottom_half - rib_t);
+            let y_c = if l3_mm <= 0.0 {
+                bottom_half - rib_t * 0.5
+            } else {
+                (l3_mm * 0.5 + rib_t * 0.5).min(bottom_half - rib_t)
+            };
             if y_c > rib_t {
                 vec![-y_c, y_c]
             } else {
@@ -324,7 +329,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             "支座型式只能是 A / BI / BII / BIII / BIV / BV",
         ));
     }
-    let is_bent = saddle_type == "BV";
+    let is_bent = matches!(saddle_type.as_str(), "BIV" | "BV");
     let end_kind = input
         .end_kind
         .as_deref()
@@ -341,20 +346,16 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         return Err(invalid("ref_end", "轴向基准只能是 left_tl 或 right_tl"));
     }
 
-    // BII / BIV 为 150° 包角；A / BI / BIII / BV 为 120°。
-    let default_wrap = if matches!(saddle_type.as_str(), "BII" | "BIV") {
-        150.0
-    } else {
-        120.0
-    };
+    // 仅 BII 为 150° 包角；A / BI / BIII / BIV / BV 均为 120°（NB/T 47065.1-2018 表 1）。
+    let default_wrap = if saddle_type == "BII" { 150.0 } else { 120.0 };
     let wrap = input.wrap_angle_deg.unwrap_or(default_wrap);
     if (wrap - 120.0).abs() > 1e-9 && (wrap - 150.0).abs() > 1e-9 {
         return Err(invalid("wrap_angle_deg", "包角只能是 120° 或 150°"));
     }
-    // BIII / BIV / BV 为标准无垫板型式；A / BI / BII 默认带垫板。
+    // BIII / BV 无垫板；A / BI / BII / BIV 带垫板（NB/T 47065.1-2018 表 1）。
     let with_wear = input
         .with_wear_plate
-        .unwrap_or(!matches!(saddle_type.as_str(), "BIII" | "BIV" | "BV"));
+        .unwrap_or(!matches!(saddle_type.as_str(), "BIII" | "BV"));
     let use_std = input.use_standard_table.unwrap_or(true);
     let grade = input.material.as_deref().unwrap_or("Q235B");
     let host_material = catalog::host_material(grade)?;
@@ -368,6 +369,24 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     )?;
     let slot = parent.slot;
     let di = parent.di_mm;
+    if matches!(saddle_type.as_str(), "A" | "BII") && di < 999.5 {
+        return Err(invalid(
+            "saddle_type",
+            format!("{saddle_type} 型鞍座适用于 DN1000~6000，DN{di:.0} 请选用 BI/BIII/BIV/BV"),
+        ));
+    }
+    if matches!(saddle_type.as_str(), "BIII" | "BIV" | "BV") && di > 950.5 {
+        return Err(invalid(
+            "saddle_type",
+            format!("{saddle_type} 型鞍座适用于 DN168~950，DN{di:.0} 请选用 A/BI/BII"),
+        ));
+    }
+    let standard_mark = format!(
+        "{}{}-{}",
+        saddle_type,
+        di.round() as i64,
+        if end_kind == "fixed" { "F" } else { "S" }
+    );
     let shell_t = parent.thickness_mm;
     // NB/T 47065.1：L 为筒体切线间长度（仅统计筒节，不含封头曲面深度）
     let l_span = doc
@@ -385,8 +404,8 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     let ri = di / 2.0;
     let r_od = ri + shell_t;
     let std_dims = catalog::saddle_standard_dims(di, &saddle_type);
-    // BV 为弯制支座，不设横向筋板；元数据不能继续沿用查表筋板数。
-    let rib_count = if is_bent { 0 } else { std_dims.rib_count };
+    // 表 1：小直径（1/2 筋）与大口径（4/6 筋）均设筋板，弯制 BIV/BV 同样按表 5~7 设筋。
+    let rib_count = std_dims.rib_count;
     let wear_t = input.wear_plate_thickness_mm.unwrap_or(if use_std {
         std_dims.wear_thk_mm
     } else {
@@ -581,7 +600,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
 
         // 4) 筋板（NB/T 47065.1-2018 图 1~11：全部焊在单腹板同一侧，底部轴宽 b2、顶部轴宽 b3；
         //    DN≥1000 时最外侧 2 块为平行腹板斜边的斜筋板，内侧 2 或 4 块为按净距 l3 排布的竖直筋板）
-        if !preview && !is_bent && rib_count > 0 {
+        if !preview && rib_count > 0 {
             let r_trim = r_od + 0.2;
             let mut needs_rib_trim = false;
             let r_contact = if with_wear {
@@ -820,18 +839,20 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             "solid.move",
             json!({ "bodies": [body], "translate": [dx, 0.0, 0.0] }),
         )?;
-        if !preview {
+        let measured_mass_kg = if preview {
+            0.0
+        } else {
             cmd(
                 "material.assign",
                 json!({ "bodies": [body], "material": host_material }),
             )?;
-        }
-        // 用宿主实测体积/质量作为 BOM 单重，避免解析公式漏算筋板、垫板与焊缝坡口。
-        let measured = cmd("inspect.measure", json!({ "bodies": [body] }))?;
-        let measured_mass_kg = measured["bodies"][0]["mass_g"]
-            .as_f64()
-            .map(|g| g / 1000.0)
-            .unwrap_or(0.0);
+            // 用宿主实测体积/质量作为 BOM 单重，避免解析公式漏算筋板、垫板与焊缝坡口。
+            let measured = cmd("inspect.measure", json!({ "bodies": [body] }))?;
+            measured["bodies"][0]["mass_g"]
+                .as_f64()
+                .map(|g| g / 1000.0)
+                .unwrap_or(0.0)
+        };
 
         let mut params = Map::new();
         params.insert("saddle_type".into(), json!(saddle_type));
@@ -874,6 +895,8 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         params.insert("bolt_hole_mm".into(), json!(std_dims.bolt_hole_mm));
         params.insert("bolt_slot_len_mm".into(), json!(std_dims.bolt_slot_len_mm));
         params.insert("representation".into(), json!(rep));
+        params.insert("standard_mark".into(), json!(&standard_mark));
+        params.insert("bent".into(), json!(is_bent));
         params.insert("standard".into(), json!("NB/T 47065.1-2018"));
         params.insert("standard_ref".into(), json!("NB/T 47065.1-2018"));
         params.insert("geometry_mass_kg".into(), json!(measured_mass_kg));
@@ -907,6 +930,8 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         "preview": preview,
         "kind": "saddle",
         "saddle_type": saddle_type,
+        "standard_mark": standard_mark,
+        "bent": is_bent,
         "id": first_id,
         "ids": created_ids,
         "paired": pair_mode,
@@ -1020,6 +1045,21 @@ mod tests {
         assert!((ys[1] + 263.0).abs() < 1e-6);
         assert!((ys[2] - 263.0).abs() < 1e-6);
         assert!((ys[3] - 545.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn small_saddle_without_l3_keeps_two_edge_ribs() {
+        // 表 5/6 无 l3 列（l3=0）：DN168 底板宽 180、每侧内缩 5 → bottom_half=85，δ3=8
+        // 2 块筋板应贴底板两端对称布置，而不是退化成居中 1 块
+        let ys = vertical_rib_y_centers(2, 85.0, 8.0, 0.0, 15.0);
+        assert_eq!(ys.len(), 2);
+        assert!((ys[0] + 81.0).abs() < 1e-6);
+        assert!((ys[1] - 81.0).abs() < 1e-6);
+        // 表 7 DN500：l3=250、δ3=8 → 中心距 258，中心 ±129
+        let ys500 = vertical_rib_y_centers(2, 225.0, 8.0, 250.0, 15.0);
+        assert_eq!(ys500.len(), 2);
+        assert!((ys500[0] + 129.0).abs() < 1e-6);
+        assert!((ys500[1] - 129.0).abs() < 1e-6);
     }
 
     #[test]

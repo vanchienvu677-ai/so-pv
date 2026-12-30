@@ -1,0 +1,280 @@
+{
+  "name": "insert-nozzle",
+  "effect": "edit",
+  "input_schema": {
+    "type": "object",
+    "required": [
+      "parent_id",
+      "dn"
+    ],
+    "properties": {
+      "target_body": {
+        "$ref": "#/$defs/target_body"
+      },
+      "parent_id": {
+        "type": "string",
+        "title": "父主构件 ID",
+        "description": "支持筒节、椭圆/球形/碟形/平盖封头或锥段",
+        "x-solidcraft-section": "定位与接管",
+        "x-solidcraft-choices": "hook"
+      },
+      "dn": {
+        "type": "number",
+        "title": "公称直径 DN (mm)",
+        "description": "支持 DN15 ~ DN800",
+        "default": 100
+      },
+      "tag": {
+        "type": "string",
+        "title": "管口位号",
+        "description": "如 N1；留空自动编号"
+      },
+      "angle_deg": {
+        "type": "number",
+        "title": "方位角 (°)",
+        "description": "沿 +X 看，0° 为 +Y，顺时针",
+        "default": 0
+      },
+      "axial_pos_mm": {
+        "type": "number",
+        "title": "轴向位置 (mm)",
+        "description": "筒节管口自父件切线量起；封头管口可留空"
+      },
+      "axial_ref": {
+        "$ref": "#/$defs/axial_ref"
+      },
+      "radial_offset_mm": {
+        "type": "number",
+        "title": "封头偏心距 (mm)",
+        "description": "挂在封头时使用，0 为中心管口",
+        "default": 0
+      },
+      "pipe_series": {
+        "type": "string",
+        "title": "接管系列",
+        "default": "A",
+        "oneOf": [
+          {
+            "const": "A",
+            "title": "A 系列（英制/大外径）"
+          },
+          {
+            "const": "B",
+            "title": "B 系列（公制/小外径）"
+          }
+        ]
+      },
+      "pipe_od_mm": {
+        "type": "number",
+        "title": "接管外径 (mm)",
+        "description": "留空按 A/B 系列表取值"
+      },
+      "pipe_thickness_mm": {
+        "type": "number",
+        "title": "接管壁厚 (mm)",
+        "default": 6.0
+      },
+      "projection_from": {
+        "type": "string",
+        "title": "外伸基准",
+        "default": "shell_od",
+        "oneOf": [
+          {
+            "const": "shell_od",
+            "title": "自筒体外壁量起"
+          },
+          {
+            "const": "flange_face",
+            "title": "自法兰密封面量起"
+          }
+        ]
+      },
+      "projection_mm": {
+        "type": "number",
+        "title": "外伸长度 (mm)",
+        "default": 200
+      },
+      "inner_protrusion_mm": {
+        "type": "number",
+        "title": "内伸长度 (mm)",
+        "default": 0
+      },
+      "forged_neck": {
+        "type": "boolean",
+        "title": "整体补强锻件接管 (NB/T 47008-2017 / 04-1484)",
+        "description": "启用后生成变径锻件接管，免补强圈",
+        "default": false
+      },
+      "flange_standard": {
+        "type": "string",
+        "title": "法兰标准",
+        "default": "HG/T 20592-2009",
+        "oneOf": [
+          {
+            "const": "HG/T 20592-2009",
+            "title": "HG/T 20592-2009（PN 欧洲体系）"
+          },
+          {
+            "const": "HG/T 20615-2009",
+            "title": "HG/T 20615-2009（Class 美洲体系）"
+          },
+          {
+            "const": "GB/T 9124.1-2019",
+            "title": "GB/T 9124.1-2019（国标 PN 系列）"
+          },
+          {
+            "const": "GB/T 9124.2-2019",
+            "title": "GB/T 9124.2-2019（国标 Class 系列）"
+          },
+          {
+            "const": "ASME B16.47 Series A",
+            "title": "ASME B16.47-2020 A系列（大口径 DN650~1200）"
+          }
+        ],
+        "x-solidcraft-visible-when": {
+          "field": "with_flange",
+          "eq": true
+        }
+      },
+      "pressure_rating": {
+        "$ref": "#/$defs/pressure_rating"
+      },
+      "flange_type": {
+        "type": "string",
+        "title": "法兰型式",
+        "default": "WN",
+        "oneOf": [
+          {
+            "const": "WN",
+            "title": "带颈对焊 (WN)",
+            "x-solidcraft-image": "images/flg-wn.png"
+          },
+          {
+            "const": "SO",
+            "title": "带颈平焊 (SO · 短颈)",
+            "x-solidcraft-image": "images/flg-so.png"
+          },
+          {
+            "const": "PL",
+            "title": "板式平焊 (PL · 无颈)",
+            "x-solidcraft-image": "images/flg-pl.png"
+          },
+          {
+            "const": "SW",
+            "title": "承插焊 (SW · ≤DN80)",
+            "x-solidcraft-image": "images/flg-sw.png"
+          },
+          {
+            "const": "BL",
+            "title": "法兰盖/盲板 (BL)",
+            "x-solidcraft-image": "images/flg-bl.png"
+          },
+          {
+            "const": "FORGED_NECK",
+            "title": "整体锻件长高颈 (NB/T 47008-2017 · 04-1484)",
+            "x-solidcraft-image": "images/flg-forged.png"
+          }
+        ],
+        "x-solidcraft-visible-when": {
+          "field": "with_flange",
+          "eq": true
+        }
+      },
+      "facing": {
+        "type": "string",
+        "title": "密封面",
+        "oneOf": [
+          {
+            "const": "RF",
+            "title": "RF 突面",
+            "x-solidcraft-image": "images/facing-rf.png"
+          },
+          {
+            "const": "FF",
+            "title": "FF 全平面",
+            "x-solidcraft-image": "images/facing-ff.png"
+          },
+          {
+            "const": "M",
+            "title": "M 凸面",
+            "x-solidcraft-image": "images/facing-m.png"
+          },
+          {
+            "const": "FM",
+            "title": "FM 凹面",
+            "x-solidcraft-image": "images/facing-fm.png"
+          },
+          {
+            "const": "T",
+            "title": "T 榫面",
+            "x-solidcraft-image": "images/facing-t.png"
+          },
+          {
+            "const": "TG",
+            "title": "TG 槽面",
+            "x-solidcraft-image": "images/facing-tg.png"
+          },
+          {
+            "const": "RJ",
+            "title": "RJ 环连接面",
+            "x-solidcraft-image": "images/facing-rj.png"
+          }
+        ],
+        "default": "RF",
+        "x-solidcraft-visible-when": {
+          "field": "with_flange",
+          "eq": true
+        }
+      },
+      "with_flange": {
+        "type": "boolean",
+        "title": "生成法兰盘实体",
+        "default": true,
+        "x-solidcraft-section": "法兰、密封面与紧固件"
+      },
+      "with_blind": {
+        "type": "boolean",
+        "title": "带盲板/法兰盖 (BL)",
+        "default": false,
+        "x-solidcraft-visible-when": {
+          "field": "with_flange",
+          "eq": true
+        }
+      },
+      "with_gusset": {
+        "type": "boolean",
+        "title": "带小管口加强筋 (DN≤40)",
+        "default": false
+      },
+      "material": {
+        "$ref": "#/$defs/material_default_s30408_x_solidcraft_section_"
+      },
+      "if_revision": {
+        "$ref": "#/$defs/if_revision"
+      },
+      "with_bolt_holes": {
+        "type": "boolean",
+        "title": "生成标准螺栓孔",
+        "default": true,
+        "x-solidcraft-visible-when": {
+          "field": "with_flange",
+          "eq": true
+        }
+      },
+      "cut_opening": {
+        "type": "boolean",
+        "title": "切除父壳体开孔",
+        "default": false
+      },
+      "edit_id": {
+        "$ref": "#/$defs/edit_id"
+      }
+    },
+    "x-solidcraft-icon": "icons/insert-nozzle.svg",
+    "x-solidcraft-field-order": "declared",
+    "title": "法兰管口",
+    "x-solidcraft-sections": "collapsible",
+    "x-solidcraft-submit-label": "生成 / 更新管口"
+  },
+  "dialog_hook": true
+}

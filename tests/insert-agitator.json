@@ -1,0 +1,25 @@
+{
+  "entry": "insert-agitator",
+  "description": "在筒节 shell_1 上安装 YE3+BLD 桨式搅拌器总成",
+  "design": "base_shell.sc",
+  "params": {
+    "parent_id": "shell_1",
+    "motor_series": "YE3",
+    "motor_power_kw": 5.5,
+    "reducer_series": "BLD",
+    "speed_rpm": 85,
+    "frame_type": "DJ",
+    "seal_type": "single_mech",
+    "impeller_type": "paddle",
+    "impeller_stages": 2,
+    "material": "S30408",
+    "if_revision": 1
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true
+      }
+    }
+  }
+}

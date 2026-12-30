@@ -1,0 +1,280 @@
+{
+  "name": "pv-catalog-lookup",
+  "effect": "read",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "kind": {
+        "type": "string",
+        "title": "查询类别",
+        "default": "hx_tube",
+        "oneOf": [
+          {
+            "const": "hx_tube",
+            "title": "GB/T 151-2026 换热管/折流板/拉杆/管孔公差"
+          },
+          {
+            "const": "elbow",
+            "title": "GB/T 12459-2025 90° 对焊弯头 (LR/SR)"
+          },
+          {
+            "const": "safety_valve",
+            "title": "GB/T 12243-2021 弹簧安全阀"
+          },
+          {
+            "const": "rupture_disc",
+            "title": "GB/T 567.1-2012 爆破片安全装置"
+          },
+          {
+            "const": "breather_arrestor",
+            "title": "SY/T 0511.1-2010 呼吸阀 / GB 5908-2024 阻火器"
+          },
+          {
+            "const": "material",
+            "title": "金属/复合板/钢衬材质与通气孔红线"
+          },
+          {
+            "const": "rigid_ring",
+            "title": "NB/T 47065.5-2018 刚性环支座 (A/B型)"
+          },
+          {
+            "const": "handhole",
+            "title": "HG/T 21529~21531-2014 钢制手孔"
+          },
+          {
+            "const": "ax_lug",
+            "title": "HG/T 21574-2018 AX 型轴式吊耳"
+          },
+          {
+            "const": "pwht",
+            "title": "GB/T 150.4-2024 表4 焊后热处理 (PWHT) 判定"
+          },
+          {
+            "const": "skirt_chair",
+            "title": "NB/T 47041-2014 裙座地脚螺栓座 (M24~M90)"
+          },
+          {
+            "const": "groove",
+            "title": "GB/T 985.1-2008/985.2-2008 焊接坡口推荐尺寸"
+          }
+        ]
+      },
+      "tube_od_mm": {
+        "type": "number",
+        "title": "换热管外径 (mm)",
+        "default": 25,
+        "x-solidcraft-visible-when": {
+          "field": "kind",
+          "eq": "hx_tube"
+        }
+      },
+      "shell_dn_mm": {
+        "type": "number",
+        "title": "换热器壳体公称直径 DN (mm)",
+        "default": 1200,
+        "x-solidcraft-visible-when": {
+          "field": "kind",
+          "eq": "hx_tube"
+        }
+      },
+      "unsupported_span_mm": {
+        "type": "number",
+        "title": "折流板最大无支撑跨距 (mm)",
+        "default": 600,
+        "x-solidcraft-visible-when": {
+          "field": "kind",
+          "eq": "hx_tube"
+        }
+      },
+      "grade": {
+        "type": "string",
+        "title": "级别(I/II)或材质牌号",
+        "description": "换热器填 I/II；材质查表填牌号如 Q345R+PTFE / 12Cr2Mo1R / S22053",
+        "default": "I"
+      },
+      "dn": {
+        "type": "number",
+        "title": "公称直径 DN (mm)",
+        "default": 100
+      },
+      "radius_kind": {
+        "type": "string",
+        "title": "弯头曲率半径",
+        "default": "LR",
+        "oneOf": [
+          {
+            "const": "LR",
+            "title": "LR 长半径 (1.5D)"
+          },
+          {
+            "const": "SR",
+            "title": "SR 短半径 (1.0D)"
+          }
+        ],
+        "x-solidcraft-visible-when": {
+          "field": "kind",
+          "eq": "elbow"
+        }
+      },
+      "pn_bar": {
+        "type": "number",
+        "title": "公称压力 PN (bar)",
+        "default": 16
+      },
+      "device_kind": {
+        "type": "string",
+        "title": "呼吸阀/阻火器类型",
+        "default": "BREATHER",
+        "oneOf": [
+          {
+            "const": "BREATHER",
+            "title": "BREATHER 呼吸阀 (SY/T 0511.1-2010)"
+          },
+          {
+            "const": "ARRESTOR",
+            "title": "ARRESTOR 阻火器 (GB 5908-2024 / GB/T 13347-2010)"
+          },
+          {
+            "const": "COMBINED",
+            "title": "COMBINED 阻火呼吸阀"
+          }
+        ],
+        "x-solidcraft-visible-when": {
+          "field": "kind",
+          "eq": "breather_arrestor"
+        }
+      },
+      "series": {
+        "type": "string",
+        "title": "刚性环系列",
+        "default": "A",
+        "oneOf": [
+          {
+            "const": "A",
+            "title": "A 型（轻型）"
+          },
+          {
+            "const": "B",
+            "title": "B 型（重型）"
+          }
+        ],
+        "x-solidcraft-visible-when": {
+          "field": "kind",
+          "eq": "rigid_ring"
+        }
+      },
+      "standard": {
+        "type": "string",
+        "title": "手孔标准",
+        "default": "HG/T 21530-2014",
+        "x-solidcraft-visible-when": {
+          "field": "kind",
+          "eq": "handhole"
+        }
+      },
+      "rating": {
+        "type": "string",
+        "title": "压力等级",
+        "default": "PN16",
+        "x-solidcraft-visible-when": {
+          "field": "kind",
+          "eq": "handhole"
+        }
+      },
+      "load_ton": {
+        "type": "number",
+        "title": "额定起重量 (t)",
+        "default": 10,
+        "x-solidcraft-visible-when": {
+          "field": "kind",
+          "eq": "ax_lug"
+        }
+      },
+      "thickness_mm": {
+        "type": "number",
+        "title": "焊缝/母材厚度 (mm)",
+        "description": "PWHT 判定或 GB/T 985.1/985.2-2008 坡口查表用",
+        "default": 20
+      },
+      "bolt_spec": {
+        "type": "string",
+        "title": "地脚螺栓规格 (M24~M90)",
+        "default": "M36",
+        "x-solidcraft-visible-when": {
+          "field": "kind",
+          "eq": "skirt_chair"
+        }
+      },
+      "weld_standard": {
+        "type": "string",
+        "title": "焊接坡口标准",
+        "default": "985.1",
+        "oneOf": [
+          {
+            "const": "985.1",
+            "title": "GB/T 985.1-2008（焊条/气保/氩弧焊）"
+          },
+          {
+            "const": "985.2",
+            "title": "GB/T 985.2-2008（埋弧焊）"
+          }
+        ],
+        "x-solidcraft-visible-when": {
+          "field": "kind",
+          "eq": "groove"
+        }
+      },
+      "groove_type": {
+        "type": "string",
+        "title": "坡口型式",
+        "default": "SingleV",
+        "oneOf": [
+          {
+            "const": "SquareI",
+            "title": "I 形坡口 (SquareI)",
+            "x-solidcraft-image": "images/groove-flange.png"
+          },
+          {
+            "const": "SingleV",
+            "title": "V 形坡口 (SingleV)",
+            "x-solidcraft-image": "images/groove-v.png"
+          },
+          {
+            "const": "DoubleX",
+            "title": "X 形双面坡口 (DoubleX)",
+            "x-solidcraft-image": "images/groove-x.png"
+          },
+          {
+            "const": "SingleU",
+            "title": "U 形坡口 (SingleU)",
+            "x-solidcraft-image": "images/groove-u.png"
+          },
+          {
+            "const": "DoubleU",
+            "title": "双 U 形坡口 (DoubleU)",
+            "x-solidcraft-image": "images/groove-du.png"
+          },
+          {
+            "const": "FilletSingle",
+            "title": "单面角焊缝 (FilletSingle)",
+            "x-solidcraft-image": "images/groove-sv.png"
+          },
+          {
+            "const": "FilletDouble",
+            "title": "双面角焊缝 (FilletDouble)",
+            "x-solidcraft-image": "images/groove-k.png"
+          }
+        ],
+        "x-solidcraft-visible-when": {
+          "field": "kind",
+          "eq": "groove"
+        }
+      }
+    },
+    "x-solidcraft-icon": "icons/pv-catalog.svg",
+    "x-solidcraft-field-order": "declared",
+    "title": "国标/行标查表",
+    "x-solidcraft-preview": false,
+    "x-solidcraft-submit-label": "查询标准参数"
+  }
+}

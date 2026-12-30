@@ -5,7 +5,7 @@ use super::{num, round2};
 use crate::catalog;
 use crate::craft::plugin::ui::Datum;
 use crate::mass;
-use crate::schema::Document;
+use crate::schema::{Attachment, Document};
 use crate::store;
 use crate::topology;
 use serde_json::json;
@@ -26,6 +26,8 @@ pub(super) struct EngineeringMetrics {
     pub(super) volume_m3: f64,
     pub(super) inner_area_m2: f64,
     pub(super) metal_kg: f64,
+    /// 纯参数化估算质量（无论是否实测都按 `mass.rs` 累加），供面板凭证对比实测质量时复用，避免再估一遍。
+    pub(super) parametric_metal_kg: f64,
     pub(super) measured_bodies: usize,
     pub(super) total_bodies: usize,
     pub(super) cg_mm: Option<[f64; 3]>,
@@ -105,6 +107,22 @@ fn item_body_names(params: &serde_json::Map<String, serde_json::Value>) -> Vec<&
         }
     }
     out
+}
+
+/// 自动刷新时允许做 B-Rep 全量实测的受管实体上限（与单批 `inspect.measure` 大小一致）。
+/// 超过这个数量说明实测要拆多批，提交后自动刷新改走参数化快速刷新，手动「刷新」再实测。
+pub(super) const AUTO_MEASURE_BODY_LIMIT: usize = 128;
+
+/// 粗略统计受管实体数量（按 `params` 里的 `body` / `sub_bodies` 字段，不访问宿主）。
+pub(super) fn managed_body_count(doc: &Document) -> usize {
+    let Some(a) = doc.assembly() else {
+        return 0;
+    };
+    a.main_components
+        .iter()
+        .map(|c| item_body_names(&c.params).len())
+        .chain(a.attachments.iter().map(|t| item_body_names(&t.params).len()))
+        .sum()
 }
 
 /// 分批调用宿主 `inspect.measure` 获取受管实体（含管束等 `sub_bodies`）的真实 B-Rep 体积、表面积与质心，
@@ -244,12 +262,7 @@ fn build_per_item_audit(
         audit_one(&c.id, &c.kind, &bodies, rho, param_kg);
     }
     for att in &a.attachments {
-        let rho = catalog::density_kg_m3(
-            att.params
-                .get("material")
-                .and_then(|v| v.as_str())
-                .unwrap_or("Q345R"),
-        );
+        let rho = attachment_density_kg_m3(att);
         let bodies = item_body_names(&att.params);
         let param_kg = mass::attachment_mass_kg(att);
         audit_one(&att.id, &att.kind, &bodies, rho, param_kg);
@@ -329,6 +342,7 @@ pub(super) fn estimate_metrics_with_measured(
                 }
             }
             m.measured_bodies += hit_count;
+            m.parametric_metal_kg += param_kg;
             // 只有当该构件下所有受管实体都被完整实测时才采用 B-Rep 实测重量，
             // 防止超 2048 实体截断时把已测半数当全件总重导致严重低估。
             if !bodies.is_empty() && hit_count == bodies.len() {
@@ -365,12 +379,7 @@ pub(super) fn estimate_metrics_with_measured(
     }
 
     for att in &a.attachments {
-        let rho = catalog::density_kg_m3(
-            att.params
-                .get("material")
-                .and_then(|v| v.as_str())
-                .unwrap_or("Q345R"),
-        );
+        let rho = attachment_density_kg_m3(att);
         let bodies = item_body_names(&att.params);
         let param_kg = mass::attachment_mass_kg(att);
         record_mass(&bodies, rho, param_kg, &mut m);
@@ -388,13 +397,41 @@ pub(super) fn estimate_metrics_with_measured(
 
 /// 按六大工程类别汇总设备质量并写入 `/chart/mass/x` 与 `/chart/mass/y`（与 `estimate_metrics_with_measured` 同源）。
 /// 类别编号：1 筒节 · 2 封头/锥段 · 3 管口/人孔/法兰 · 4 支座/加强圈 · 5 管束/盘管 · 6 内件/附件。
+/// 解析附属件用于 B-Rep 实测质量换算的材料密度（kg/m³）：
+/// 防腐衬里（如 IIR/NR/CR/PTFE/PO）优先查衬里密度，避免按基体碳钢 7850 kg/m³ 放大 6 倍。
+fn attachment_density_kg_m3(att: &Attachment) -> f64 {
+    let is_lining = att.kind == "lining"
+        || att.params.get("internal_type").and_then(|v| v.as_str()) == Some("lining");
+    if is_lining {
+        if let Some(code) = att
+            .params
+            .get("lining_code")
+            .or_else(|| att.params.get("lining_material"))
+            .or_else(|| att.params.get("material"))
+            .and_then(|v| v.as_str())
+        {
+            if let Some(lin) = crate::standards::data::materials_data::lookup_lining(code)
+                .or_else(|| catalog::lining_spec(code))
+            {
+                return lin.density_kg_m3;
+            }
+        }
+    }
+    catalog::density_kg_m3(
+        att.params
+            .get("material")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Q345R"),
+    )
+}
+
 fn mass_bucket_index(kind: &str) -> usize {
     match kind {
         "shell" => 0,
         "elliptical_head" | "spherical_head" | "dished_head" | "flat_head" | "cone" => 1,
         "nozzle_manhole" | "repad" | "vessel_flange" => 2,
         "saddle" | "vertical_support" | "stiffener_ring" => 3,
-        "tube_bundle" | "heating_coil" => 4,
+        "tube_bundle" | "heating_coil" | "agitator" => 4,
         _ => 5,
     }
 }
@@ -433,12 +470,7 @@ pub(super) fn push_mass_chart(
             buckets[mass_bucket_index(&c.kind)] += kg;
         }
         for att in &a.attachments {
-            let rho = catalog::density_kg_m3(
-                att.params
-                    .get("material")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("Q345R"),
-            );
+            let rho = attachment_density_kg_m3(att);
             let bodies = item_body_names(&att.params);
             let kg = sum_measured(&bodies, rho).unwrap_or_else(|| mass::attachment_mass_kg(att));
             buckets[mass_bucket_index(&att.kind)] += kg;
@@ -585,5 +617,27 @@ mod tests {
         let (items, anomalies) = build_per_item_audit(&doc, &measured, true);
         assert_eq!(items[0]["truncated"], json!(true));
         assert!(anomalies.is_empty(), "被截断时不应误报缺体异常");
+    }
+
+    #[test]
+    fn lining_attachment_uses_rubber_density_not_steel() {
+        let att = Attachment {
+            id: "lining_1".into(),
+            kind: "lining".into(),
+            parent_id: Some("shell_1".into()),
+            component: Some("LINING_IIR".into()),
+            params: json!({
+                "lining_code": "IIR",
+                "material": "Q345R",
+                "body": "lining_body",
+                "mass_kg": 120.0
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: Map::new(),
+        };
+        let rho = attachment_density_kg_m3(&att);
+        assert!((rho - 1200.0).abs() < 150.0, "衬胶应按丁基橡胶密度而非碳钢 7850: {rho}");
     }
 }

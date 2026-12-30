@@ -53,6 +53,32 @@ pub fn manhole_dims(standard: &str, dn: f64, rating: &str) -> ManholeDims {
         || dn <= 260.0
     {
         let hh = crate::standards::data::parts_ext_data::handhole_dims(standard, dn, rating);
+        // 严格按 HG/T 21528~21535-2014 原表区分铰链距 A、把手偏心距 B 与铰链跨距 L：
+        // - 21532（回转盖带颈对焊手孔）：DN250 PN40 A=255, B=120 / PN63 A=270, B=140，L=200，d=16
+        // - 21535（回转盖快开手孔）：DN150 A=140 / DN250 A=205，侧缘把手
+        // - 21534（旋柄快开手孔）：DN150 A=235(半距117.5), L=277, L1=220, H2=170 / DN250 A=360(半距180), L=415, L1=350, H2=227
+        // - 21528/21529/21530/21531（无铰链普通手孔）与 21533（常压快开手孔）：铰链距 A=0
+        let (hinge_a, handle_b, hinge_span, hinge_pin, davit_h) = if orig_u.contains("21532") {
+            if rat_u.contains("63") {
+                (270.0, 140.0, 200.0, 16.0, 0.0)
+            } else {
+                (255.0, 120.0, 200.0, 16.0, 0.0)
+            }
+        } else if orig_u.contains("21535") {
+            if dn >= 200.0 {
+                (205.0, 160.0, 60.0, 16.0, 0.0)
+            } else {
+                (140.0, 120.0, 60.0, 16.0, 0.0)
+            }
+        } else if orig_u.contains("21534") {
+            if dn >= 200.0 {
+                (180.0, 350.0, 415.0, 16.0, 227.0)
+            } else {
+                (117.5, 220.0, 277.0, 14.0, 170.0)
+            }
+        } else {
+            (0.0, 0.0, 0.0, 0.0, 0.0)
+        };
         return ManholeDims {
             pipe_od_mm: hh.pipe_od_mm,
             flange_od_mm: hh.flange_od_mm,
@@ -63,12 +89,12 @@ pub fn manhole_dims(standard: &str, dn: f64, rating: &str) -> ManholeDims {
             bolt_count: hh.bolt_count,
             bolt_dia_mm: hh.bolt_dia_mm,
             bolt_len_mm: hh.bolt_len_mm,
-            hinge_a_mm: hh.flange_od_mm * 0.65,
-            handle_b_mm: 100.0,
-            hinge_span_l_mm: 120.0,
-            hinge_pin_d_mm: 16.0,
+            hinge_a_mm: hinge_a,
+            handle_b_mm: handle_b,
+            hinge_span_l_mm: hinge_span,
+            hinge_pin_d_mm: hinge_pin,
             is_davit_hang: false,
-            davit_h3_mm: 0.0,
+            davit_h3_mm: davit_h,
             ellipse_short_mm: None,
         };
     }
@@ -213,12 +239,26 @@ pub fn manhole_dims(standard: &str, dn: f64, rating: &str) -> ManholeDims {
         if let Some(vf) = vessel_flange_dims("NB/T 47021-2012", pn_mpa, dn_key)
             .or_else(|| vessel_flange_dims("NB/T 47021-2012", 1.6, dn_key))
         {
-            let bolt_dia = if vf.bolt_hole_mm <= 19.0 { 16.0 } else { 20.0 };
-            let cover_thk = (vf.thickness_mm - 4.0).max(22.0);
+            // 按 NB/T 47021-2012 螺栓孔径反推标准螺栓公称直径（避免 M24/M27 被误判成 M20）
+            let bolt_dia = if vf.bolt_hole_mm <= 19.0 {
+                16.0
+            } else if vf.bolt_hole_mm <= 23.0 {
+                20.0
+            } else if vf.bolt_hole_mm <= 27.0 {
+                24.0
+            } else if vf.bolt_hole_mm <= 31.0 {
+                27.0
+            } else {
+                30.0
+            };
+            // 按 GB/T 150.3-2024 螺栓法兰平盖公式估算（K=0.30, 保守 [σ]=150 MPa, 含 2 mm 腐蚀裕量），且不薄于法兰环厚
+            let cover_calc = (dn_key * (0.30 * pn_mpa / 150.0).sqrt()).ceil() + 2.0;
+            let cover_thk = cover_calc.max(vf.thickness_mm).max(22.0);
             let bolt_len =
                 ((vf.thickness_mm + cover_thk + 2.0 * bolt_dia + 25.0) / 5.0).ceil() * 5.0;
+            // 容器法兰以筒节内径 DN 为基准，默认取常规人孔筒节壁厚 10 mm（即外径 DN + 20 mm）
             return ManholeDims {
-                pipe_od_mm: dn_key + 16.0,
+                pipe_od_mm: dn_key + 20.0,
                 flange_od_mm: vf.od_mm,
                 flange_thk_mm: vf.thickness_mm,
                 cover_thk_mm: cover_thk,
@@ -989,7 +1029,7 @@ pub fn manhole_hub_dims(
 }
 
 /// 人孔/手孔 RF 突面直径与突面高度（mm）。
-/// 常压（21515/21528）、槽平面快开（21525/21533/21534）与 FS 平面快开（21526/21527）均无 RF 突面，返回 None。
+/// 常压（21515/21528）、槽平面快开（21525/21533/21534）与 FS/TG 平面快开（21526/21527/21535）均无 RF 突面，返回 None。
 pub fn manhole_rf_dims(standard: &str, dn: f64, rating: &str) -> Option<(f64, f64)> {
     let std_u = standard.to_ascii_uppercase();
     if std_u.contains("21515")
@@ -999,6 +1039,7 @@ pub fn manhole_rf_dims(standard: &str, dn: f64, rating: &str) -> Option<(f64, f6
         || std_u.contains("21528")
         || std_u.contains("21533")
         || std_u.contains("21534")
+        || std_u.contains("21535")
     {
         return None;
     }
@@ -1014,12 +1055,37 @@ pub fn manhole_rf_dims(standard: &str, dn: f64, rating: &str) -> Option<(f64, f6
         || std_u.contains("21529")
         || std_u.contains("21530")
         || std_u.contains("21531")
-        || std_u.contains("21532")
-        || std_u.contains("21535");
+        || std_u.contains("21532");
     if !is_manhole {
         return None;
     }
     facing_dims(rating, dn).map(|(d, _, _)| (d, 2.0))
+}
+
+/// 判断人孔/手孔标准是否支持 MFM（凹凸面）与 TG（榫槽面）密封面。
+/// 仅带颈平焊与带颈对焊人孔/手孔（HG/T 21517/21518/21520/21521/21523/21524/21530/21531/21532）支持 RF/MFM/TG 切换。
+pub fn manhole_supports_mfm_tg(standard: &str) -> bool {
+    let u = standard.to_ascii_uppercase();
+    u.contains("21517")
+        || u.contains("21518")
+        || u.contains("21520")
+        || u.contains("21521")
+        || u.contains("21523")
+        || u.contains("21524")
+        || u.contains("21530")
+        || u.contains("21531")
+        || u.contains("21532")
+}
+
+/// HG/T 21517/21518/21520/21521/21523/21524/21530/21531/21532-2014 非 RF 密封面（MFM 凹凸面 / TG 榫槽面）相对 RF 突面的尺寸修正量：
+/// 返回 `(cover_b1_delta_mm, h2_delta_mm)`，原表 MFM/TG 盖净厚 b1 减 3.5 mm、H2 减 5.0 mm。
+pub fn manhole_facing_delta_mm(facing: &str) -> (f64, f64) {
+    let f = facing.trim().to_ascii_uppercase();
+    if f.contains("MFM") || f.contains("TG") || f.contains("凹凸") || f.contains("榫槽") {
+        (-3.5, -5.0)
+    } else {
+        (0.0, 0.0)
+    }
 }
 
 /// 强类型人孔/手孔把手语义定义（彻底消除 `handle_b_mm` 在不同国标中“偏心距 / 双把手间距 / 旋柄长”的语义混用）。
@@ -1175,23 +1241,50 @@ pub fn manhole_attachment_specs(
         );
     }
     if is_handhole {
-        // HG/T 21528~21535：所有非快开手孔盖正面均设 U 形提手把手（带铰链手孔按偏心距 b，普通平板手孔居中 0.0）
-        let handle = ManholeHandleSpec::SingleFaceOffset {
-            offset_b_mm: if dims.handle_b_mm > 10.0 {
-                dims.handle_b_mm
-            } else {
-                0.0
-            },
-            bar_len_mm: 96.0,
-            height_mm: 46.0,
-            leg_r_mm: 6.0,
-        };
+        // 严格按 HG/T 21528~21535-2014 原图区分手孔启闭机构与把手：
+        // - 21532（回转盖带颈对焊手孔）：4 耳板回转铰链（L=200, d=16）+ 偏心 U 形把手
+        // - 21535（回转盖快开手孔）：3 耳板紧凑铰链 + 盖板侧缘 U 形把手
+        // - 21533（常压快开手孔）：压紧卡板 + 单活节螺栓快开，无三耳板铰链、无盖面 U 形把手
+        // - 21528/21529/21530/21531（常压与法兰手孔）：无铰链，仅盖面居中单只 U 形提手把手（长 120 mm）
+        if u.contains("21532") {
+            return (
+                ManholeMechanismSpec::FourLugSwingHinge {
+                    pin_center_a_mm: dims.hinge_a_mm,
+                    span_l_mm: dims.hinge_span_l_mm.max(200.0),
+                    pin_d_mm: dims.hinge_pin_d_mm.max(16.0),
+                },
+                ManholeHandleSpec::SingleFaceOffset {
+                    offset_b_mm: dims.handle_b_mm,
+                    bar_len_mm: 120.0,
+                    height_mm: 55.0,
+                    leg_r_mm: 6.0,
+                },
+            );
+        }
+        if u.contains("21535") {
+            return (
+                ManholeMechanismSpec::ThreeLugCompactHinge {
+                    pin_center_a_mm: dims.hinge_a_mm,
+                    pin_d_mm: dims.hinge_pin_d_mm.max(16.0),
+                },
+                ManholeHandleSpec::SideEdge {
+                    bar_len_mm: dims.handle_b_mm.max(120.0),
+                    height_mm: 50.0,
+                    leg_r_mm: 6.0,
+                },
+            );
+        }
+        if u.contains("21533") {
+            return (ManholeMechanismSpec::None, ManholeHandleSpec::None);
+        }
         return (
-            ManholeMechanismSpec::ThreeLugCompactHinge {
-                pin_center_a_mm: dims.hinge_a_mm,
-                pin_d_mm: dims.hinge_pin_d_mm,
+            ManholeMechanismSpec::None,
+            ManholeHandleSpec::SingleFaceOffset {
+                offset_b_mm: 0.0,
+                bar_len_mm: 120.0,
+                height_mm: 46.0,
+                leg_r_mm: 6.0,
             },
-            handle,
         );
     }
 

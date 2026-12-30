@@ -1,0 +1,65 @@
+{
+  "name": "insert-shell",
+  "effect": "edit",
+  "input_schema": {
+    "type": "object",
+    "required": [
+      "diameter_mm",
+      "nominal_thickness_mm",
+      "length_mm"
+    ],
+    "properties": {
+      "diameter_basis": {
+        "$ref": "#/$defs/diameter_basis"
+      },
+      "diameter_mm": {
+        "type": "number",
+        "title": "直径 (mm)",
+        "description": "按直径基准填写；ID 基准时为内径 Di",
+        "default": 2400
+      },
+      "nominal_thickness_mm": {
+        "type": "number",
+        "title": "名义壁厚 δn (mm)",
+        "default": 14
+      },
+      "negative_tolerance_mm": {
+        "type": "number",
+        "title": "钢板负偏差 C1 (mm)",
+        "default": 0.3
+      },
+      "corrosion_allowance_mm": {
+        "type": "number",
+        "title": "腐蚀裕量 C2 (mm)",
+        "default": 2.0
+      },
+      "length_mm": {
+        "type": "number",
+        "title": "筒节长度 L (mm)",
+        "default": 4000
+      },
+      "longitudinal_seam_angle_deg": {
+        "type": "number",
+        "title": "纵焊缝方位角 (°)",
+        "description": "自 0° 基准顺时针；自动记入焊缝清册",
+        "default": 0
+      },
+      "material": {
+        "$ref": "#/$defs/material_default_q345r"
+      },
+      "if_revision": {
+        "$ref": "#/$defs/if_revision"
+      },
+      "edit_id": {
+        "$ref": "#/$defs/edit_id"
+      }
+    },
+    "x-solidcraft-icon": "icons/insert-shell.svg",
+    "x-solidcraft-field-order": "declared",
+    "title": "筒节",
+    "x-solidcraft-submit-label": "生成 / 更新筒节",
+    "x-solidcraft-sections": "collapsible"
+  },
+  "job": true,
+  "dialog_hook": true
+}

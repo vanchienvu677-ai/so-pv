@@ -15,9 +15,9 @@ pub struct SeiLadderDims {
     pub rung_diameter_mm: f64,
     pub handrail_diameter_mm: f64,
     pub handrail_wall_mm: f64,
-    /// GB 4053.3-2009：标高 2m ≤ H < 20m 时扶手/护栏高度（≥1050 mm）。
+    /// GB 4053.3-2025（2027-01-01 实施；此前 2009 版仍有效）：2m ≤ H < 20m 时扶手/护栏高度（≥1050 mm）。
     pub handrail_height_mm: f64,
-    /// GB 4053.3-2009：标高 H ≥ 20m 时扶手/护栏高度（≥1200 mm）。
+    /// GB 4053.3-2025：标高 H ≥ 20m 时扶手/护栏高度（≥1200 mm）。
     pub handrail_height_high_mm: f64,
 }
 
@@ -27,13 +27,13 @@ pub struct SeiCageDims {
     pub hoop_thick_mm: f64,
     pub rod_length_mm: f64,
     pub rod_thick_mm: f64,
-    /// GB 4053.1-2009 5.7.4：护笼内侧宽度/直径（650~800 mm，取 700 mm）。
+    /// GB 4053.1-2025 6.4.1：护笼内侧宽度/直径（650~800 mm，取 700 mm）。
     pub width_mm: f64,
-    /// GB 4053.1-2009 5.7.4：踏棍中心线起护笼内侧深度（650~800 mm，取 700 mm）。
+    /// GB 4053.1-2025 6.4.1：踏棍中心线起护笼内侧深度（650~800 mm，取 700 mm）。
     pub depth_mm: f64,
     pub hoop_spacing_mm: f64,
     pub rod_spacing_mm: f64,
-    /// GB 4053.1-2009 5.7.6：护笼底部距基准面高度（2100~3000 mm）。
+    /// GB 4053.1-2025 6.6：护笼底部距基准面高度（2100~3000 mm）。
     pub start_height_mm: f64,
 }
 
@@ -51,21 +51,23 @@ pub struct SeiPlatformDims {
     pub grating_cross_thick_mm: f64,
     pub grating_cross_height_mm: f64,
     pub grating_offset_mm: f64,
-    /// GB 4053.3-2009 5.2.2：标高 2m ≤ H < 20m 护栏高度（≥1050 mm）。
+    /// GB 4053.3-2025 5.1（2027-01-01 实施）：2m ≤ H < 20m 护栏高度 ≥1050 mm。
     pub rail_height_mm: f64,
-    /// GB 4053.3-2009 5.2.3：标高 H ≥ 20m 护栏高度（≥1200 mm）。
+    /// GB 4053.3-2025 5.1：标高 H ≥ 20m 护栏高度 ≥1200 mm。
     pub rail_height_high_mm: f64,
-    /// GB 4053.3-2009 5.6.1：平台踢脚板高度（≥100 mm）。
+    /// GB 4053.3-2025：平台踢脚板高度 ≥100 mm。
     pub toeboard_height_mm: f64,
     pub post_spacing_mm: f64,
     pub rail_tube_diameter_mm: f64,
     pub rail_tube_wall_mm: f64,
 }
 
-/// 按 GB 4053.3-2009 第 5.2.2 / 5.2.3 条根据安装标高（mm）返回强制护栏高度：
-/// 标高 `< 20_000 mm` 取 `1050 mm`，标高 `≥ 20_000 mm` 强制取 `1200 mm`。
+/// 按 GB 4053.3-2025 5.1（2027-01-01 实施；此前 GB 4053.3-2009 仍有效）根据临空高度（mm）返回强制护栏高度：
+/// 临空高度 `< 2000 mm` 取 `900 mm`，`2000 ≤ H < 20000 mm` 取 `1050 mm`，`≥ 20000 mm` 取 `1200 mm`。
 pub const fn gb4053_rail_height_mm(elevation_mm: f64) -> f64 {
-    if elevation_mm >= 20_000.0 {
+    if elevation_mm < 2000.0 {
+        900.0
+    } else if elevation_mm >= 20_000.0 {
         1200.0
     } else {
         1050.0
@@ -122,9 +124,11 @@ pub const SEI_LADDER: SeiLadderDims = SeiLadderDims {
     handrail_height_high_mm: 1200.0,
 };
 
+/// GB 4053.1-2025 6.3（2027-01-01 实施）：水平笼箍截面不小于 50 mm×6 mm 扁钢，立杆不小于 40 mm×5 mm。
+/// 源 JSON 的笼箍 40×5 不满足 2025 版最小截面，此处强制取 50×6。
 pub const SEI_CAGE: SeiCageDims = SeiCageDims {
-    hoop_height_mm: 40.0,
-    hoop_thick_mm: 5.0,
+    hoop_height_mm: 50.0,
+    hoop_thick_mm: 6.0,
     rod_length_mm: 40.0,
     rod_thick_mm: 5.0,
     width_mm: 700.0,

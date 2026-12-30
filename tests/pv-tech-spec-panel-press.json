@@ -1,0 +1,21 @@
+{
+  "entry": "pv-tech-spec",
+  "description": "面板工具栏「特性表」press 事件：接受事件信封键并写入默认腔体",
+  "design": "base_shell.sc",
+  "ui_event": {
+    "panel": "vessel",
+    "event": "press",
+    "path": "pv-tech-spec",
+    "row": null,
+    "value": null
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "chamber_id": "ch_1",
+        "chamber_count": 1
+      }
+    }
+  }
+}

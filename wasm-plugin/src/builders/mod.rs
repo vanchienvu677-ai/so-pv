@@ -6,9 +6,11 @@
 //! - `vertical_support`：5 类立式支座（耳座/裙座/腿式/支承式/刚性环）。
 
 pub mod accessory;
+pub mod agitator;
 pub mod coil;
 pub mod cone;
 pub mod internal;
+pub mod lining;
 pub mod manhole;
 pub mod nozzle;
 pub mod repad;

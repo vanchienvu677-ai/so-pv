@@ -1,9 +1,6 @@
 //! 设备结构树、管口/焊缝列表、工程凭证（Receipts）投影与模型一致性状态判定。
 
-use super::metrics::{
-    estimate_metrics, estimate_metrics_with_measured, push_mass_chart, EngineeringMetrics,
-    MeasuredBody,
-};
+use super::metrics::{estimate_metrics_with_measured, push_mass_chart, EngineeringMetrics, MeasuredBody};
 use super::{int, num, round2, round3, text};
 use crate::craft::plugin::ui::Datum;
 use crate::schema::{Attachment, Document, MainComponent};
@@ -29,6 +26,7 @@ pub(super) fn kind_label(kind: &str) -> &'static str {
         "saddle" => "鞍座",
         "vertical_support" => "立式支座",
         "heating_coil" => "加热盘管",
+        "agitator" => "搅拌器总成",
         "tube_bundle" => "换热器管束",
         "demister" => "丝网除沫器",
         "impingement_plate" => "防冲板",
@@ -47,6 +45,11 @@ pub(super) fn kind_label(kind: &str) -> &'static str {
         "breather_valve" => "呼吸阀",
         "flame_arrestor" => "阻火器",
         "elbow" => "90°对焊弯头",
+        "tee" => "等径三通",
+        "reducer" => "同心异径管",
+        "pipe_cap" => "对焊管帽",
+        "spectacle_blind" => "8字盲板",
+        "steel_beam" => "热轧型钢",
         "platform" => "操作平台",
         "ladder" => "钢直梯",
         _ => "构件",
@@ -172,6 +175,19 @@ pub(super) fn spec_of(kind: &str, params: &serde_json::Map<String, serde_json::V
             g("coil_diameter_mm").unwrap_or(0.0),
             g("turns").unwrap_or(0.0)
         ),
+        "agitator" => format!(
+            "{} {:.1}kW · {} · Ø{:.0}",
+            params
+                .get("motor_model")
+                .and_then(|v| v.as_str())
+                .unwrap_or("YE3"),
+            g("motor_power_kw").unwrap_or(0.0),
+            params
+                .get("reducer_model")
+                .and_then(|v| v.as_str())
+                .unwrap_or("BLD"),
+            g("impeller_diam_mm").unwrap_or(0.0)
+        ),
         "tube_bundle" => format!(
             "Φ{:.0}×{:.1} × {:.0}根 ({:.1}m²)",
             g("tube_od_mm").unwrap_or(25.0),
@@ -281,7 +297,7 @@ pub(super) fn spec_of(kind: &str, params: &serde_json::Map<String, serde_json::V
             params.get("pn_bar").and_then(|v| v.as_i64()).unwrap_or(16)
         ),
         "breather_valve" => format!("SY/T 0511.1-2010 DN{:.0}", g("dn").unwrap_or(100.0)),
-        "flame_arrestor" => format!("GB/T 13347-2010 DN{:.0}", g("dn").unwrap_or(100.0)),
+        "flame_arrestor" => format!("GB 5908-2024 DN{:.0}", g("dn").unwrap_or(100.0)),
         "elbow" => format!(
             "GB/T 12459-2025 {} DN{:.0} R={:.0}",
             params
@@ -290,6 +306,40 @@ pub(super) fn spec_of(kind: &str, params: &serde_json::Map<String, serde_json::V
                 .unwrap_or("LR"),
             g("dn").unwrap_or(100.0),
             g("bend_radius_mm").unwrap_or(152.0)
+        ),
+        "tee" => format!(
+            "GB/T 12459-2025 T DN{:.0} C={:.0}",
+            g("dn").unwrap_or(100.0),
+            g("center_to_end_c_mm").unwrap_or(105.0)
+        ),
+        "reducer" => format!(
+            "GB/T 12459-2025 R(C) DN{:.0}×{:.0} H={:.0}",
+            g("dn").unwrap_or(150.0),
+            g("small_dn").unwrap_or(100.0),
+            g("length_h_mm").unwrap_or(140.0)
+        ),
+        "pipe_cap" => format!(
+            "GB/T 12459-2025 CAP DN{:.0} E={:.0}",
+            g("dn").unwrap_or(100.0),
+            g("length_e_mm").unwrap_or(64.0)
+        ),
+        "spectacle_blind" => format!(
+            "HG/T 21547-2016 DN{:.0} PN{} t={:.0}",
+            g("dn").unwrap_or(100.0),
+            params.get("pn_bar").and_then(|v| v.as_i64()).unwrap_or(16),
+            g("thickness_t_mm").unwrap_or(10.0)
+        ),
+        "steel_beam" => format!(
+            "{} {} L={:.0}",
+            params
+                .get("steel_category")
+                .and_then(|v| v.as_str())
+                .unwrap_or("型钢"),
+            params
+                .get("steel_designation")
+                .and_then(|v| v.as_str())
+                .unwrap_or("[10"),
+            g("beam_length_mm").unwrap_or(1000.0)
         ),
         "platform" => format!(
             "GB 4053.3-2025 W={:.0} {:.0}° ({:.2}m²)",
@@ -393,6 +443,15 @@ pub(super) fn attach_status(
     main_components: &[MainComponent],
     live: Option<&HashSet<String>>,
 ) -> &'static str {
+    attach_status_with(t, live, |pid| main_components.iter().find(|c| c.id == pid))
+}
+
+/// 与 [`attach_status`] 同逻辑，但父件查找由调用方提供（结构树投影一次建好索引，避免 O(附属件×主件)）。
+fn attach_status_with<'a>(
+    t: &Attachment,
+    live: Option<&HashSet<String>>,
+    find_parent: impl Fn(&str) -> Option<&'a MainComponent>,
+) -> &'static str {
     if let Some(names) = live {
         if let Some(comp) = t.component.as_deref().filter(|s| !s.is_empty()) {
             if !names.contains(comp) {
@@ -408,7 +467,7 @@ pub(super) fn attach_status(
     }
     match t.parent_id.as_deref() {
         None => "整机级",
-        Some(pid) => match main_components.iter().find(|c| c.id == pid) {
+        Some(pid) => match find_parent(pid) {
             None => "孤儿(父件缺失)",
             Some(parent) => {
                 if let Some(names) = live {
@@ -476,6 +535,11 @@ pub(super) fn project(
     let mut nozzle_row = 0usize;
     let mut weld_row = 0usize;
     if let Some(a) = assembly {
+        let main_by_id: HashMap<&str, &MainComponent> = a
+            .main_components
+            .iter()
+            .map(|c| (c.id.as_str(), c))
+            .collect();
         data.push(text(format!("/tree/{row}/id"), a.id.clone()));
         data.push(text(format!("/tree/{row}/label"), a.name.clone()));
         let orient_cn = if a.orientation.eq_ignore_ascii_case("vertical") {
@@ -513,7 +577,7 @@ pub(super) fn project(
             row += 1;
         }
         for t in &a.attachments {
-            let status = attach_status(t, &a.main_components, live);
+            let status = attach_status_with(t, live, |pid| main_by_id.get(pid).copied());
             if status.starts_with("模型") || status.starts_with("孤儿") {
                 issue_count += 1;
             }
@@ -770,8 +834,8 @@ fn push_receipts(
         }
     }
 
-    // 4) B-Rep 实测质量核对
-    let param_kg = estimate_metrics(doc).metal_kg;
+    // 4) B-Rep 实测质量核对（纯参数化估算值已在 estimate_metrics_with_measured 里累加，无需重估）
+    let param_kg = metrics.parametric_metal_kg;
     if metrics.measured_bodies == 0 {
         rows.push((
             "r_mass",

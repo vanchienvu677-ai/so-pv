@@ -1,6 +1,6 @@
 //! 报表格式化与基础数据结构（BOM / 管口表共用）。
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub(crate) fn round1(v: f64) -> f64 {
     (v * 10.0).round() / 10.0
@@ -42,7 +42,7 @@ pub(crate) fn hex_nut_mass_kg(bolt_dia_mm: f64) -> f64 {
     (hex_area - hole_area).max(0.0) * m * 7.85e-6
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BomRow {
     pub item_no: usize,
     pub id: String,
@@ -57,7 +57,7 @@ pub struct BomRow {
     pub blank_note: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NozzleRow {
     pub tag: String,
     pub purpose: String,

@@ -1,1 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M 18 10 L 26 10 A 2 2 0 0 1 28 12 L 28 52 A 2 2 0 0 1 26 54 L 18 54 A 2 2 0 0 1 16 52 L 16 12 A 2 2 0 0 1 18 10 Z"/><path d="M 28 16 L 46 16 M 28 48 L 46 48 M 34 24 L 46 24 M 34 40 L 46 40"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M 4 32 L 60 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="4 3" />
+  <path d="M 36 17 L 52 17 C 54.76 17 57 23.72 57 32 C 57 40.28 54.76 47 52 47 L 36 47 Z" fill="none" stroke="currentColor" stroke-width="2.4" />
+  <path d="M 57 32 C 57 40.28 54.76 47 52 47 C 49.24 47 47 40.28 47 32 C 47 23.72 49.24 17 52 17 C 54.76 17 57 23.72 57 32 Z" fill="none" stroke="currentColor" stroke-width="2" />
+  <path d="M 34 13 L 36 13 C 36.55 13 37 13.45 37 14 L 37 50 C 37 50.55 36.55 51 36 51 L 34 51 C 33.45 51 33 50.55 33 50 L 33 14 C 33 13.45 33.45 13 34 13 Z" fill="none" stroke="currentColor" stroke-width="1.8" />
+  <path d="M 22 10 L 33 10 L 33 54 L 22 54 C 18.13 54 15 44.15 15 32 C 15 19.85 18.13 10 22 10 Z" fill="none" stroke="currentColor" stroke-width="2.4" />
+  <path d="M 29 32 C 29 44.15 25.87 54 22 54 C 18.13 54 15 44.15 15 32 C 15 19.85 18.13 10 22 10 C 25.87 10 29 19.85 29 32 Z" fill="none" stroke="currentColor" stroke-width="2.4" />
+  <path d="M 24.6 15 C 24.6 16.44 23.44 17.6 22 17.6 C 20.56 17.6 19.4 16.44 19.4 15 C 19.4 13.56 20.56 12.4 22 12.4 C 23.44 12.4 24.6 13.56 24.6 15 Z" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <path d="M 24.6 49 C 24.6 50.44 23.44 51.6 22 51.6 C 20.56 51.6 19.4 50.44 19.4 49 C 19.4 47.56 20.56 46.4 22 46.4 C 23.44 46.4 24.6 47.56 24.6 49 Z" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <path d="M 19.9 24 C 19.9 25.33 18.83 26.4 17.5 26.4 C 16.17 26.4 15.1 25.33 15.1 24 C 15.1 22.67 16.17 21.6 17.5 21.6 C 18.83 21.6 19.9 22.67 19.9 24 Z" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <path d="M 19.9 40 C 19.9 41.33 18.83 42.4 17.5 42.4 C 16.17 42.4 15.1 41.33 15.1 40 C 15.1 38.67 16.17 37.6 17.5 37.6 C 18.83 37.6 19.9 38.67 19.9 40 Z" fill="none" stroke="currentColor" stroke-width="1.5" />
+  <path d="M 28.9 32 C 28.9 33.33 27.83 34.4 26.5 34.4 C 25.17 34.4 24.1 33.33 24.1 32 C 24.1 30.67 25.17 29.6 26.5 29.6 C 27.83 29.6 28.9 30.67 28.9 32 Z" fill="none" stroke="currentColor" stroke-width="1.5" />
+</svg>

@@ -382,7 +382,7 @@ pub fn run(params: &Value) -> Result<Value, PluginError> {
             }
             Ok(row) => {
                 if store::host_calls_used() + ROW_CALL_PEAK + store::HOST_CALL_RESERVE
-                    > store::HOST_CALL_LIMIT
+                    > store::effective_host_call_limit()
                 {
                     budget_exhausted = true;
                     skipped += 1;

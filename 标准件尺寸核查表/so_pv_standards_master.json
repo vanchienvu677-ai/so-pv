@@ -1,0 +1,2927 @@
+{
+  "schema_version": "so-pv-standards-master/1.0",
+  "source_repo": "so-pv",
+  "counts": {
+    "structural_steel": 70,
+    "sight_glass": 21,
+    "tee": 24,
+    "reducer": 42,
+    "pipe_cap": 24,
+    "spectacle_blind": 35,
+    "pipe_flange_gasket": 70
+  },
+  "structural_steel": [
+    {
+      "cat": "CHANNEL",
+      "desig": "[5",
+      "std": "GB/T 706-2026",
+      "h": 50.0,
+      "b": 37.0,
+      "d": 4.5,
+      "t": 7.0,
+      "area": 6.925,
+      "wt": 5.44
+    },
+    {
+      "cat": "CHANNEL",
+      "desig": "[6.3",
+      "std": "GB/T 706-2026",
+      "h": 63.0,
+      "b": 40.0,
+      "d": 4.8,
+      "t": 7.5,
+      "area": 8.446,
+      "wt": 6.63
+    },
+    {
+      "cat": "CHANNEL",
+      "desig": "[8",
+      "std": "GB/T 706-2026",
+      "h": 80.0,
+      "b": 43.0,
+      "d": 5.0,
+      "t": 8.0,
+      "area": 10.24,
+      "wt": 8.04
+    },
+    {
+      "cat": "CHANNEL",
+      "desig": "[10",
+      "std": "GB/T 706-2026",
+      "h": 100.0,
+      "b": 48.0,
+      "d": 5.3,
+      "t": 8.5,
+      "area": 12.74,
+      "wt": 10.0
+    },
+    {
+      "cat": "CHANNEL",
+      "desig": "[12.6",
+      "std": "GB/T 706-2026",
+      "h": 126.0,
+      "b": 53.0,
+      "d": 5.5,
+      "t": 9.0,
+      "area": 15.69,
+      "wt": 12.3
+    },
+    {
+      "cat": "CHANNEL",
+      "desig": "[14a",
+      "std": "GB/T 706-2026",
+      "h": 140.0,
+      "b": 58.0,
+      "d": 6.0,
+      "t": 9.5,
+      "area": 18.51,
+      "wt": 14.5
+    },
+    {
+      "cat": "CHANNEL",
+      "desig": "[14b",
+      "std": "GB/T 706-2026",
+      "h": 140.0,
+      "b": 60.0,
+      "d": 8.0,
+      "t": 9.5,
+      "area": 21.31,
+      "wt": 16.7
+    },
+    {
+      "cat": "CHANNEL",
+      "desig": "[16a",
+      "std": "GB/T 706-2026",
+      "h": 160.0,
+      "b": 63.0,
+      "d": 6.5,
+      "t": 10.0,
+      "area": 21.95,
+      "wt": 17.2
+    },
+    {
+      "cat": "CHANNEL",
+      "desig": "[16b",
+      "std": "GB/T 706-2026",
+      "h": 160.0,
+      "b": 65.0,
+      "d": 8.5,
+      "t": 10.0,
+      "area": 25.15,
+      "wt": 19.8
+    },
+    {
+      "cat": "CHANNEL",
+      "desig": "[18a",
+      "std": "GB/T 706-2026",
+      "h": 180.0,
+      "b": 68.0,
+      "d": 7.0,
+      "t": 10.5,
+      "area": 25.69,
+      "wt": 20.2
+    },
+    {
+      "cat": "CHANNEL",
+      "desig": "[18b",
+      "std": "GB/T 706-2026",
+      "h": 180.0,
+      "b": 70.0,
+      "d": 9.0,
+      "t": 10.5,
+      "area": 29.29,
+      "wt": 23.0
+    },
+    {
+      "cat": "CHANNEL",
+      "desig": "[20a",
+      "std": "GB/T 706-2026",
+      "h": 200.0,
+      "b": 73.0,
+      "d": 7.0,
+      "t": 11.0,
+      "area": 28.83,
+      "wt": 22.6
+    },
+    {
+      "cat": "CHANNEL",
+      "desig": "[20b",
+      "std": "GB/T 706-2026",
+      "h": 200.0,
+      "b": 75.0,
+      "d": 9.0,
+      "t": 11.0,
+      "area": 32.83,
+      "wt": 25.8
+    },
+    {
+      "cat": "CHANNEL",
+      "desig": "[22a",
+      "std": "GB/T 706-2026",
+      "h": 220.0,
+      "b": 77.0,
+      "d": 7.0,
+      "t": 11.5,
+      "area": 31.83,
+      "wt": 25.0
+    },
+    {
+      "cat": "CHANNEL",
+      "desig": "[22b",
+      "std": "GB/T 706-2026",
+      "h": 220.0,
+      "b": 79.0,
+      "d": 9.0,
+      "t": 11.5,
+      "area": 36.23,
+      "wt": 28.5
+    },
+    {
+      "cat": "CHANNEL",
+      "desig": "[25a",
+      "std": "GB/T 706-2026",
+      "h": 250.0,
+      "b": 78.0,
+      "d": 7.0,
+      "t": 12.0,
+      "area": 34.91,
+      "wt": 27.4
+    },
+    {
+      "cat": "CHANNEL",
+      "desig": "[25b",
+      "std": "GB/T 706-2026",
+      "h": 250.0,
+      "b": 80.0,
+      "d": 9.0,
+      "t": 12.0,
+      "area": 39.91,
+      "wt": 31.3
+    },
+    {
+      "cat": "CHANNEL",
+      "desig": "[28a",
+      "std": "GB/T 706-2026",
+      "h": 280.0,
+      "b": 82.0,
+      "d": 7.5,
+      "t": 12.5,
+      "area": 40.02,
+      "wt": 31.4
+    },
+    {
+      "cat": "CHANNEL",
+      "desig": "[28b",
+      "std": "GB/T 706-2026",
+      "h": 280.0,
+      "b": 84.0,
+      "d": 9.5,
+      "t": 12.5,
+      "area": 45.62,
+      "wt": 35.8
+    },
+    {
+      "cat": "CHANNEL",
+      "desig": "[30a",
+      "std": "GB/T 706-2026",
+      "h": 300.0,
+      "b": 85.0,
+      "d": 7.5,
+      "t": 13.5,
+      "area": 43.89,
+      "wt": 34.5
+    },
+    {
+      "cat": "CHANNEL",
+      "desig": "[32a",
+      "std": "GB/T 706-2026",
+      "h": 320.0,
+      "b": 88.0,
+      "d": 8.0,
+      "t": 14.0,
+      "area": 48.5,
+      "wt": 38.1
+    },
+    {
+      "cat": "IBEAM",
+      "desig": "I10",
+      "std": "GB/T 706-2026",
+      "h": 100.0,
+      "b": 68.0,
+      "d": 4.5,
+      "t": 7.6,
+      "area": 14.33,
+      "wt": 11.3
+    },
+    {
+      "cat": "IBEAM",
+      "desig": "I12.6",
+      "std": "GB/T 706-2026",
+      "h": 126.0,
+      "b": 74.0,
+      "d": 5.0,
+      "t": 8.4,
+      "area": 18.1,
+      "wt": 14.2
+    },
+    {
+      "cat": "IBEAM",
+      "desig": "I14",
+      "std": "GB/T 706-2026",
+      "h": 140.0,
+      "b": 80.0,
+      "d": 5.5,
+      "t": 9.1,
+      "area": 21.5,
+      "wt": 16.9
+    },
+    {
+      "cat": "IBEAM",
+      "desig": "I16",
+      "std": "GB/T 706-2026",
+      "h": 160.0,
+      "b": 88.0,
+      "d": 6.0,
+      "t": 9.9,
+      "area": 26.11,
+      "wt": 20.5
+    },
+    {
+      "cat": "IBEAM",
+      "desig": "I18",
+      "std": "GB/T 706-2026",
+      "h": 180.0,
+      "b": 94.0,
+      "d": 6.5,
+      "t": 10.7,
+      "area": 30.74,
+      "wt": 24.1
+    },
+    {
+      "cat": "IBEAM",
+      "desig": "I20a",
+      "std": "GB/T 706-2026",
+      "h": 200.0,
+      "b": 100.0,
+      "d": 7.0,
+      "t": 11.4,
+      "area": 35.55,
+      "wt": 27.9
+    },
+    {
+      "cat": "IBEAM",
+      "desig": "I20b",
+      "std": "GB/T 706-2026",
+      "h": 200.0,
+      "b": 102.0,
+      "d": 9.0,
+      "t": 11.4,
+      "area": 39.55,
+      "wt": 31.1
+    },
+    {
+      "cat": "IBEAM",
+      "desig": "I22a",
+      "std": "GB/T 706-2026",
+      "h": 220.0,
+      "b": 110.0,
+      "d": 7.5,
+      "t": 12.3,
+      "area": 42.1,
+      "wt": 33.1
+    },
+    {
+      "cat": "IBEAM",
+      "desig": "I22b",
+      "std": "GB/T 706-2026",
+      "h": 220.0,
+      "b": 112.0,
+      "d": 9.5,
+      "t": 12.3,
+      "area": 46.5,
+      "wt": 36.5
+    },
+    {
+      "cat": "IBEAM",
+      "desig": "I25a",
+      "std": "GB/T 706-2026",
+      "h": 250.0,
+      "b": 116.0,
+      "d": 8.0,
+      "t": 13.0,
+      "area": 48.51,
+      "wt": 38.1
+    },
+    {
+      "cat": "IBEAM",
+      "desig": "I25b",
+      "std": "GB/T 706-2026",
+      "h": 250.0,
+      "b": 118.0,
+      "d": 10.0,
+      "t": 13.0,
+      "area": 53.51,
+      "wt": 42.0
+    },
+    {
+      "cat": "IBEAM",
+      "desig": "I28a",
+      "std": "GB/T 706-2026",
+      "h": 280.0,
+      "b": 122.0,
+      "d": 8.5,
+      "t": 13.7,
+      "area": 55.37,
+      "wt": 43.5
+    },
+    {
+      "cat": "IBEAM",
+      "desig": "I28b",
+      "std": "GB/T 706-2026",
+      "h": 280.0,
+      "b": 124.0,
+      "d": 10.5,
+      "t": 13.7,
+      "area": 60.97,
+      "wt": 47.9
+    },
+    {
+      "cat": "IBEAM",
+      "desig": "I32a",
+      "std": "GB/T 706-2026",
+      "h": 320.0,
+      "b": 130.0,
+      "d": 9.5,
+      "t": 15.0,
+      "area": 67.12,
+      "wt": 52.7
+    },
+    {
+      "cat": "IBEAM",
+      "desig": "I32b",
+      "std": "GB/T 706-2026",
+      "h": 320.0,
+      "b": 132.0,
+      "d": 11.5,
+      "t": 15.0,
+      "area": 73.52,
+      "wt": 57.7
+    },
+    {
+      "cat": "ANGLE",
+      "desig": "L40x4",
+      "std": "GB/T 706-2026",
+      "h": 40.0,
+      "b": 40.0,
+      "d": 4.0,
+      "t": 4.0,
+      "area": 3.086,
+      "wt": 2.42
+    },
+    {
+      "cat": "ANGLE",
+      "desig": "L40x5",
+      "std": "GB/T 706-2026",
+      "h": 40.0,
+      "b": 40.0,
+      "d": 5.0,
+      "t": 5.0,
+      "area": 3.792,
+      "wt": 2.98
+    },
+    {
+      "cat": "ANGLE",
+      "desig": "L50x5",
+      "std": "GB/T 706-2026",
+      "h": 50.0,
+      "b": 50.0,
+      "d": 5.0,
+      "t": 5.0,
+      "area": 4.803,
+      "wt": 3.77
+    },
+    {
+      "cat": "ANGLE",
+      "desig": "L50x6",
+      "std": "GB/T 706-2026",
+      "h": 50.0,
+      "b": 50.0,
+      "d": 6.0,
+      "t": 6.0,
+      "area": 5.688,
+      "wt": 4.46
+    },
+    {
+      "cat": "ANGLE",
+      "desig": "L63x5",
+      "std": "GB/T 706-2026",
+      "h": 63.0,
+      "b": 63.0,
+      "d": 5.0,
+      "t": 5.0,
+      "area": 6.143,
+      "wt": 4.82
+    },
+    {
+      "cat": "ANGLE",
+      "desig": "L63x6",
+      "std": "GB/T 706-2026",
+      "h": 63.0,
+      "b": 63.0,
+      "d": 6.0,
+      "t": 6.0,
+      "area": 7.288,
+      "wt": 5.72
+    },
+    {
+      "cat": "ANGLE",
+      "desig": "L75x6",
+      "std": "GB/T 706-2026",
+      "h": 75.0,
+      "b": 75.0,
+      "d": 6.0,
+      "t": 6.0,
+      "area": 8.797,
+      "wt": 6.91
+    },
+    {
+      "cat": "ANGLE",
+      "desig": "L75x8",
+      "std": "GB/T 706-2026",
+      "h": 75.0,
+      "b": 75.0,
+      "d": 8.0,
+      "t": 8.0,
+      "area": 11.5,
+      "wt": 9.03
+    },
+    {
+      "cat": "ANGLE",
+      "desig": "L80x6",
+      "std": "GB/T 706-2026",
+      "h": 80.0,
+      "b": 80.0,
+      "d": 6.0,
+      "t": 6.0,
+      "area": 9.397,
+      "wt": 7.38
+    },
+    {
+      "cat": "ANGLE",
+      "desig": "L80x8",
+      "std": "GB/T 706-2026",
+      "h": 80.0,
+      "b": 80.0,
+      "d": 8.0,
+      "t": 8.0,
+      "area": 12.3,
+      "wt": 9.66
+    },
+    {
+      "cat": "ANGLE",
+      "desig": "L90x8",
+      "std": "GB/T 706-2026",
+      "h": 90.0,
+      "b": 90.0,
+      "d": 8.0,
+      "t": 8.0,
+      "area": 13.94,
+      "wt": 10.9
+    },
+    {
+      "cat": "ANGLE",
+      "desig": "L90x10",
+      "std": "GB/T 706-2026",
+      "h": 90.0,
+      "b": 90.0,
+      "d": 10.0,
+      "t": 10.0,
+      "area": 17.17,
+      "wt": 13.5
+    },
+    {
+      "cat": "ANGLE",
+      "desig": "L100x8",
+      "std": "GB/T 706-2026",
+      "h": 100.0,
+      "b": 100.0,
+      "d": 8.0,
+      "t": 8.0,
+      "area": 15.64,
+      "wt": 12.3
+    },
+    {
+      "cat": "ANGLE",
+      "desig": "L100x10",
+      "std": "GB/T 706-2026",
+      "h": 100.0,
+      "b": 100.0,
+      "d": 10.0,
+      "t": 10.0,
+      "area": 19.26,
+      "wt": 15.1
+    },
+    {
+      "cat": "ANGLE",
+      "desig": "L100x12",
+      "std": "GB/T 706-2026",
+      "h": 100.0,
+      "b": 100.0,
+      "d": 12.0,
+      "t": 12.0,
+      "area": 22.8,
+      "wt": 17.9
+    },
+    {
+      "cat": "ANGLE",
+      "desig": "L125x10",
+      "std": "GB/T 706-2026",
+      "h": 125.0,
+      "b": 125.0,
+      "d": 10.0,
+      "t": 10.0,
+      "area": 24.37,
+      "wt": 19.1
+    },
+    {
+      "cat": "ANGLE",
+      "desig": "L125x12",
+      "std": "GB/T 706-2026",
+      "h": 125.0,
+      "b": 125.0,
+      "d": 12.0,
+      "t": 12.0,
+      "area": 28.91,
+      "wt": 22.7
+    },
+    {
+      "cat": "ANGLE",
+      "desig": "L140x12",
+      "std": "GB/T 706-2026",
+      "h": 140.0,
+      "b": 140.0,
+      "d": 12.0,
+      "t": 12.0,
+      "area": 32.51,
+      "wt": 25.5
+    },
+    {
+      "cat": "HBEAM",
+      "desig": "HW100x100",
+      "std": "GB/T 11263-2024",
+      "h": 100.0,
+      "b": 100.0,
+      "d": 6.0,
+      "t": 8.0,
+      "area": 21.58,
+      "wt": 16.9
+    },
+    {
+      "cat": "HBEAM",
+      "desig": "HW125x125",
+      "std": "GB/T 11263-2024",
+      "h": 125.0,
+      "b": 125.0,
+      "d": 6.5,
+      "t": 9.0,
+      "area": 30.0,
+      "wt": 23.6
+    },
+    {
+      "cat": "HBEAM",
+      "desig": "HW150x150",
+      "std": "GB/T 11263-2024",
+      "h": 150.0,
+      "b": 150.0,
+      "d": 7.0,
+      "t": 10.0,
+      "area": 39.64,
+      "wt": 31.1
+    },
+    {
+      "cat": "HBEAM",
+      "desig": "HW175x175",
+      "std": "GB/T 11263-2024",
+      "h": 175.0,
+      "b": 175.0,
+      "d": 7.5,
+      "t": 11.0,
+      "area": 51.42,
+      "wt": 40.4
+    },
+    {
+      "cat": "HBEAM",
+      "desig": "HW200x200",
+      "std": "GB/T 11263-2024",
+      "h": 200.0,
+      "b": 200.0,
+      "d": 8.0,
+      "t": 12.0,
+      "area": 63.53,
+      "wt": 49.9
+    },
+    {
+      "cat": "HBEAM",
+      "desig": "HW250x250",
+      "std": "GB/T 11263-2024",
+      "h": 250.0,
+      "b": 250.0,
+      "d": 9.0,
+      "t": 14.0,
+      "area": 91.43,
+      "wt": 71.8
+    },
+    {
+      "cat": "HBEAM",
+      "desig": "HW300x300",
+      "std": "GB/T 11263-2024",
+      "h": 300.0,
+      "b": 300.0,
+      "d": 10.0,
+      "t": 15.0,
+      "area": 118.5,
+      "wt": 93.0
+    },
+    {
+      "cat": "HBEAM",
+      "desig": "HM150x100",
+      "std": "GB/T 11263-2024",
+      "h": 148.0,
+      "b": 100.0,
+      "d": 6.0,
+      "t": 9.0,
+      "area": 26.34,
+      "wt": 20.7
+    },
+    {
+      "cat": "HBEAM",
+      "desig": "HM200x150",
+      "std": "GB/T 11263-2024",
+      "h": 194.0,
+      "b": 150.0,
+      "d": 6.0,
+      "t": 9.0,
+      "area": 38.1,
+      "wt": 29.9
+    },
+    {
+      "cat": "HBEAM",
+      "desig": "HM250x175",
+      "std": "GB/T 11263-2024",
+      "h": 244.0,
+      "b": 175.0,
+      "d": 7.0,
+      "t": 11.0,
+      "area": 55.49,
+      "wt": 43.6
+    },
+    {
+      "cat": "HBEAM",
+      "desig": "HM300x200",
+      "std": "GB/T 11263-2024",
+      "h": 294.0,
+      "b": 200.0,
+      "d": 8.0,
+      "t": 12.0,
+      "area": 71.05,
+      "wt": 55.8
+    },
+    {
+      "cat": "HBEAM",
+      "desig": "HN150x75",
+      "std": "GB/T 11263-2024",
+      "h": 150.0,
+      "b": 75.0,
+      "d": 5.0,
+      "t": 7.0,
+      "area": 17.84,
+      "wt": 14.0
+    },
+    {
+      "cat": "HBEAM",
+      "desig": "HN200x100",
+      "std": "GB/T 11263-2024",
+      "h": 200.0,
+      "b": 100.0,
+      "d": 5.5,
+      "t": 8.0,
+      "area": 26.66,
+      "wt": 20.9
+    },
+    {
+      "cat": "HBEAM",
+      "desig": "HN250x125",
+      "std": "GB/T 11263-2024",
+      "h": 250.0,
+      "b": 125.0,
+      "d": 6.0,
+      "t": 9.0,
+      "area": 36.95,
+      "wt": 29.0
+    },
+    {
+      "cat": "HBEAM",
+      "desig": "HN300x150",
+      "std": "GB/T 11263-2024",
+      "h": 300.0,
+      "b": 150.0,
+      "d": 6.5,
+      "t": 9.0,
+      "area": 46.78,
+      "wt": 36.7
+    },
+    {
+      "cat": "HBEAM",
+      "desig": "HN400x200",
+      "std": "GB/T 11263-2024",
+      "h": 400.0,
+      "b": 200.0,
+      "d": 8.0,
+      "t": 13.0,
+      "area": 83.37,
+      "wt": 65.4
+    }
+  ],
+  "sight_glass": [
+    {
+      "std": "NB/T 47017-2011",
+      "dn": 50.0,
+      "rat": "PN0.6",
+      "D": 115.0,
+      "K": 85.0,
+      "L": 14.0,
+      "gd": 65.0,
+      "n": 4,
+      "wt": 3.1
+    },
+    {
+      "std": "NB/T 47017-2011",
+      "dn": 80.0,
+      "rat": "PN0.6",
+      "D": 165.0,
+      "K": 125.0,
+      "L": 18.0,
+      "gd": 100.0,
+      "n": 4,
+      "wt": 6.2
+    },
+    {
+      "std": "NB/T 47017-2011",
+      "dn": 100.0,
+      "rat": "PN0.6",
+      "D": 200.0,
+      "K": 160.0,
+      "L": 18.0,
+      "gd": 125.0,
+      "n": 8,
+      "wt": 10.4
+    },
+    {
+      "std": "NB/T 47017-2011",
+      "dn": 125.0,
+      "rat": "PN0.6",
+      "D": 220.0,
+      "K": 180.0,
+      "L": 18.0,
+      "gd": 150.0,
+      "n": 8,
+      "wt": 14.2
+    },
+    {
+      "std": "NB/T 47017-2011",
+      "dn": 150.0,
+      "rat": "PN0.6",
+      "D": 250.0,
+      "K": 210.0,
+      "L": 18.0,
+      "gd": 175.0,
+      "n": 8,
+      "wt": 18.6
+    },
+    {
+      "std": "NB/T 47017-2011",
+      "dn": 200.0,
+      "rat": "PN0.6",
+      "D": 315.0,
+      "K": 270.0,
+      "L": 22.0,
+      "gd": 225.0,
+      "n": 8,
+      "wt": 31.5
+    },
+    {
+      "std": "NB/T 47017-2011",
+      "dn": 50.0,
+      "rat": "PN1.0",
+      "D": 115.0,
+      "K": 85.0,
+      "L": 14.0,
+      "gd": 65.0,
+      "n": 4,
+      "wt": 3.3
+    },
+    {
+      "std": "NB/T 47017-2011",
+      "dn": 80.0,
+      "rat": "PN1.0",
+      "D": 165.0,
+      "K": 125.0,
+      "L": 18.0,
+      "gd": 100.0,
+      "n": 4,
+      "wt": 6.6
+    },
+    {
+      "std": "NB/T 47017-2011",
+      "dn": 100.0,
+      "rat": "PN1.0",
+      "D": 200.0,
+      "K": 160.0,
+      "L": 18.0,
+      "gd": 125.0,
+      "n": 8,
+      "wt": 11.2
+    },
+    {
+      "std": "NB/T 47017-2011",
+      "dn": 125.0,
+      "rat": "PN1.0",
+      "D": 220.0,
+      "K": 180.0,
+      "L": 18.0,
+      "gd": 150.0,
+      "n": 8,
+      "wt": 15.5
+    },
+    {
+      "std": "NB/T 47017-2011",
+      "dn": 150.0,
+      "rat": "PN1.0",
+      "D": 250.0,
+      "K": 210.0,
+      "L": 18.0,
+      "gd": 175.0,
+      "n": 8,
+      "wt": 20.4
+    },
+    {
+      "std": "NB/T 47017-2011",
+      "dn": 200.0,
+      "rat": "PN1.0",
+      "D": 315.0,
+      "K": 270.0,
+      "L": 22.0,
+      "gd": 225.0,
+      "n": 8,
+      "wt": 36.8
+    },
+    {
+      "std": "NB/T 47017-2011",
+      "dn": 50.0,
+      "rat": "PN1.6",
+      "D": 125.0,
+      "K": 95.0,
+      "L": 14.0,
+      "gd": 65.0,
+      "n": 4,
+      "wt": 3.9
+    },
+    {
+      "std": "NB/T 47017-2011",
+      "dn": 80.0,
+      "rat": "PN1.6",
+      "D": 175.0,
+      "K": 135.0,
+      "L": 18.0,
+      "gd": 100.0,
+      "n": 8,
+      "wt": 7.8
+    },
+    {
+      "std": "NB/T 47017-2011",
+      "dn": 100.0,
+      "rat": "PN1.6",
+      "D": 210.0,
+      "K": 170.0,
+      "L": 18.0,
+      "gd": 125.0,
+      "n": 8,
+      "wt": 13.4
+    },
+    {
+      "std": "NB/T 47017-2011",
+      "dn": 125.0,
+      "rat": "PN1.6",
+      "D": 240.0,
+      "K": 195.0,
+      "L": 22.0,
+      "gd": 150.0,
+      "n": 8,
+      "wt": 19.2
+    },
+    {
+      "std": "NB/T 47017-2011",
+      "dn": 150.0,
+      "rat": "PN1.6",
+      "D": 270.0,
+      "K": 225.0,
+      "L": 22.0,
+      "gd": 175.0,
+      "n": 8,
+      "wt": 25.8
+    },
+    {
+      "std": "NB/T 47017-2011",
+      "dn": 50.0,
+      "rat": "PN2.5",
+      "D": 135.0,
+      "K": 100.0,
+      "L": 18.0,
+      "gd": 65.0,
+      "n": 4,
+      "wt": 4.8
+    },
+    {
+      "std": "NB/T 47017-2011",
+      "dn": 80.0,
+      "rat": "PN2.5",
+      "D": 185.0,
+      "K": 145.0,
+      "L": 18.0,
+      "gd": 100.0,
+      "n": 8,
+      "wt": 9.6
+    },
+    {
+      "std": "NB/T 47017-2011",
+      "dn": 100.0,
+      "rat": "PN2.5",
+      "D": 225.0,
+      "K": 180.0,
+      "L": 22.0,
+      "gd": 125.0,
+      "n": 8,
+      "wt": 16.5
+    },
+    {
+      "std": "NB/T 47017-2011",
+      "dn": 125.0,
+      "rat": "PN2.5",
+      "D": 260.0,
+      "K": 210.0,
+      "L": 22.0,
+      "gd": 150.0,
+      "n": 8,
+      "wt": 24.0
+    }
+  ],
+  "tee": [
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 15,
+      "od_series_i_mm": 21.3,
+      "od_series_ii_mm": 18.0,
+      "center_to_end_c_mm": 25.0,
+      "branch_to_end_m_mm": 25.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 20,
+      "od_series_i_mm": 26.9,
+      "od_series_ii_mm": 25.0,
+      "center_to_end_c_mm": 29.0,
+      "branch_to_end_m_mm": 29.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 25,
+      "od_series_i_mm": 33.7,
+      "od_series_ii_mm": 32.0,
+      "center_to_end_c_mm": 38.0,
+      "branch_to_end_m_mm": 38.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 32,
+      "od_series_i_mm": 42.4,
+      "od_series_ii_mm": 38.0,
+      "center_to_end_c_mm": 48.0,
+      "branch_to_end_m_mm": 48.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 40,
+      "od_series_i_mm": 48.3,
+      "od_series_ii_mm": 45.0,
+      "center_to_end_c_mm": 57.0,
+      "branch_to_end_m_mm": 57.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 50,
+      "od_series_i_mm": 60.3,
+      "od_series_ii_mm": 57.0,
+      "center_to_end_c_mm": 64.0,
+      "branch_to_end_m_mm": 64.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 65,
+      "od_series_i_mm": 73.0,
+      "od_series_ii_mm": 76.0,
+      "center_to_end_c_mm": 76.0,
+      "branch_to_end_m_mm": 76.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 80,
+      "od_series_i_mm": 88.9,
+      "od_series_ii_mm": 89.0,
+      "center_to_end_c_mm": 86.0,
+      "branch_to_end_m_mm": 86.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 100,
+      "od_series_i_mm": 114.3,
+      "od_series_ii_mm": 108.0,
+      "center_to_end_c_mm": 105.0,
+      "branch_to_end_m_mm": 105.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 125,
+      "od_series_i_mm": 141.3,
+      "od_series_ii_mm": 133.0,
+      "center_to_end_c_mm": 124.0,
+      "branch_to_end_m_mm": 124.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 150,
+      "od_series_i_mm": 168.3,
+      "od_series_ii_mm": 159.0,
+      "center_to_end_c_mm": 143.0,
+      "branch_to_end_m_mm": 143.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 200,
+      "od_series_i_mm": 219.1,
+      "od_series_ii_mm": 219.0,
+      "center_to_end_c_mm": 178.0,
+      "branch_to_end_m_mm": 178.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 250,
+      "od_series_i_mm": 273.0,
+      "od_series_ii_mm": 273.0,
+      "center_to_end_c_mm": 216.0,
+      "branch_to_end_m_mm": 216.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 300,
+      "od_series_i_mm": 323.9,
+      "od_series_ii_mm": 325.0,
+      "center_to_end_c_mm": 254.0,
+      "branch_to_end_m_mm": 254.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 350,
+      "od_series_i_mm": 355.6,
+      "od_series_ii_mm": 377.0,
+      "center_to_end_c_mm": 279.0,
+      "branch_to_end_m_mm": 279.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 400,
+      "od_series_i_mm": 406.4,
+      "od_series_ii_mm": 426.0,
+      "center_to_end_c_mm": 305.0,
+      "branch_to_end_m_mm": 305.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 450,
+      "od_series_i_mm": 457.0,
+      "od_series_ii_mm": 480.0,
+      "center_to_end_c_mm": 343.0,
+      "branch_to_end_m_mm": 343.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 500,
+      "od_series_i_mm": 508.0,
+      "od_series_ii_mm": 530.0,
+      "center_to_end_c_mm": 381.0,
+      "branch_to_end_m_mm": 381.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 600,
+      "od_series_i_mm": 610.0,
+      "od_series_ii_mm": 630.0,
+      "center_to_end_c_mm": 432.0,
+      "branch_to_end_m_mm": 432.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 700,
+      "od_series_i_mm": 711.0,
+      "od_series_ii_mm": 720.0,
+      "center_to_end_c_mm": 521.0,
+      "branch_to_end_m_mm": 521.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 800,
+      "od_series_i_mm": 813.0,
+      "od_series_ii_mm": 820.0,
+      "center_to_end_c_mm": 597.0,
+      "branch_to_end_m_mm": 597.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 900,
+      "od_series_i_mm": 914.0,
+      "od_series_ii_mm": 0.0,
+      "center_to_end_c_mm": 673.0,
+      "branch_to_end_m_mm": 673.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 1000,
+      "od_series_i_mm": 1016.0,
+      "od_series_ii_mm": 0.0,
+      "center_to_end_c_mm": 749.0,
+      "branch_to_end_m_mm": 749.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 1200,
+      "od_series_i_mm": 1219.0,
+      "od_series_ii_mm": 0.0,
+      "center_to_end_c_mm": 889.0,
+      "branch_to_end_m_mm": 838.0
+    }
+  ],
+  "reducer": [
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 25,
+      "small_dn_mm": 20,
+      "large_od_i_mm": 33.7,
+      "small_od_i_mm": 26.9,
+      "length_h_mm": 51.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 25,
+      "small_dn_mm": 15,
+      "large_od_i_mm": 33.7,
+      "small_od_i_mm": 21.3,
+      "length_h_mm": 51.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 32,
+      "small_dn_mm": 25,
+      "large_od_i_mm": 42.4,
+      "small_od_i_mm": 33.7,
+      "length_h_mm": 51.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 32,
+      "small_dn_mm": 20,
+      "large_od_i_mm": 42.4,
+      "small_od_i_mm": 26.9,
+      "length_h_mm": 51.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 40,
+      "small_dn_mm": 32,
+      "large_od_i_mm": 48.3,
+      "small_od_i_mm": 42.4,
+      "length_h_mm": 64.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 40,
+      "small_dn_mm": 25,
+      "large_od_i_mm": 48.3,
+      "small_od_i_mm": 33.7,
+      "length_h_mm": 64.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 50,
+      "small_dn_mm": 40,
+      "large_od_i_mm": 60.3,
+      "small_od_i_mm": 48.3,
+      "length_h_mm": 76.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 50,
+      "small_dn_mm": 32,
+      "large_od_i_mm": 60.3,
+      "small_od_i_mm": 42.4,
+      "length_h_mm": 76.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 50,
+      "small_dn_mm": 25,
+      "large_od_i_mm": 60.3,
+      "small_od_i_mm": 33.7,
+      "length_h_mm": 76.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 65,
+      "small_dn_mm": 50,
+      "large_od_i_mm": 73.0,
+      "small_od_i_mm": 60.3,
+      "length_h_mm": 89.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 65,
+      "small_dn_mm": 40,
+      "large_od_i_mm": 73.0,
+      "small_od_i_mm": 48.3,
+      "length_h_mm": 89.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 80,
+      "small_dn_mm": 65,
+      "large_od_i_mm": 88.9,
+      "small_od_i_mm": 73.0,
+      "length_h_mm": 89.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 80,
+      "small_dn_mm": 50,
+      "large_od_i_mm": 88.9,
+      "small_od_i_mm": 60.3,
+      "length_h_mm": 89.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 80,
+      "small_dn_mm": 40,
+      "large_od_i_mm": 88.9,
+      "small_od_i_mm": 48.3,
+      "length_h_mm": 89.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 100,
+      "small_dn_mm": 80,
+      "large_od_i_mm": 114.3,
+      "small_od_i_mm": 88.9,
+      "length_h_mm": 102.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 100,
+      "small_dn_mm": 65,
+      "large_od_i_mm": 114.3,
+      "small_od_i_mm": 73.0,
+      "length_h_mm": 102.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 100,
+      "small_dn_mm": 50,
+      "large_od_i_mm": 114.3,
+      "small_od_i_mm": 60.3,
+      "length_h_mm": 102.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 125,
+      "small_dn_mm": 100,
+      "large_od_i_mm": 141.3,
+      "small_od_i_mm": 114.3,
+      "length_h_mm": 127.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 125,
+      "small_dn_mm": 80,
+      "large_od_i_mm": 141.3,
+      "small_od_i_mm": 88.9,
+      "length_h_mm": 127.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 150,
+      "small_dn_mm": 125,
+      "large_od_i_mm": 168.3,
+      "small_od_i_mm": 141.3,
+      "length_h_mm": 140.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 150,
+      "small_dn_mm": 100,
+      "large_od_i_mm": 168.3,
+      "small_od_i_mm": 114.3,
+      "length_h_mm": 140.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 150,
+      "small_dn_mm": 80,
+      "large_od_i_mm": 168.3,
+      "small_od_i_mm": 88.9,
+      "length_h_mm": 140.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 200,
+      "small_dn_mm": 150,
+      "large_od_i_mm": 219.1,
+      "small_od_i_mm": 168.3,
+      "length_h_mm": 152.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 200,
+      "small_dn_mm": 125,
+      "large_od_i_mm": 219.1,
+      "small_od_i_mm": 141.3,
+      "length_h_mm": 152.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 200,
+      "small_dn_mm": 100,
+      "large_od_i_mm": 219.1,
+      "small_od_i_mm": 114.3,
+      "length_h_mm": 152.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 250,
+      "small_dn_mm": 200,
+      "large_od_i_mm": 273.0,
+      "small_od_i_mm": 219.1,
+      "length_h_mm": 178.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 250,
+      "small_dn_mm": 150,
+      "large_od_i_mm": 273.0,
+      "small_od_i_mm": 168.3,
+      "length_h_mm": 178.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 300,
+      "small_dn_mm": 250,
+      "large_od_i_mm": 323.9,
+      "small_od_i_mm": 273.0,
+      "length_h_mm": 203.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 300,
+      "small_dn_mm": 200,
+      "large_od_i_mm": 323.9,
+      "small_od_i_mm": 219.1,
+      "length_h_mm": 203.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 300,
+      "small_dn_mm": 150,
+      "large_od_i_mm": 323.9,
+      "small_od_i_mm": 168.3,
+      "length_h_mm": 203.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 350,
+      "small_dn_mm": 300,
+      "large_od_i_mm": 355.6,
+      "small_od_i_mm": 323.9,
+      "length_h_mm": 330.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 350,
+      "small_dn_mm": 250,
+      "large_od_i_mm": 355.6,
+      "small_od_i_mm": 273.0,
+      "length_h_mm": 330.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 400,
+      "small_dn_mm": 350,
+      "large_od_i_mm": 406.4,
+      "small_od_i_mm": 355.6,
+      "length_h_mm": 356.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 400,
+      "small_dn_mm": 300,
+      "large_od_i_mm": 406.4,
+      "small_od_i_mm": 323.9,
+      "length_h_mm": 356.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 400,
+      "small_dn_mm": 250,
+      "large_od_i_mm": 406.4,
+      "small_od_i_mm": 273.0,
+      "length_h_mm": 356.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 450,
+      "small_dn_mm": 400,
+      "large_od_i_mm": 457.0,
+      "small_od_i_mm": 406.4,
+      "length_h_mm": 381.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 450,
+      "small_dn_mm": 350,
+      "large_od_i_mm": 457.0,
+      "small_od_i_mm": 355.6,
+      "length_h_mm": 381.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 500,
+      "small_dn_mm": 450,
+      "large_od_i_mm": 508.0,
+      "small_od_i_mm": 457.0,
+      "length_h_mm": 508.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 500,
+      "small_dn_mm": 400,
+      "large_od_i_mm": 508.0,
+      "small_od_i_mm": 406.4,
+      "length_h_mm": 508.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 500,
+      "small_dn_mm": 300,
+      "large_od_i_mm": 508.0,
+      "small_od_i_mm": 323.9,
+      "length_h_mm": 508.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 600,
+      "small_dn_mm": 500,
+      "large_od_i_mm": 610.0,
+      "small_od_i_mm": 508.0,
+      "length_h_mm": 508.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "large_dn_mm": 600,
+      "small_dn_mm": 400,
+      "large_od_i_mm": 610.0,
+      "small_od_i_mm": 406.4,
+      "length_h_mm": 508.0
+    }
+  ],
+  "pipe_cap": [
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 15,
+      "od_series_i_mm": 21.3,
+      "od_series_ii_mm": 18.0,
+      "length_e_mm": 25.0,
+      "limit_thickness_mm": 0.0,
+      "thick_length_e1_mm": 25.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 20,
+      "od_series_i_mm": 26.9,
+      "od_series_ii_mm": 25.0,
+      "length_e_mm": 25.0,
+      "limit_thickness_mm": 0.0,
+      "thick_length_e1_mm": 25.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 25,
+      "od_series_i_mm": 33.7,
+      "od_series_ii_mm": 32.0,
+      "length_e_mm": 38.0,
+      "limit_thickness_mm": 0.0,
+      "thick_length_e1_mm": 38.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 32,
+      "od_series_i_mm": 42.4,
+      "od_series_ii_mm": 38.0,
+      "length_e_mm": 38.0,
+      "limit_thickness_mm": 0.0,
+      "thick_length_e1_mm": 38.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 40,
+      "od_series_i_mm": 48.3,
+      "od_series_ii_mm": 45.0,
+      "length_e_mm": 38.0,
+      "limit_thickness_mm": 0.0,
+      "thick_length_e1_mm": 38.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 50,
+      "od_series_i_mm": 60.3,
+      "od_series_ii_mm": 57.0,
+      "length_e_mm": 38.0,
+      "limit_thickness_mm": 5.59,
+      "thick_length_e1_mm": 44.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 65,
+      "od_series_i_mm": 73.0,
+      "od_series_ii_mm": 76.0,
+      "length_e_mm": 38.0,
+      "limit_thickness_mm": 7.11,
+      "thick_length_e1_mm": 51.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 80,
+      "od_series_i_mm": 88.9,
+      "od_series_ii_mm": 89.0,
+      "length_e_mm": 51.0,
+      "limit_thickness_mm": 7.62,
+      "thick_length_e1_mm": 64.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 100,
+      "od_series_i_mm": 114.3,
+      "od_series_ii_mm": 108.0,
+      "length_e_mm": 64.0,
+      "limit_thickness_mm": 8.64,
+      "thick_length_e1_mm": 76.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 125,
+      "od_series_i_mm": 141.3,
+      "od_series_ii_mm": 133.0,
+      "length_e_mm": 76.0,
+      "limit_thickness_mm": 9.65,
+      "thick_length_e1_mm": 89.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 150,
+      "od_series_i_mm": 168.3,
+      "od_series_ii_mm": 159.0,
+      "length_e_mm": 89.0,
+      "limit_thickness_mm": 10.92,
+      "thick_length_e1_mm": 102.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 200,
+      "od_series_i_mm": 219.1,
+      "od_series_ii_mm": 219.0,
+      "length_e_mm": 102.0,
+      "limit_thickness_mm": 12.7,
+      "thick_length_e1_mm": 127.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 250,
+      "od_series_i_mm": 273.0,
+      "od_series_ii_mm": 273.0,
+      "length_e_mm": 127.0,
+      "limit_thickness_mm": 12.7,
+      "thick_length_e1_mm": 152.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 300,
+      "od_series_i_mm": 323.9,
+      "od_series_ii_mm": 325.0,
+      "length_e_mm": 152.0,
+      "limit_thickness_mm": 12.7,
+      "thick_length_e1_mm": 178.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 350,
+      "od_series_i_mm": 355.6,
+      "od_series_ii_mm": 377.0,
+      "length_e_mm": 165.0,
+      "limit_thickness_mm": 12.7,
+      "thick_length_e1_mm": 191.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 400,
+      "od_series_i_mm": 406.4,
+      "od_series_ii_mm": 426.0,
+      "length_e_mm": 178.0,
+      "limit_thickness_mm": 12.7,
+      "thick_length_e1_mm": 203.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 450,
+      "od_series_i_mm": 457.0,
+      "od_series_ii_mm": 480.0,
+      "length_e_mm": 203.0,
+      "limit_thickness_mm": 12.7,
+      "thick_length_e1_mm": 229.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 500,
+      "od_series_i_mm": 508.0,
+      "od_series_ii_mm": 530.0,
+      "length_e_mm": 229.0,
+      "limit_thickness_mm": 12.7,
+      "thick_length_e1_mm": 254.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 600,
+      "od_series_i_mm": 610.0,
+      "od_series_ii_mm": 630.0,
+      "length_e_mm": 267.0,
+      "limit_thickness_mm": 12.7,
+      "thick_length_e1_mm": 305.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 700,
+      "od_series_i_mm": 711.0,
+      "od_series_ii_mm": 720.0,
+      "length_e_mm": 267.0,
+      "limit_thickness_mm": 0.0,
+      "thick_length_e1_mm": 267.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 800,
+      "od_series_i_mm": 813.0,
+      "od_series_ii_mm": 820.0,
+      "length_e_mm": 267.0,
+      "limit_thickness_mm": 0.0,
+      "thick_length_e1_mm": 267.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 900,
+      "od_series_i_mm": 914.0,
+      "od_series_ii_mm": 0.0,
+      "length_e_mm": 267.0,
+      "limit_thickness_mm": 0.0,
+      "thick_length_e1_mm": 267.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 1000,
+      "od_series_i_mm": 1016.0,
+      "od_series_ii_mm": 0.0,
+      "length_e_mm": 305.0,
+      "limit_thickness_mm": 0.0,
+      "thick_length_e1_mm": 305.0
+    },
+    {
+      "standard": "GB/T 12459-2025",
+      "dn_mm": 1200,
+      "od_series_i_mm": 1219.0,
+      "od_series_ii_mm": 0.0,
+      "length_e_mm": 343.0,
+      "limit_thickness_mm": 0.0,
+      "thick_length_e1_mm": 343.0
+    }
+  ],
+  "spectacle_blind": [
+    {
+      "standard": "HG/T 21547-2016",
+      "pn_bar": 16,
+      "dn_mm": 15,
+      "inner_d_mm": 16.0,
+      "outer_d_mm": 50.0,
+      "center_dist_a_mm": 65.0,
+      "thickness_t_mm": 4.0,
+      "web_width_mm": 32.0,
+      "unit_weight_kg": 0.14
+    },
+    {
+      "standard": "HG/T 21547-2016",
+      "pn_bar": 16,
+      "dn_mm": 20,
+      "inner_d_mm": 21.0,
+      "outer_d_mm": 60.0,
+      "center_dist_a_mm": 75.0,
+      "thickness_t_mm": 4.0,
+      "web_width_mm": 32.0,
+      "unit_weight_kg": 0.18
+    },
+    {
+      "standard": "HG/T 21547-2016",
+      "pn_bar": 16,
+      "dn_mm": 25,
+      "inner_d_mm": 27.0,
+      "outer_d_mm": 70.0,
+      "center_dist_a_mm": 85.0,
+      "thickness_t_mm": 4.0,
+      "web_width_mm": 35.0,
+      "unit_weight_kg": 0.24
+    },
+    {
+      "standard": "HG/T 21547-2016",
+      "pn_bar": 16,
+      "dn_mm": 32,
+      "inner_d_mm": 35.0,
+      "outer_d_mm": 81.0,
+      "center_dist_a_mm": 100.0,
+      "thickness_t_mm": 5.0,
+      "web_width_mm": 38.0,
+      "unit_weight_kg": 0.4
+    },
+    {
+      "standard": "HG/T 21547-2016",
+      "pn_bar": 16,
+      "dn_mm": 40,
+      "inner_d_mm": 41.0,
+      "outer_d_mm": 91.0,
+      "center_dist_a_mm": 110.0,
+      "thickness_t_mm": 5.0,
+      "web_width_mm": 40.0,
+      "unit_weight_kg": 0.49
+    },
+    {
+      "standard": "HG/T 21547-2016",
+      "pn_bar": 16,
+      "dn_mm": 50,
+      "inner_d_mm": 53.0,
+      "outer_d_mm": 106.0,
+      "center_dist_a_mm": 125.0,
+      "thickness_t_mm": 6.0,
+      "web_width_mm": 45.0,
+      "unit_weight_kg": 0.77
+    },
+    {
+      "standard": "HG/T 21547-2016",
+      "pn_bar": 16,
+      "dn_mm": 65,
+      "inner_d_mm": 66.0,
+      "outer_d_mm": 126.0,
+      "center_dist_a_mm": 145.0,
+      "thickness_t_mm": 6.0,
+      "web_width_mm": 48.0,
+      "unit_weight_kg": 1.06
+    },
+    {
+      "standard": "HG/T 21547-2016",
+      "pn_bar": 16,
+      "dn_mm": 80,
+      "inner_d_mm": 78.0,
+      "outer_d_mm": 141.0,
+      "center_dist_a_mm": 160.0,
+      "thickness_t_mm": 8.0,
+      "web_width_mm": 50.0,
+      "unit_weight_kg": 1.72
+    },
+    {
+      "standard": "HG/T 21547-2016",
+      "pn_bar": 16,
+      "dn_mm": 100,
+      "inner_d_mm": 102.0,
+      "outer_d_mm": 161.0,
+      "center_dist_a_mm": 180.0,
+      "thickness_t_mm": 8.0,
+      "web_width_mm": 55.0,
+      "unit_weight_kg": 2.11
+    },
+    {
+      "standard": "HG/T 21547-2016",
+      "pn_bar": 16,
+      "dn_mm": 125,
+      "inner_d_mm": 128.0,
+      "outer_d_mm": 191.0,
+      "center_dist_a_mm": 210.0,
+      "thickness_t_mm": 10.0,
+      "web_width_mm": 60.0,
+      "unit_weight_kg": 3.58
+    },
+    {
+      "standard": "HG/T 21547-2016",
+      "pn_bar": 16,
+      "dn_mm": 150,
+      "inner_d_mm": 154.0,
+      "outer_d_mm": 217.0,
+      "center_dist_a_mm": 240.0,
+      "thickness_t_mm": 12.0,
+      "web_width_mm": 65.0,
+      "unit_weight_kg": 5.36
+    },
+    {
+      "standard": "HG/T 21547-2016",
+      "pn_bar": 16,
+      "dn_mm": 200,
+      "inner_d_mm": 203.0,
+      "outer_d_mm": 272.0,
+      "center_dist_a_mm": 295.0,
+      "thickness_t_mm": 14.0,
+      "web_width_mm": 75.0,
+      "unit_weight_kg": 9.41
+    },
+    {
+      "standard": "HG/T 21547-2016",
+      "pn_bar": 16,
+      "dn_mm": 250,
+      "inner_d_mm": 255.0,
+      "outer_d_mm": 328.0,
+      "center_dist_a_mm": 355.0,
+      "thickness_t_mm": 16.0,
+      "web_width_mm": 80.0,
+      "unit_weight_kg": 15.1
+    },
+    {
+      "standard": "HG/T 21547-2016",
+      "pn_bar": 16,
+      "dn_mm": 300,
+      "inner_d_mm": 305.0,
+      "outer_d_mm": 383.0,
+      "center_dist_a_mm": 410.0,
+      "thickness_t_mm": 20.0,
+      "web_width_mm": 90.0,
+      "unit_weight_kg": 25.1
+    },
+    {
+      "standard": "HG/T 21547-2016",
+      "pn_bar": 16,
+      "dn_mm": 350,
+      "inner_d_mm": 337.0,
+      "outer_d_mm": 443.0,
+      "center_dist_a_mm": 470.0,
+      "thickness_t_mm": 22.0,
+      "web_width_mm": 95.0,
+      "unit_weight_kg": 38.3
+    },
+    {
+      "standard": "HG/T 21547-2016",
+      "pn_bar": 16,
+      "dn_mm": 400,
+      "inner_d_mm": 387.0,
+      "outer_d_mm": 494.0,
+      "center_dist_a_mm": 525.0,
+      "thickness_t_mm": 26.0,
+      "web_width_mm": 100.0,
+      "unit_weight_kg": 54.9
+    },
+    {
+      "standard": "HG/T 21547-2016",
+      "pn_bar": 16,
+      "dn_mm": 450,
+      "inner_d_mm": 438.0,
+      "outer_d_mm": 554.0,
+      "center_dist_a_mm": 585.0,
+      "thickness_t_mm": 28.0,
+      "web_width_mm": 105.0,
+      "unit_weight_kg": 73.6
+    },
+    {
+      "standard": "HG/T 21547-2016",
+      "pn_bar": 16,
+      "dn_mm": 500,
+      "inner_d_mm": 489.0,
+      "outer_d_mm": 616.0,
+      "center_dist_a_mm": 650.0,
+      "thickness_t_mm": 32.0,
+      "web_width_mm": 110.0,
+      "unit_weight_kg": 103.5
+    },
+    {
+      "standard": "HG/T 21547-2016",
+      "pn_bar": 16,
+      "dn_mm": 600,
+      "inner_d_mm": 590.0,
+      "outer_d_mm": 733.0,
+      "center_dist_a_mm": 770.0,
+      "thickness_t_mm": 38.0,
+      "web_width_mm": 120.0,
+      "unit_weight_kg": 171.6
+    },
+    {
+      "standard": "HG/T 21547-2016",
+      "pn_bar": 40,
+      "dn_mm": 15,
+      "inner_d_mm": 16.0,
+      "outer_d_mm": 50.0,
+      "center_dist_a_mm": 65.0,
+      "thickness_t_mm": 4.0,
+      "web_width_mm": 32.0,
+      "unit_weight_kg": 0.14
+    },
+    {
+      "standard": "HG/T 21547-2016",
+      "pn_bar": 40,
+      "dn_mm": 20,
+      "inner_d_mm": 21.0,
+      "outer_d_mm": 60.0,
+      "center_dist_a_mm": 75.0,
+      "thickness_t_mm": 5.0,
+      "web_width_mm": 32.0,
+      "unit_weight_kg": 0.23
+    },
+    {
+      "standard": "HG/T 21547-2016",
+      "pn_bar": 40,
+      "dn_mm": 25,
+      "inner_d_mm": 27.0,
+      "outer_d_mm": 70.0,
+      "center_dist_a_mm": 85.0,
+      "thickness_t_mm": 6.0,
+      "web_width_mm": 35.0,
+      "unit_weight_kg": 0.37
+    },
+    {
+      "standard": "HG/T 21547-2016",
+      "pn_bar": 40,
+      "dn_mm": 32,
+      "inner_d_mm": 35.0,
+      "outer_d_mm": 81.0,
+      "center_dist_a_mm": 100.0,
+      "thickness_t_mm": 6.0,
+      "web_width_mm": 38.0,
+      "unit_weight_kg": 0.48
+    },
+    {
+      "standard": "HG/T 21547-2016",
+      "pn_bar": 40,
+      "dn_mm": 40,
+      "inner_d_mm": 41.0,
+      "outer_d_mm": 91.0,
+      "center_dist_a_mm": 110.0,
+      "thickness_t_mm": 8.0,
+      "web_width_mm": 40.0,
+      "unit_weight_kg": 0.79
+    },
+    {
+      "standard": "HG/T 21547-2016",
+      "pn_bar": 40,
+      "dn_mm": 50,
+      "inner_d_mm": 53.0,
+      "outer_d_mm": 106.0,
+      "center_dist_a_mm": 125.0,
+      "thickness_t_mm": 8.0,
+      "web_width_mm": 45.0,
+      "unit_weight_kg": 1.03
+    },
+    {
+      "standard": "HG/T 21547-2016",
+      "pn_bar": 40,
+      "dn_mm": 65,
+      "inner_d_mm": 66.0,
+      "outer_d_mm": 126.0,
+      "center_dist_a_mm": 145.0,
+      "thickness_t_mm": 10.0,
+      "web_width_mm": 48.0,
+      "unit_weight_kg": 1.77
+    },
+    {
+      "standard": "HG/T 21547-2016",
+      "pn_bar": 40,
+      "dn_mm": 80,
+      "inner_d_mm": 78.0,
+      "outer_d_mm": 141.0,
+      "center_dist_a_mm": 160.0,
+      "thickness_t_mm": 10.0,
+      "web_width_mm": 50.0,
+      "unit_weight_kg": 2.15
+    },
+    {
+      "standard": "HG/T 21547-2016",
+      "pn_bar": 40,
+      "dn_mm": 100,
+      "inner_d_mm": 102.0,
+      "outer_d_mm": 167.0,
+      "center_dist_a_mm": 190.0,
+      "thickness_t_mm": 12.0,
+      "web_width_mm": 55.0,
+      "unit_weight_kg": 3.47
+    },
+    {
+      "standard": "HG/T 21547-2016",
+      "pn_bar": 40,
+      "dn_mm": 125,
+      "inner_d_mm": 128.0,
+      "outer_d_mm": 193.0,
+      "center_dist_a_mm": 220.0,
+      "thickness_t_mm": 14.0,
+      "web_width_mm": 60.0,
+      "unit_weight_kg": 5.19
+    },
+    {
+      "standard": "HG/T 21547-2016",
+      "pn_bar": 40,
+      "dn_mm": 150,
+      "inner_d_mm": 154.0,
+      "outer_d_mm": 223.0,
+      "center_dist_a_mm": 250.0,
+      "thickness_t_mm": 16.0,
+      "web_width_mm": 65.0,
+      "unit_weight_kg": 7.69
+    },
+    {
+      "standard": "HG/T 21547-2016",
+      "pn_bar": 40,
+      "dn_mm": 200,
+      "inner_d_mm": 203.0,
+      "outer_d_mm": 289.0,
+      "center_dist_a_mm": 320.0,
+      "thickness_t_mm": 22.0,
+      "web_width_mm": 75.0,
+      "unit_weight_kg": 17.5
+    },
+    {
+      "standard": "HG/T 21547-2016",
+      "pn_bar": 40,
+      "dn_mm": 250,
+      "inner_d_mm": 255.0,
+      "outer_d_mm": 351.0,
+      "center_dist_a_mm": 385.0,
+      "thickness_t_mm": 26.0,
+      "web_width_mm": 85.0,
+      "unit_weight_kg": 29.7
+    },
+    {
+      "standard": "HG/T 21547-2016",
+      "pn_bar": 40,
+      "dn_mm": 300,
+      "inner_d_mm": 305.0,
+      "outer_d_mm": 416.0,
+      "center_dist_a_mm": 450.0,
+      "thickness_t_mm": 32.0,
+      "web_width_mm": 95.0,
+      "unit_weight_kg": 50.8
+    },
+    {
+      "standard": "HG/T 21547-2016",
+      "pn_bar": 40,
+      "dn_mm": 350,
+      "inner_d_mm": 337.0,
+      "outer_d_mm": 473.0,
+      "center_dist_a_mm": 510.0,
+      "thickness_t_mm": 36.0,
+      "web_width_mm": 100.0,
+      "unit_weight_kg": 75.2
+    },
+    {
+      "standard": "HG/T 21547-2016",
+      "pn_bar": 40,
+      "dn_mm": 400,
+      "inner_d_mm": 387.0,
+      "outer_d_mm": 545.0,
+      "center_dist_a_mm": 585.0,
+      "thickness_t_mm": 42.0,
+      "web_width_mm": 110.0,
+      "unit_weight_kg": 116.6
+    }
+  ],
+  "pipe_flange_gasket": [
+    {
+      "standard": "HG/T 20606-2009",
+      "gasket_kind": "NONMETAL_RF",
+      "pn_bar": 16,
+      "dn_mm": 15,
+      "inner_d1_mm": 22.0,
+      "sealing_d2_mm": 22.0,
+      "sealing_d3_mm": 51.0,
+      "outer_d4_mm": 51.0,
+      "thickness_mm": 1.5
+    },
+    {
+      "standard": "HG/T 20606-2009",
+      "gasket_kind": "NONMETAL_RF",
+      "pn_bar": 16,
+      "dn_mm": 20,
+      "inner_d1_mm": 27.0,
+      "sealing_d2_mm": 27.0,
+      "sealing_d3_mm": 61.0,
+      "outer_d4_mm": 61.0,
+      "thickness_mm": 1.5
+    },
+    {
+      "standard": "HG/T 20606-2009",
+      "gasket_kind": "NONMETAL_RF",
+      "pn_bar": 16,
+      "dn_mm": 25,
+      "inner_d1_mm": 34.0,
+      "sealing_d2_mm": 34.0,
+      "sealing_d3_mm": 71.0,
+      "outer_d4_mm": 71.0,
+      "thickness_mm": 1.5
+    },
+    {
+      "standard": "HG/T 20606-2009",
+      "gasket_kind": "NONMETAL_RF",
+      "pn_bar": 16,
+      "dn_mm": 32,
+      "inner_d1_mm": 43.0,
+      "sealing_d2_mm": 43.0,
+      "sealing_d3_mm": 82.0,
+      "outer_d4_mm": 82.0,
+      "thickness_mm": 1.5
+    },
+    {
+      "standard": "HG/T 20606-2009",
+      "gasket_kind": "NONMETAL_RF",
+      "pn_bar": 16,
+      "dn_mm": 40,
+      "inner_d1_mm": 49.0,
+      "sealing_d2_mm": 49.0,
+      "sealing_d3_mm": 92.0,
+      "outer_d4_mm": 92.0,
+      "thickness_mm": 1.5
+    },
+    {
+      "standard": "HG/T 20606-2009",
+      "gasket_kind": "NONMETAL_RF",
+      "pn_bar": 16,
+      "dn_mm": 50,
+      "inner_d1_mm": 61.0,
+      "sealing_d2_mm": 61.0,
+      "sealing_d3_mm": 107.0,
+      "outer_d4_mm": 107.0,
+      "thickness_mm": 1.5
+    },
+    {
+      "standard": "HG/T 20606-2009",
+      "gasket_kind": "NONMETAL_RF",
+      "pn_bar": 16,
+      "dn_mm": 65,
+      "inner_d1_mm": 77.0,
+      "sealing_d2_mm": 77.0,
+      "sealing_d3_mm": 127.0,
+      "outer_d4_mm": 127.0,
+      "thickness_mm": 1.5
+    },
+    {
+      "standard": "HG/T 20606-2009",
+      "gasket_kind": "NONMETAL_RF",
+      "pn_bar": 16,
+      "dn_mm": 80,
+      "inner_d1_mm": 89.0,
+      "sealing_d2_mm": 89.0,
+      "sealing_d3_mm": 142.0,
+      "outer_d4_mm": 142.0,
+      "thickness_mm": 1.5
+    },
+    {
+      "standard": "HG/T 20606-2009",
+      "gasket_kind": "NONMETAL_RF",
+      "pn_bar": 16,
+      "dn_mm": 100,
+      "inner_d1_mm": 115.0,
+      "sealing_d2_mm": 115.0,
+      "sealing_d3_mm": 162.0,
+      "outer_d4_mm": 162.0,
+      "thickness_mm": 1.5
+    },
+    {
+      "standard": "HG/T 20606-2009",
+      "gasket_kind": "NONMETAL_RF",
+      "pn_bar": 16,
+      "dn_mm": 125,
+      "inner_d1_mm": 141.0,
+      "sealing_d2_mm": 141.0,
+      "sealing_d3_mm": 192.0,
+      "outer_d4_mm": 192.0,
+      "thickness_mm": 1.5
+    },
+    {
+      "standard": "HG/T 20606-2009",
+      "gasket_kind": "NONMETAL_RF",
+      "pn_bar": 16,
+      "dn_mm": 150,
+      "inner_d1_mm": 169.0,
+      "sealing_d2_mm": 169.0,
+      "sealing_d3_mm": 218.0,
+      "outer_d4_mm": 218.0,
+      "thickness_mm": 1.5
+    },
+    {
+      "standard": "HG/T 20606-2009",
+      "gasket_kind": "NONMETAL_RF",
+      "pn_bar": 16,
+      "dn_mm": 200,
+      "inner_d1_mm": 220.0,
+      "sealing_d2_mm": 220.0,
+      "sealing_d3_mm": 273.0,
+      "outer_d4_mm": 273.0,
+      "thickness_mm": 1.5
+    },
+    {
+      "standard": "HG/T 20606-2009",
+      "gasket_kind": "NONMETAL_RF",
+      "pn_bar": 16,
+      "dn_mm": 250,
+      "inner_d1_mm": 273.0,
+      "sealing_d2_mm": 273.0,
+      "sealing_d3_mm": 329.0,
+      "outer_d4_mm": 329.0,
+      "thickness_mm": 1.5
+    },
+    {
+      "standard": "HG/T 20606-2009",
+      "gasket_kind": "NONMETAL_RF",
+      "pn_bar": 16,
+      "dn_mm": 300,
+      "inner_d1_mm": 324.0,
+      "sealing_d2_mm": 324.0,
+      "sealing_d3_mm": 384.0,
+      "outer_d4_mm": 384.0,
+      "thickness_mm": 1.5
+    },
+    {
+      "standard": "HG/T 20606-2009",
+      "gasket_kind": "NONMETAL_RF",
+      "pn_bar": 16,
+      "dn_mm": 350,
+      "inner_d1_mm": 377.0,
+      "sealing_d2_mm": 377.0,
+      "sealing_d3_mm": 444.0,
+      "outer_d4_mm": 444.0,
+      "thickness_mm": 3.0
+    },
+    {
+      "standard": "HG/T 20606-2009",
+      "gasket_kind": "NONMETAL_RF",
+      "pn_bar": 16,
+      "dn_mm": 400,
+      "inner_d1_mm": 426.0,
+      "sealing_d2_mm": 426.0,
+      "sealing_d3_mm": 495.0,
+      "outer_d4_mm": 495.0,
+      "thickness_mm": 3.0
+    },
+    {
+      "standard": "HG/T 20606-2009",
+      "gasket_kind": "NONMETAL_RF",
+      "pn_bar": 16,
+      "dn_mm": 450,
+      "inner_d1_mm": 480.0,
+      "sealing_d2_mm": 480.0,
+      "sealing_d3_mm": 555.0,
+      "outer_d4_mm": 555.0,
+      "thickness_mm": 3.0
+    },
+    {
+      "standard": "HG/T 20606-2009",
+      "gasket_kind": "NONMETAL_RF",
+      "pn_bar": 16,
+      "dn_mm": 500,
+      "inner_d1_mm": 530.0,
+      "sealing_d2_mm": 530.0,
+      "sealing_d3_mm": 617.0,
+      "outer_d4_mm": 617.0,
+      "thickness_mm": 3.0
+    },
+    {
+      "standard": "HG/T 20606-2009",
+      "gasket_kind": "NONMETAL_RF",
+      "pn_bar": 16,
+      "dn_mm": 600,
+      "inner_d1_mm": 630.0,
+      "sealing_d2_mm": 630.0,
+      "sealing_d3_mm": 734.0,
+      "outer_d4_mm": 734.0,
+      "thickness_mm": 3.0
+    },
+    {
+      "standard": "HG/T 20606-2009",
+      "gasket_kind": "NONMETAL_RF",
+      "pn_bar": 40,
+      "dn_mm": 15,
+      "inner_d1_mm": 22.0,
+      "sealing_d2_mm": 22.0,
+      "sealing_d3_mm": 51.0,
+      "outer_d4_mm": 51.0,
+      "thickness_mm": 1.5
+    },
+    {
+      "standard": "HG/T 20606-2009",
+      "gasket_kind": "NONMETAL_RF",
+      "pn_bar": 40,
+      "dn_mm": 20,
+      "inner_d1_mm": 27.0,
+      "sealing_d2_mm": 27.0,
+      "sealing_d3_mm": 61.0,
+      "outer_d4_mm": 61.0,
+      "thickness_mm": 1.5
+    },
+    {
+      "standard": "HG/T 20606-2009",
+      "gasket_kind": "NONMETAL_RF",
+      "pn_bar": 40,
+      "dn_mm": 25,
+      "inner_d1_mm": 34.0,
+      "sealing_d2_mm": 34.0,
+      "sealing_d3_mm": 71.0,
+      "outer_d4_mm": 71.0,
+      "thickness_mm": 1.5
+    },
+    {
+      "standard": "HG/T 20606-2009",
+      "gasket_kind": "NONMETAL_RF",
+      "pn_bar": 40,
+      "dn_mm": 32,
+      "inner_d1_mm": 43.0,
+      "sealing_d2_mm": 43.0,
+      "sealing_d3_mm": 82.0,
+      "outer_d4_mm": 82.0,
+      "thickness_mm": 1.5
+    },
+    {
+      "standard": "HG/T 20606-2009",
+      "gasket_kind": "NONMETAL_RF",
+      "pn_bar": 40,
+      "dn_mm": 40,
+      "inner_d1_mm": 49.0,
+      "sealing_d2_mm": 49.0,
+      "sealing_d3_mm": 92.0,
+      "outer_d4_mm": 92.0,
+      "thickness_mm": 1.5
+    },
+    {
+      "standard": "HG/T 20606-2009",
+      "gasket_kind": "NONMETAL_RF",
+      "pn_bar": 40,
+      "dn_mm": 50,
+      "inner_d1_mm": 61.0,
+      "sealing_d2_mm": 61.0,
+      "sealing_d3_mm": 107.0,
+      "outer_d4_mm": 107.0,
+      "thickness_mm": 1.5
+    },
+    {
+      "standard": "HG/T 20606-2009",
+      "gasket_kind": "NONMETAL_RF",
+      "pn_bar": 40,
+      "dn_mm": 65,
+      "inner_d1_mm": 77.0,
+      "sealing_d2_mm": 77.0,
+      "sealing_d3_mm": 127.0,
+      "outer_d4_mm": 127.0,
+      "thickness_mm": 1.5
+    },
+    {
+      "standard": "HG/T 20606-2009",
+      "gasket_kind": "NONMETAL_RF",
+      "pn_bar": 40,
+      "dn_mm": 80,
+      "inner_d1_mm": 89.0,
+      "sealing_d2_mm": 89.0,
+      "sealing_d3_mm": 142.0,
+      "outer_d4_mm": 142.0,
+      "thickness_mm": 1.5
+    },
+    {
+      "standard": "HG/T 20606-2009",
+      "gasket_kind": "NONMETAL_RF",
+      "pn_bar": 40,
+      "dn_mm": 100,
+      "inner_d1_mm": 115.0,
+      "sealing_d2_mm": 115.0,
+      "sealing_d3_mm": 168.0,
+      "outer_d4_mm": 168.0,
+      "thickness_mm": 1.5
+    },
+    {
+      "standard": "HG/T 20606-2009",
+      "gasket_kind": "NONMETAL_RF",
+      "pn_bar": 40,
+      "dn_mm": 125,
+      "inner_d1_mm": 141.0,
+      "sealing_d2_mm": 141.0,
+      "sealing_d3_mm": 194.0,
+      "outer_d4_mm": 194.0,
+      "thickness_mm": 1.5
+    },
+    {
+      "standard": "HG/T 20606-2009",
+      "gasket_kind": "NONMETAL_RF",
+      "pn_bar": 40,
+      "dn_mm": 150,
+      "inner_d1_mm": 169.0,
+      "sealing_d2_mm": 169.0,
+      "sealing_d3_mm": 224.0,
+      "outer_d4_mm": 224.0,
+      "thickness_mm": 1.5
+    },
+    {
+      "standard": "HG/T 20606-2009",
+      "gasket_kind": "NONMETAL_RF",
+      "pn_bar": 40,
+      "dn_mm": 200,
+      "inner_d1_mm": 220.0,
+      "sealing_d2_mm": 220.0,
+      "sealing_d3_mm": 290.0,
+      "outer_d4_mm": 290.0,
+      "thickness_mm": 1.5
+    },
+    {
+      "standard": "HG/T 20606-2009",
+      "gasket_kind": "NONMETAL_RF",
+      "pn_bar": 40,
+      "dn_mm": 250,
+      "inner_d1_mm": 273.0,
+      "sealing_d2_mm": 273.0,
+      "sealing_d3_mm": 352.0,
+      "outer_d4_mm": 352.0,
+      "thickness_mm": 1.5
+    },
+    {
+      "standard": "HG/T 20606-2009",
+      "gasket_kind": "NONMETAL_RF",
+      "pn_bar": 40,
+      "dn_mm": 300,
+      "inner_d1_mm": 324.0,
+      "sealing_d2_mm": 324.0,
+      "sealing_d3_mm": 417.0,
+      "outer_d4_mm": 417.0,
+      "thickness_mm": 1.5
+    },
+    {
+      "standard": "HG/T 20606-2009",
+      "gasket_kind": "NONMETAL_RF",
+      "pn_bar": 40,
+      "dn_mm": 350,
+      "inner_d1_mm": 377.0,
+      "sealing_d2_mm": 377.0,
+      "sealing_d3_mm": 474.0,
+      "outer_d4_mm": 474.0,
+      "thickness_mm": 3.0
+    },
+    {
+      "standard": "HG/T 20606-2009",
+      "gasket_kind": "NONMETAL_RF",
+      "pn_bar": 40,
+      "dn_mm": 400,
+      "inner_d1_mm": 426.0,
+      "sealing_d2_mm": 426.0,
+      "sealing_d3_mm": 546.0,
+      "outer_d4_mm": 546.0,
+      "thickness_mm": 3.0
+    },
+    {
+      "standard": "HG/T 20610-2009",
+      "gasket_kind": "SPIRAL_D",
+      "pn_bar": 16,
+      "dn_mm": 15,
+      "inner_d1_mm": 22.0,
+      "sealing_d2_mm": 28.0,
+      "sealing_d3_mm": 38.0,
+      "outer_d4_mm": 51.0,
+      "thickness_mm": 4.5
+    },
+    {
+      "standard": "HG/T 20610-2009",
+      "gasket_kind": "SPIRAL_D",
+      "pn_bar": 16,
+      "dn_mm": 20,
+      "inner_d1_mm": 27.0,
+      "sealing_d2_mm": 33.0,
+      "sealing_d3_mm": 45.0,
+      "outer_d4_mm": 61.0,
+      "thickness_mm": 4.5
+    },
+    {
+      "standard": "HG/T 20610-2009",
+      "gasket_kind": "SPIRAL_D",
+      "pn_bar": 16,
+      "dn_mm": 25,
+      "inner_d1_mm": 34.0,
+      "sealing_d2_mm": 40.0,
+      "sealing_d3_mm": 52.0,
+      "outer_d4_mm": 71.0,
+      "thickness_mm": 4.5
+    },
+    {
+      "standard": "HG/T 20610-2009",
+      "gasket_kind": "SPIRAL_D",
+      "pn_bar": 16,
+      "dn_mm": 32,
+      "inner_d1_mm": 43.0,
+      "sealing_d2_mm": 49.0,
+      "sealing_d3_mm": 61.0,
+      "outer_d4_mm": 82.0,
+      "thickness_mm": 4.5
+    },
+    {
+      "standard": "HG/T 20610-2009",
+      "gasket_kind": "SPIRAL_D",
+      "pn_bar": 16,
+      "dn_mm": 40,
+      "inner_d1_mm": 49.0,
+      "sealing_d2_mm": 55.0,
+      "sealing_d3_mm": 67.0,
+      "outer_d4_mm": 92.0,
+      "thickness_mm": 4.5
+    },
+    {
+      "standard": "HG/T 20610-2009",
+      "gasket_kind": "SPIRAL_D",
+      "pn_bar": 16,
+      "dn_mm": 50,
+      "inner_d1_mm": 61.0,
+      "sealing_d2_mm": 70.0,
+      "sealing_d3_mm": 86.0,
+      "outer_d4_mm": 107.0,
+      "thickness_mm": 4.5
+    },
+    {
+      "standard": "HG/T 20610-2009",
+      "gasket_kind": "SPIRAL_D",
+      "pn_bar": 16,
+      "dn_mm": 65,
+      "inner_d1_mm": 77.0,
+      "sealing_d2_mm": 86.0,
+      "sealing_d3_mm": 102.0,
+      "outer_d4_mm": 127.0,
+      "thickness_mm": 4.5
+    },
+    {
+      "standard": "HG/T 20610-2009",
+      "gasket_kind": "SPIRAL_D",
+      "pn_bar": 16,
+      "dn_mm": 80,
+      "inner_d1_mm": 90.0,
+      "sealing_d2_mm": 99.0,
+      "sealing_d3_mm": 115.0,
+      "outer_d4_mm": 142.0,
+      "thickness_mm": 4.5
+    },
+    {
+      "standard": "HG/T 20610-2009",
+      "gasket_kind": "SPIRAL_D",
+      "pn_bar": 16,
+      "dn_mm": 100,
+      "inner_d1_mm": 116.0,
+      "sealing_d2_mm": 128.0,
+      "sealing_d3_mm": 144.0,
+      "outer_d4_mm": 162.0,
+      "thickness_mm": 4.5
+    },
+    {
+      "standard": "HG/T 20610-2009",
+      "gasket_kind": "SPIRAL_D",
+      "pn_bar": 16,
+      "dn_mm": 125,
+      "inner_d1_mm": 143.0,
+      "sealing_d2_mm": 155.0,
+      "sealing_d3_mm": 173.0,
+      "outer_d4_mm": 192.0,
+      "thickness_mm": 4.5
+    },
+    {
+      "standard": "HG/T 20610-2009",
+      "gasket_kind": "SPIRAL_D",
+      "pn_bar": 16,
+      "dn_mm": 150,
+      "inner_d1_mm": 170.0,
+      "sealing_d2_mm": 182.0,
+      "sealing_d3_mm": 200.0,
+      "outer_d4_mm": 218.0,
+      "thickness_mm": 4.5
+    },
+    {
+      "standard": "HG/T 20610-2009",
+      "gasket_kind": "SPIRAL_D",
+      "pn_bar": 16,
+      "dn_mm": 200,
+      "inner_d1_mm": 222.0,
+      "sealing_d2_mm": 234.0,
+      "sealing_d3_mm": 254.0,
+      "outer_d4_mm": 273.0,
+      "thickness_mm": 4.5
+    },
+    {
+      "standard": "HG/T 20610-2009",
+      "gasket_kind": "SPIRAL_D",
+      "pn_bar": 16,
+      "dn_mm": 250,
+      "inner_d1_mm": 276.0,
+      "sealing_d2_mm": 288.0,
+      "sealing_d3_mm": 310.0,
+      "outer_d4_mm": 329.0,
+      "thickness_mm": 4.5
+    },
+    {
+      "standard": "HG/T 20610-2009",
+      "gasket_kind": "SPIRAL_D",
+      "pn_bar": 16,
+      "dn_mm": 300,
+      "inner_d1_mm": 328.0,
+      "sealing_d2_mm": 340.0,
+      "sealing_d3_mm": 364.0,
+      "outer_d4_mm": 384.0,
+      "thickness_mm": 4.5
+    },
+    {
+      "standard": "HG/T 20610-2009",
+      "gasket_kind": "SPIRAL_D",
+      "pn_bar": 16,
+      "dn_mm": 350,
+      "inner_d1_mm": 381.0,
+      "sealing_d2_mm": 393.0,
+      "sealing_d3_mm": 417.0,
+      "outer_d4_mm": 444.0,
+      "thickness_mm": 4.5
+    },
+    {
+      "standard": "HG/T 20610-2009",
+      "gasket_kind": "SPIRAL_D",
+      "pn_bar": 16,
+      "dn_mm": 400,
+      "inner_d1_mm": 430.0,
+      "sealing_d2_mm": 442.0,
+      "sealing_d3_mm": 470.0,
+      "outer_d4_mm": 495.0,
+      "thickness_mm": 4.5
+    },
+    {
+      "standard": "HG/T 20610-2009",
+      "gasket_kind": "SPIRAL_D",
+      "pn_bar": 16,
+      "dn_mm": 450,
+      "inner_d1_mm": 471.0,
+      "sealing_d2_mm": 480.0,
+      "sealing_d3_mm": 506.0,
+      "outer_d4_mm": 555.0,
+      "thickness_mm": 4.5
+    },
+    {
+      "standard": "HG/T 20610-2009",
+      "gasket_kind": "SPIRAL_D",
+      "pn_bar": 16,
+      "dn_mm": 500,
+      "inner_d1_mm": 535.0,
+      "sealing_d2_mm": 547.0,
+      "sealing_d3_mm": 575.0,
+      "outer_d4_mm": 617.0,
+      "thickness_mm": 4.5
+    },
+    {
+      "standard": "HG/T 20610-2009",
+      "gasket_kind": "SPIRAL_D",
+      "pn_bar": 16,
+      "dn_mm": 600,
+      "inner_d1_mm": 636.0,
+      "sealing_d2_mm": 648.0,
+      "sealing_d3_mm": 676.0,
+      "outer_d4_mm": 734.0,
+      "thickness_mm": 4.5
+    },
+    {
+      "standard": "HG/T 20610-2009",
+      "gasket_kind": "SPIRAL_D",
+      "pn_bar": 40,
+      "dn_mm": 15,
+      "inner_d1_mm": 22.0,
+      "sealing_d2_mm": 28.0,
+      "sealing_d3_mm": 38.0,
+      "outer_d4_mm": 51.0,
+      "thickness_mm": 4.5
+    },
+    {
+      "standard": "HG/T 20610-2009",
+      "gasket_kind": "SPIRAL_D",
+      "pn_bar": 40,
+      "dn_mm": 20,
+      "inner_d1_mm": 27.0,
+      "sealing_d2_mm": 33.0,
+      "sealing_d3_mm": 45.0,
+      "outer_d4_mm": 61.0,
+      "thickness_mm": 4.5
+    },
+    {
+      "standard": "HG/T 20610-2009",
+      "gasket_kind": "SPIRAL_D",
+      "pn_bar": 40,
+      "dn_mm": 25,
+      "inner_d1_mm": 34.0,
+      "sealing_d2_mm": 40.0,
+      "sealing_d3_mm": 52.0,
+      "outer_d4_mm": 71.0,
+      "thickness_mm": 4.5
+    },
+    {
+      "standard": "HG/T 20610-2009",
+      "gasket_kind": "SPIRAL_D",
+      "pn_bar": 40,
+      "dn_mm": 32,
+      "inner_d1_mm": 43.0,
+      "sealing_d2_mm": 49.0,
+      "sealing_d3_mm": 61.0,
+      "outer_d4_mm": 82.0,
+      "thickness_mm": 4.5
+    },
+    {
+      "standard": "HG/T 20610-2009",
+      "gasket_kind": "SPIRAL_D",
+      "pn_bar": 40,
+      "dn_mm": 40,
+      "inner_d1_mm": 49.0,
+      "sealing_d2_mm": 55.0,
+      "sealing_d3_mm": 67.0,
+      "outer_d4_mm": 92.0,
+      "thickness_mm": 4.5
+    },
+    {
+      "standard": "HG/T 20610-2009",
+      "gasket_kind": "SPIRAL_D",
+      "pn_bar": 40,
+      "dn_mm": 50,
+      "inner_d1_mm": 61.0,
+      "sealing_d2_mm": 70.0,
+      "sealing_d3_mm": 86.0,
+      "outer_d4_mm": 107.0,
+      "thickness_mm": 4.5
+    },
+    {
+      "standard": "HG/T 20610-2009",
+      "gasket_kind": "SPIRAL_D",
+      "pn_bar": 40,
+      "dn_mm": 65,
+      "inner_d1_mm": 77.0,
+      "sealing_d2_mm": 86.0,
+      "sealing_d3_mm": 102.0,
+      "outer_d4_mm": 127.0,
+      "thickness_mm": 4.5
+    },
+    {
+      "standard": "HG/T 20610-2009",
+      "gasket_kind": "SPIRAL_D",
+      "pn_bar": 40,
+      "dn_mm": 80,
+      "inner_d1_mm": 90.0,
+      "sealing_d2_mm": 99.0,
+      "sealing_d3_mm": 115.0,
+      "outer_d4_mm": 142.0,
+      "thickness_mm": 4.5
+    },
+    {
+      "standard": "HG/T 20610-2009",
+      "gasket_kind": "SPIRAL_D",
+      "pn_bar": 40,
+      "dn_mm": 100,
+      "inner_d1_mm": 116.0,
+      "sealing_d2_mm": 128.0,
+      "sealing_d3_mm": 144.0,
+      "outer_d4_mm": 168.0,
+      "thickness_mm": 4.5
+    },
+    {
+      "standard": "HG/T 20610-2009",
+      "gasket_kind": "SPIRAL_D",
+      "pn_bar": 40,
+      "dn_mm": 125,
+      "inner_d1_mm": 143.0,
+      "sealing_d2_mm": 155.0,
+      "sealing_d3_mm": 173.0,
+      "outer_d4_mm": 194.0,
+      "thickness_mm": 4.5
+    },
+    {
+      "standard": "HG/T 20610-2009",
+      "gasket_kind": "SPIRAL_D",
+      "pn_bar": 40,
+      "dn_mm": 150,
+      "inner_d1_mm": 170.0,
+      "sealing_d2_mm": 182.0,
+      "sealing_d3_mm": 200.0,
+      "outer_d4_mm": 224.0,
+      "thickness_mm": 4.5
+    },
+    {
+      "standard": "HG/T 20610-2009",
+      "gasket_kind": "SPIRAL_D",
+      "pn_bar": 40,
+      "dn_mm": 200,
+      "inner_d1_mm": 222.0,
+      "sealing_d2_mm": 234.0,
+      "sealing_d3_mm": 254.0,
+      "outer_d4_mm": 290.0,
+      "thickness_mm": 4.5
+    },
+    {
+      "standard": "HG/T 20610-2009",
+      "gasket_kind": "SPIRAL_D",
+      "pn_bar": 40,
+      "dn_mm": 250,
+      "inner_d1_mm": 276.0,
+      "sealing_d2_mm": 288.0,
+      "sealing_d3_mm": 310.0,
+      "outer_d4_mm": 352.0,
+      "thickness_mm": 4.5
+    },
+    {
+      "standard": "HG/T 20610-2009",
+      "gasket_kind": "SPIRAL_D",
+      "pn_bar": 40,
+      "dn_mm": 300,
+      "inner_d1_mm": 328.0,
+      "sealing_d2_mm": 340.0,
+      "sealing_d3_mm": 364.0,
+      "outer_d4_mm": 417.0,
+      "thickness_mm": 4.5
+    },
+    {
+      "standard": "HG/T 20610-2009",
+      "gasket_kind": "SPIRAL_D",
+      "pn_bar": 40,
+      "dn_mm": 350,
+      "inner_d1_mm": 381.0,
+      "sealing_d2_mm": 393.0,
+      "sealing_d3_mm": 417.0,
+      "outer_d4_mm": 474.0,
+      "thickness_mm": 4.5
+    },
+    {
+      "standard": "HG/T 20610-2009",
+      "gasket_kind": "SPIRAL_D",
+      "pn_bar": 40,
+      "dn_mm": 400,
+      "inner_d1_mm": 430.0,
+      "sealing_d2_mm": 442.0,
+      "sealing_d3_mm": 470.0,
+      "outer_d4_mm": 546.0,
+      "thickness_mm": 4.5
+    }
+  ]
+}

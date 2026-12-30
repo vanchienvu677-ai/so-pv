@@ -1,0 +1,21 @@
+{
+  "entry": "pv-inspect",
+  "description": "面板按钮 press 事件（无选中行 row=null）：不报类型错误，未找到构件时安全返回",
+  "design": "base_shell.sc",
+  "ui_event": {
+    "panel": "vessel",
+    "event": "press",
+    "path": "pv-inspect",
+    "row": null,
+    "value": null
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "found": false,
+        "form_opened": false
+      }
+    }
+  }
+}

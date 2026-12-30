@@ -1,0 +1,21 @@
+{
+  "entry": "pv-inspect",
+  "description": "面板按钮 press 事件（带选中行）：事件信封键被接受并找到构件",
+  "design": "base_shell.sc",
+  "ui_event": {
+    "panel": "vessel",
+    "event": "press",
+    "path": "pv-inspect",
+    "row": "shell_1",
+    "value": null
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "found": true,
+        "form_opened": false
+      }
+    }
+  }
+}

@@ -333,18 +333,23 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
         None
     };
     if let Some(fs) = forged_spec {
-        // NB/T 47008-2017 (04-1484) 整体补强锻件接管：大端补强圆柱 + 45° 锥过渡段 + 小端对接段
+        // ASME B16.5 LWN / HG/T 20615-2009 (锻件材料 NB/T 47008-2017) 整体补强锻件接管：大端补强圆柱 + 45° 锥过渡段 + 小端对接段
         let r_big = fs.large_end_od_mm * 0.5;
         let r_sml = fs.small_end_od_mm * 0.5;
         let h_sml = fs.small_end_height_mm.min(neck_len * 0.3);
         let taper_rad = fs.taper_angle_deg.clamp(15.0, 75.0).to_radians();
         let h_cone = ((r_big - r_sml).max(4.0) / taper_rad.tan()).min((neck_len - h_sml) * 0.45);
         let h_big = (neck_len - h_sml - h_cone).max(20.0);
+        let big_h = if preview {
+            neck_len + shell_embed + if with_flange { 1.0 } else { 0.0 }
+        } else {
+            h_big + shell_embed + 1.0
+        };
         cmd(
             "solid.cylinder",
             json!({
                 "radius": r_big,
-                "height": h_big + shell_embed + 1.0,
+                "height": big_h,
                 "base": pt_from_start(-shell_embed),
                 "axis": d,
                 "operation": "new",
@@ -401,6 +406,20 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
         )?;
     }
     let mut fastener_bodies: Vec<String> = Vec::new();
+    if preview && with_flange {
+        // 实时预览轻量包络：补 1 步法兰盘外径圆盘，300 ms 内直观核对管口方位、外伸与法兰干涉包络
+        cmd(
+            "solid.cylinder",
+            json!({
+                "radius": flg.od_mm / 2.0,
+                "height": flg.thickness_mm,
+                "base": pt_from_start(neck_len),
+                "axis": d,
+                "operation": "join",
+                "targets": [body],
+            }),
+        )?;
+    }
     if !preview {
         if forged_spec.is_none() {
             cmd(

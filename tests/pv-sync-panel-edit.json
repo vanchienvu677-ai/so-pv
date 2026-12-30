@@ -1,0 +1,28 @@
+{
+  "entry": "pv-sync",
+  "description": "面板 /nozzles 表格双击行（宿主真实事件不带新值）：回填管口编辑表单并返回当前字段",
+  "design": "base_shell_nozzle.sc",
+  "ui_event": {
+    "panel": "vessel",
+    "event": "edit",
+    "path": "/nozzles",
+    "row": "nozzle_1",
+    "value": null
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "action": "edit_row",
+        "row": "nozzle_1",
+        "entry": "insert-nozzle",
+        "fields": {
+          "tag": "N1",
+          "dn": 100.0,
+          "angle": 90.0,
+          "axial": 1200.0
+        }
+      }
+    }
+  }
+}

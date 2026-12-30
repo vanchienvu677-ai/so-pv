@@ -1,0 +1,22 @@
+{
+  "entry": "pv-export",
+  "description": "生成 A4 打印资料包（技术特性表 + BOM + 报价 + 标签，可浏览器打印为 PDF）",
+  "design": "base_shell.sc",
+  "params": {
+    "kind": "print_pack",
+    "include_fasteners": false,
+    "include_nozzle_table": true,
+    "include_quote": true,
+    "include_labels": true
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "kind": "print_pack",
+        "include_quote": true,
+        "include_labels": true
+      }
+    }
+  }
+}

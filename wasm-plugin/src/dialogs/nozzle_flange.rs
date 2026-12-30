@@ -1,14 +1,126 @@
 //! 管口、人孔/手孔、容器设备法兰与补强圈动态表单联动。
 
 use super::common::{
-    bool_val, num_val, patch_parent_id, str_val, CLASS_RATINGS, PN_RATINGS,
+    bool_val, num_val, patch_axial_ref_hint, patch_parent_id, str_val, CLASS_RATINGS, PN_RATINGS,
 };
 use crate::catalog;
+use crate::parent_resolve::resolve_axial_x;
 use crate::query::{
     is_head_kind, main_di_mm, recommended_class_rating, recommended_pn_rating, AssemblyQuery,
 };
 use crate::schema::Document;
+use crate::topology;
 use serde_json::{json, Map, Value};
+
+/// 管口/人孔实时净距预检：在用户调节 `axial_pos_mm` / `angle_deg` / `dn` 时实时反馈
+/// 相邻管口净距、环焊缝边距及纵焊缝避让告警（纯内存解析，零宿主调用）。
+fn nozzle_clearance_hint(
+    doc: Option<&Document>,
+    parent_id: &str,
+    values: &Value,
+    eff_od: f64,
+) -> Option<String> {
+    let a = doc.and_then(|d| d.assembly())?;
+    let axial_pos = num_val(values, "axial_pos_mm")?;
+    let axial_ref = str_val(values, "axial_ref").unwrap_or("left_tl");
+    let angle_deg = num_val(values, "angle_deg").unwrap_or(0.0);
+    let edit_id = str_val(values, "edit_id");
+
+    let slots = topology::layout(&a.main_components).ok()?;
+    let slot = slots.iter().find(|s| s.id == parent_id)?;
+    let parent = a.main_components.iter().find(|c| c.id == parent_id)?;
+    let di = main_di_mm(parent);
+    let t = parent
+        .params
+        .get("nominal_thickness_mm")
+        .or_else(|| parent.params.get("thickness_mm"))
+        .and_then(|v| v.as_f64())
+        .unwrap_or(10.0);
+    let r_out = di * 0.5 + t;
+    let x_abs = resolve_axial_x(slot, axial_ref, axial_pos, "父构件").ok()?;
+
+    let mut warns: Vec<String> = Vec::new();
+
+    // 1) 环焊缝净距（GB/T 150 建议 ≥ max(3δn, 100 mm)）
+    let min_girth = (3.0 * t).max(100.0);
+    let left_gap = (x_abs - slot.start_mm) - eff_od * 0.5;
+    let right_gap = (slot.end_mm() - x_abs) - eff_od * 0.5;
+    let girth_gap = left_gap.min(right_gap);
+    if girth_gap < min_girth {
+        warns.push(format!(
+            "⚠️ 距环焊缝边缘仅 {girth_gap:.0} mm（建议 ≥ {min_girth:.0} mm）"
+        ));
+    }
+
+    // 2) 相邻管口/人孔边缘净距（建议 ≥ 50 mm）
+    let mut nearest: Option<(f64, String)> = None;
+    for att in &a.attachments {
+        if att.kind != "nozzle_manhole" || att.parent_id.as_deref() != Some(parent_id) {
+            continue;
+        }
+        if edit_id == Some(att.id.as_str()) {
+            continue;
+        }
+        let Some(ox) = att.params.get("abs_x_mm").and_then(|v| v.as_f64()) else {
+            continue;
+        };
+        let oa = att
+            .params
+            .get("angle_deg")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0);
+        let ood = att
+            .params
+            .get("pipe_od_mm")
+            .and_then(|v| v.as_f64())
+            .or_else(|| att.params.get("dn").and_then(|v| v.as_f64()).map(|d| d + 14.0))
+            .unwrap_or(114.3);
+        let mut da = (angle_deg - oa).abs() % 360.0;
+        if da > 180.0 {
+            da = 360.0 - da;
+        }
+        let arc = r_out * da.to_radians();
+        let center_dist = (x_abs - ox).hypot(arc);
+        let gap = center_dist - (eff_od + ood) * 0.5;
+        if nearest.as_ref().map(|(g, _)| gap < *g).unwrap_or(true) {
+            let tag = att
+                .params
+                .get("tag")
+                .and_then(|v| v.as_str())
+                .unwrap_or(&att.id)
+                .to_string();
+            nearest = Some((gap, tag));
+        }
+    }
+    if let Some((gap, tag)) = nearest {
+        if gap < 50.0 {
+            warns.push(format!("⚠️ 距管口 {tag} 边缘净距 {gap:.0} mm（建议 ≥ 50 mm）"));
+        }
+    }
+
+    // 3) 父筒节纵焊缝避让
+    for w in &a.welds {
+        if w.kind == "longitudinal" && w.component_id.as_deref() == Some(parent_id) {
+            if let Some(wa) = w.angle_deg {
+                let mut da = (angle_deg - wa).abs() % 360.0;
+                if da > 180.0 {
+                    da = 360.0 - da;
+                }
+                if r_out * da.to_radians() < eff_od * 0.5 + 25.0 {
+                    warns.push(format!("⚠️ 与父筒节纵焊缝({wa:.0}°)方位过近，建议错开"));
+                }
+            }
+        }
+    }
+
+    if warns.is_empty() {
+        Some(format!(
+            "✅ 净距预检通过（绝对坐标 {x_abs:.0} mm，距环焊缝 {girth_gap:.0} mm）"
+        ))
+    } else {
+        Some(warns.join("；"))
+    }
+}
 
 pub(crate) fn patch_nozzle(values: &Value, doc: Option<&Document>) -> Map<String, Value> {
     let mut out = Map::new();
@@ -34,15 +146,15 @@ pub(crate) fn patch_nozzle(values: &Value, doc: Option<&Document>) -> Map<String
     let dn = num_val(values, "dn").unwrap_or(100.0);
     let series = str_val(values, "pipe_series").unwrap_or("A");
     let std_od = catalog::pipe_od(dn, series);
+    let eff_od = num_val(values, "pipe_od_mm")
+        .or(std_od)
+        .unwrap_or((dn + 14.0).max(21.3));
 
     let mut rad_off_patch = Map::new();
     rad_off_patch.insert("visible".into(), json!(parent_is_head));
     if parent_is_head {
         if let Some(p) = selected_parent {
             let p_di = main_di_mm(p);
-            let eff_od = num_val(values, "pipe_od_mm")
-                .or(std_od)
-                .unwrap_or((dn + 14.0).max(21.3));
             let r_max = (p_di * 0.5 - eff_od * 0.5 - 15.0).max(0.0);
             rad_off_patch.insert("max".into(), json!(r_max.floor()));
             rad_off_patch.insert(
@@ -52,8 +164,17 @@ pub(crate) fn patch_nozzle(values: &Value, doc: Option<&Document>) -> Map<String
         }
     }
     out.insert("radial_offset_mm".into(), Value::Object(rad_off_patch));
-    out.insert("axial_pos_mm".into(), json!({ "visible": !parent_is_head }));
-    out.insert("axial_ref".into(), json!({ "visible": !parent_is_head }));
+    let mut ax_patch = Map::new();
+    ax_patch.insert("visible".into(), json!(!parent_is_head));
+    if !parent_is_head {
+        if let Some(ref pid) = selected_parent_id {
+            if let Some(hint) = nozzle_clearance_hint(doc, pid, values, eff_od) {
+                ax_patch.insert("hint".into(), json!(hint));
+            }
+        }
+    }
+    out.insert("axial_pos_mm".into(), Value::Object(ax_patch));
+    patch_axial_ref_hint(&mut out, doc, !parent_is_head);
     if let Some(od) = std_od {
         out.insert(
             "pipe_od_mm".into(),
@@ -61,6 +182,46 @@ pub(crate) fn patch_nozzle(values: &Value, doc: Option<&Document>) -> Map<String
                 "hint": format!("DN{dn:.0} {series} 系列标准外径 Ø{od:.1} mm，留空自动取值")
             }),
         );
+    }
+
+    // 原位编辑时预告绑定补强圈与翻边内衬的二次级联影响
+    if let (Some(edit_id), Some(a)) = (str_val(values, "edit_id"), doc.and_then(|d| d.assembly())) {
+        if let Some(old_nz) = a.attachments.iter().find(|t| t.id == edit_id) {
+            let old_tag = old_nz.params.get("tag").and_then(|v| v.as_str()).unwrap_or("");
+            let repad_cnt = if old_tag.is_empty() {
+                0
+            } else {
+                a.attachments
+                    .iter()
+                    .filter(|t| {
+                        t.kind == "repad"
+                            && t.params
+                                .get("nozzle_tag")
+                                .and_then(|v| v.as_str())
+                                .map(|rt| rt.eq_ignore_ascii_case(old_tag))
+                                .unwrap_or(false)
+                    })
+                    .count()
+            };
+            let lining_cnt = a
+                .attachments
+                .iter()
+                .filter(|t| {
+                    t.kind == "lining"
+                        && t.params.get("cover_nozzles").and_then(|v| v.as_bool()) != Some(false)
+                })
+                .count();
+            if repad_cnt > 0 || lining_cnt > 0 {
+                out.insert(
+                    "dn".into(),
+                    json!({
+                        "hint": format!(
+                            "原位修改提交后将自动联动重算 {repad_cnt} 件绑定补强圈、{lining_cnt} 套翻边内衬"
+                        )
+                    }),
+                );
+            }
+        }
     }
 
     out.insert("with_gusset".into(), json!({ "visible": dn <= 40.0 }));
@@ -143,7 +304,7 @@ pub(crate) fn patch_nozzle(values: &Value, doc: Option<&Document>) -> Map<String
             "forged_neck".into(),
             json!({
                 "hint": format!(
-                    "NB/T 47008-2017 (04-1484) 整体补强锻件接管：大端 Ø{:.0} → 小端 Ø{:.0} · 总高 {:.0} mm（免补强圈）",
+                    "ASME B16.5 LWN / HG/T 20615-2009 (锻件材料 NB/T 47008-2017) 整体补强锻件接管：大端 Ø{:.0} → 小端 Ø{:.0} · 总高 {:.0} mm（免补强圈）",
                     fg.large_end_od_mm, fg.small_end_od_mm, fg.total_height_mm
                 )
             }),
@@ -206,8 +367,7 @@ pub(crate) fn patch_manhole(values: &Value, doc: Option<&Document>) -> Map<Strin
         "radial_offset_mm".into(),
         json!({ "visible": parent_is_head }),
     );
-    out.insert("axial_pos_mm".into(), json!({ "visible": !parent_is_head }));
-    out.insert("axial_ref".into(), json!({ "visible": !parent_is_head }));
+    patch_axial_ref_hint(&mut out, doc, !parent_is_head);
 
     let std_name = str_val(values, "standard").unwrap_or("HG/T 21518-2014");
     let mspec = crate::standards::spec::manhole_spec(std_name);
@@ -221,11 +381,57 @@ pub(crate) fn patch_manhole(values: &Value, doc: Option<&Document>) -> Map<Strin
     } else {
         snapped_default_dn
     };
+    let mut ax_patch = Map::new();
+    ax_patch.insert("visible".into(), json!(!parent_is_head));
+    if !parent_is_head {
+        if let Some(ref pid) = selected_parent_id {
+            if let Some(hint) = nozzle_clearance_hint(doc, pid, values, dn + 20.0) {
+                ax_patch.insert("hint".into(), json!(hint));
+            }
+        }
+    }
+    out.insert("axial_pos_mm".into(), Value::Object(ax_patch));
     let mut dn_patch = Map::new();
     dn_patch.insert("choices".into(), json!(dn_choices));
     dn_patch.insert("default".into(), json!(snapped_default_dn));
     if !dn_in_choices {
         dn_patch.insert("value".into(), json!(dn));
+    }
+    if let (Some(edit_id), Some(a)) = (str_val(values, "edit_id"), doc.and_then(|d| d.assembly())) {
+        if let Some(old_mh) = a.attachments.iter().find(|t| t.id == edit_id) {
+            let old_tag = old_mh.params.get("tag").and_then(|v| v.as_str()).unwrap_or("");
+            let repad_cnt = if old_tag.is_empty() {
+                0
+            } else {
+                a.attachments
+                    .iter()
+                    .filter(|t| {
+                        t.kind == "repad"
+                            && t.params
+                                .get("nozzle_tag")
+                                .and_then(|v| v.as_str())
+                                .map(|rt| rt.eq_ignore_ascii_case(old_tag))
+                                .unwrap_or(false)
+                    })
+                    .count()
+            };
+            let lining_cnt = a
+                .attachments
+                .iter()
+                .filter(|t| {
+                    t.kind == "lining"
+                        && t.params.get("cover_nozzles").and_then(|v| v.as_bool()) != Some(false)
+                })
+                .count();
+            if repad_cnt > 0 || lining_cnt > 0 {
+                dn_patch.insert(
+                    "hint".into(),
+                    json!(format!(
+                        "原位修改提交后将自动联动重算 {repad_cnt} 件绑定补强圈、{lining_cnt} 套翻边内衬"
+                    )),
+                );
+            }
+        }
     }
     out.insert("dn".into(), Value::Object(dn_patch));
 
@@ -284,10 +490,35 @@ pub(crate) fn patch_manhole(values: &Value, doc: Option<&Document>) -> Map<Strin
     let std_u = std_name.to_ascii_uppercase();
     let show_davit = !is_handhole && !std_u.contains("21515");
     let show_bolts = !std_u.contains("21525") && !std_u.contains("21534");
+    let supports_mfm_tg = crate::standards::manhole::manhole_supports_mfm_tg(std_name);
+    let facing = if supports_mfm_tg {
+        str_val(values, "facing").unwrap_or("RF")
+    } else {
+        "RF"
+    };
+    let (cover_delta, h2_delta) = if supports_mfm_tg {
+        crate::standards::manhole::manhole_facing_delta_mm(facing)
+    } else {
+        (0.0, 0.0)
+    };
+    let mut facing_patch = Map::new();
+    facing_patch.insert("visible".into(), json!(supports_mfm_tg));
+    if !supports_mfm_tg {
+        facing_patch.insert("value".into(), json!("RF"));
+    } else if cover_delta.abs() > 0.01 {
+        facing_patch.insert(
+            "hint".into(),
+            json!(format!(
+                "按 HG/T 21514-2014 表 2.0.3：{facing} 密封面相对 RF 盖净厚 {cover_delta:+.1} mm、H2 {h2_delta:+.1} mm"
+            )),
+        );
+    }
+    out.insert("facing".into(), Value::Object(facing_patch));
     out.insert("with_davit".into(), json!({ "visible": show_davit }));
     out.insert("with_bolt_holes".into(), json!({ "visible": show_bolts }));
 
     let mdims = catalog::manhole_dims(std_name, dn, rating);
+    let eff_cover_thk = (mdims.cover_thk_mm + cover_delta).max(10.0);
     let std_neck = catalog::manhole_std_neck(std_name, dn, rating);
     if let Some((s, _, _)) = std_neck {
         out.insert(
@@ -300,15 +531,20 @@ pub(crate) fn patch_manhole(values: &Value, doc: Option<&Document>) -> Map<Strin
     }
     let rec_proj = std_neck
         .map(|(_, h1, _)| h1)
-        .unwrap_or_else(|| (mdims.flange_thk_mm + mdims.cover_thk_mm + 160.0).max(250.0));
+        .unwrap_or_else(|| (mdims.flange_thk_mm + eff_cover_thk + 160.0).max(250.0));
+    let facing_note = if supports_mfm_tg {
+        format!(" · {facing}")
+    } else {
+        String::new()
+    };
     out.insert(
         "projection_mm".into(),
         json!({
             "default": rec_proj,
             "hint": format!(
-                "标准法兰 Ø{:.0} · 法兰+盖厚 {:.0} mm · {} 螺栓；推荐外伸 H1 = {:.0} mm",
+                "标准法兰 Ø{:.0} · 法兰+盖厚 {:.1} mm{facing_note} · {} 螺栓；推荐外伸 H1 = {:.0} mm",
                 mdims.flange_od_mm,
-                mdims.flange_thk_mm + mdims.cover_thk_mm,
+                mdims.flange_thk_mm + eff_cover_thk,
                 mdims.bolt_count,
                 rec_proj
             )

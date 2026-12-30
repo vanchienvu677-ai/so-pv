@@ -1,0 +1,79 @@
+{
+  "name": "pv-adopt",
+  "effect": "edit",
+  "input_schema": {
+    "type": "object",
+    "x-solidcraft-sections": "collapsible",
+    "properties": {
+      "action": {
+        "type": "string",
+        "title": "执行模式",
+        "default": "scan",
+        "oneOf": [
+          {
+            "const": "scan",
+            "title": "只读扫描识别（不修改模型）"
+          },
+          {
+            "const": "confirm",
+            "title": "确认收编纳管（写入容器清单）"
+          }
+        ],
+        "x-solidcraft-section": "基本操作"
+      },
+      "confirm_mode": {
+        "type": "string",
+        "title": "收编范围",
+        "default": "all",
+        "oneOf": [
+          {
+            "const": "all",
+            "title": "全部可识别候选件"
+          },
+          {
+            "const": "by_names_csv",
+            "title": "按组件名列表收编"
+          }
+        ],
+        "x-solidcraft-section": "收编确认参数",
+        "x-solidcraft-section-open": false
+      },
+      "selected_components": {
+        "type": "string",
+        "title": "指定组件名（逗号分隔）",
+        "description": "仅在「按组件名列表收编」时生效",
+        "x-solidcraft-section": "收编确认参数"
+      },
+      "orientation": {
+        "type": "string",
+        "title": "容器布置形式",
+        "default": "horizontal",
+        "oneOf": [
+          {
+            "const": "horizontal",
+            "title": "卧式容器",
+            "x-solidcraft-image": "images/wiz-horiz.png"
+          },
+          {
+            "const": "vertical",
+            "title": "立式容器",
+            "x-solidcraft-image": "images/wiz-vert.png"
+          }
+        ],
+        "x-solidcraft-section": "收编确认参数"
+      },
+      "default_material": {
+        "type": "string",
+        "title": "默认材质牌号",
+        "default": "Q345R",
+        "x-solidcraft-section": "收编确认参数"
+      }
+    },
+    "x-solidcraft-icon": "icons/pv-adopt.svg",
+    "title": "识别与收编手工模型",
+    "description": "扫描手工建好的筒节/封头/管口实体，或一键确认收编纳入压力容器装配与 BOM 管理",
+    "x-solidcraft-preview": false,
+    "x-solidcraft-submit-label": "执行识别 / 收编"
+  },
+  "job": true
+}

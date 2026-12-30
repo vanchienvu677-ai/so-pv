@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 构建 so-pv：编译 → 组件化 → 暂存校验 → 回写 package。
+# 构建 so-pv：组装清单 → 编译 → 组件化 → 暂存校验 → 打包 dist。
 # 不安装、不改动已安装插件（旧版 solidcraft 继续服务现有文件）。
 set -euo pipefail
 
@@ -11,31 +11,44 @@ trap 'rm -rf "$(dirname "$STAGE")"' EXIT
 
 export PATH="$HOME/.cargo/bin:$PATH"
 
-echo "=== 1/4 编译（wasm32-unknown-unknown）"
+echo "=== 1/5 组装并校验清单（manifest/ → plugin.json）"
+python3 "$ROOT/scripts/manifest.py" build
+
+echo "=== 2/5 编译（wasm32-unknown-unknown）"
 (cd "$CRATE" && cargo build --target wasm32-unknown-unknown --release)
 
-echo "=== 2/4 组件化"
+echo "=== 3/5 组件化"
 wasm-tools component new \
   "$ROOT/../.build/so-pv/wasm32-unknown-unknown/release/so_pv_wasm.wasm" \
   -o "$ROOT/plugin.wasm"
 
-echo "=== 3/4 暂存并校验（临时目录，插件文件夹名必须是 id）"
+echo "=== 4/5 暂存并校验（临时目录，插件文件夹名必须是 id）"
 mkdir -p "$STAGE"
 cp "$ROOT/plugin.json" "$STAGE/"
 cp "$ROOT/plugin.wasm" "$STAGE/"
 cp -R "$ROOT/layouts" "$ROOT/tests" "$ROOT/icons" "$ROOT/images" "$STAGE/"
-# 清单在 SolidCraft 0.59.0+ 为 128 KiB 上限；无论源文件是缩进还是压缩格式，暂存时都压成紧凑 JSON。
-python3 - "$STAGE/plugin.json" <<'PY'
-import json, sys
-p = sys.argv[1]
-with open(p, encoding='utf-8') as f:
-    manifest = json.load(f)
-with open(p, 'w', encoding='utf-8') as f:
-    json.dump(manifest, f, ensure_ascii=False, separators=(',', ':'))
-PY
+python3 "$ROOT/scripts/manifest.py" check --manifest "$STAGE/plugin.json"
 "$CLI" plugin check "$STAGE"
 "$CLI" plugin test "$STAGE" --require-cases
 python3 "$ROOT/tests/edit_transactions.py" "$CLI" "$STAGE"
 
-echo "=== 4/4 完成"
-ls -lh "$ROOT/plugin.wasm"
+echo "=== 5/5 打包 dist/so-pv-<version>.zip"
+mkdir -p "$ROOT/dist"
+python3 - "$ROOT" "$STAGE" <<'PY'
+import json, pathlib, sys, zipfile
+root = pathlib.Path(sys.argv[1])
+stage = pathlib.Path(sys.argv[2])
+manifest = json.loads((stage / "plugin.json").read_text(encoding="utf-8"))
+version = manifest["version"]
+out = root / "dist" / f"so-pv-{version}.zip"
+files = [stage / "plugin.json", stage / "plugin.wasm"]
+for d in ("layouts", "tests", "icons", "images"):
+    base = stage / d
+    if base.exists():
+        files.extend(sorted(p for p in base.rglob("*") if p.is_file()))
+with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as z:
+    for p in files:
+        z.write(p, p.relative_to(stage).as_posix())
+print(f"packaged: {out} ({out.stat().st_size} bytes, {len(files)} files)")
+PY
+ls -lh "$ROOT/plugin.wasm" "$ROOT/dist/so-pv-"*.zip | tail -3

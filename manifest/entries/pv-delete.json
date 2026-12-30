@@ -1,0 +1,34 @@
+{
+  "name": "pv-delete",
+  "effect": "edit",
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": true,
+    "title": "删除构件",
+    "x-solidcraft-icon": "icons/pv-delete.svg",
+    "required": [
+      "id"
+    ],
+    "properties": {
+      "id": {
+        "type": "string",
+        "title": "构件 ID",
+        "description": "要删除的主构件或附属件 ID（可在右侧设备结构树点击查看）",
+        "x-solidcraft-choices": "hook"
+      },
+      "cascade_attachments": {
+        "type": "boolean",
+        "title": "级联删除挂靠附属件",
+        "default": false,
+        "description": "删除带有管口/支座等附属件的主构件时，需勾选此项确认一并删除"
+      },
+      "if_revision": {
+        "$ref": "#/$defs/if_revision"
+      }
+    },
+    "x-solidcraft-preview": false,
+    "x-solidcraft-submit-label": "确认删除构件",
+    "x-solidcraft-sections": "collapsible"
+  },
+  "dialog_hook": true
+}
