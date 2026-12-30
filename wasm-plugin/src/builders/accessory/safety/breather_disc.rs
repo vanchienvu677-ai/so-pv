@@ -45,8 +45,6 @@ pub(in crate::builders::accessory) fn build_breather_or_arrestor(
             valve_u: u,
             valve_v: v,
             is_elbow: false,
-            elbow_reach: 0.0,
-            elbow_bend_r: 0.0,
             tools: Vec::new(),
         }
     } else if ctx.is_vertical && !ctx.is_head {
@@ -54,7 +52,6 @@ pub(in crate::builders::accessory) fn build_breather_or_arrestor(
     } else {
         build_mount_nozzle_stub(&bname, mount_base, d, u, v, pipe_r, &flg_std, g_out, g_in)?
     };
-    let radial_d = d;
     let (valve_base, pair_base, pair_thk, stub_offset, d, u, v, stub_tools) = (
         stub.valve_base,
         stub.pair_base,
@@ -294,27 +291,12 @@ pub(in crate::builders::accessory) fn build_breather_or_arrestor(
                 "keep_tools": false,
             }),
         )?;
-        // 贯通气体流道（呼吸阀保留顶部罩壳不穿顶，阻火器全通；立式弯头模式分两段切除）
+        // 贯通气体流道（呼吸阀保留顶部罩壳不穿顶，阻火器全通；立式弯头模式短节/弯头/配对法兰已预贯通，此处仅切阀体）
         if stub.is_elbow {
-            cmd(
-                "solid.cylinder",
-                json!({
-                    "radius": bore_r,
-                    "height": stub.elbow_reach + 10.0,
-                    "base": [
-                        mount_base[0] - radial_d[0] * 8.0,
-                        mount_base[1] - radial_d[1] * 8.0,
-                        mount_base[2] - radial_d[2] * 8.0,
-                    ],
-                    "axis": radial_d,
-                    "operation": "cut",
-                    "targets": [bname],
-                }),
-            )?;
             let vert_cut_h = if is_br {
-                stub_offset + rec.total_height_mm * 0.62
+                rec.total_height_mm * 0.62
             } else {
-                stub_offset + rec.total_height_mm + 16.0
+                rec.total_height_mm + 16.0
             };
             cmd(
                 "solid.cylinder",
@@ -322,9 +304,9 @@ pub(in crate::builders::accessory) fn build_breather_or_arrestor(
                     "radius": bore_r,
                     "height": vert_cut_h,
                     "base": [
-                        pair_base[0] - d[0] * 2.0,
-                        pair_base[1] - d[1] * 2.0,
-                        pair_base[2] - d[2] * 2.0,
+                        valve_base[0] - d[0] * 0.5,
+                        valve_base[1] - d[1] * 0.5,
+                        valve_base[2] - d[2] * 0.5,
                     ],
                     "axis": d,
                     "operation": "cut",

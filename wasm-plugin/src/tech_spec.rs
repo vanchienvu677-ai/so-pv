@@ -307,8 +307,11 @@ pub fn update(params: &Value) -> Result<Value, PluginError> {
                 ch.name = name.to_string();
             }
             if let Some(p) = opt_f64(params, "design_pressure_mpa") {
-                if !p.is_finite() || p < 0.0 {
-                    return Err(invalid("design_pressure_mpa", "设计压力必须为非负有限数"));
+                if !p.is_finite() || !(-0.1..=100.0).contains(&p) {
+                    return Err(invalid(
+                        "design_pressure_mpa",
+                        "设计压力须在 -0.1 ~ 100 MPa 范围内（负值表示真空/外压）",
+                    ));
                 }
                 ch.design_pressure_mpa = Some(p);
             }

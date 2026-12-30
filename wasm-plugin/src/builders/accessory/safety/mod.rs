@@ -36,8 +36,6 @@ struct MountNozzleStub {
     valve_u: [f64; 3],
     valve_v: [f64; 3],
     is_elbow: bool,
-    elbow_reach: f64,
-    elbow_bend_r: f64,
     tools: Vec<String>,
 }
 
@@ -116,7 +114,7 @@ fn build_vertical_elbow_stub(
     ];
 
     let bore_r = (pipe_r - (pipe_r * 0.14).clamp(3.0, 8.0)).max(6.0);
-    // 1) 水平容器侧厚壁加强管座（外径 pipe_r + 3.0，消除与同径 90° 弯头入口 360° 零角相切退化），并切出通流内孔
+    // 1) 先实心构建水平加强管座（外径 pipe_r + 3.0，消除与弯头入口 360° 零角相切退化）、90° 圆环弯头与配对法兰
     let stub_pipe = format!("{bname}_接管短节");
     cmd(
         "solid.cylinder",
@@ -133,23 +131,8 @@ fn build_vertical_elbow_stub(
             "body_name": stub_pipe,
         }),
     )?;
-    cmd(
-        "solid.cylinder",
-        json!({
-            "radius": bore_r,
-            "height": reach + 20.0,
-            "base": [
-                mount_base[0] - d[0] * 12.0,
-                mount_base[1] - d[1] * 12.0,
-                mount_base[2] - d[2] * 12.0,
-            ],
-            "axis": d,
-            "operation": "cut",
-            "targets": [stub_pipe],
-        }),
-    )?;
 
-    // 2) 90° 解析圆环回转弯头（3 段 120° 弧防劣弧 + 92° 内孔全贯通切除消除实心弯头）
+    // 2) 90° 解析圆环回转弯头（3 段 120° 弧防劣弧）
     let sk_bend = format!("草图_转竖弯头_{bname}");
     let elbow_b = format!("{bname}_转竖弯头");
     crate::core::geom::sketch_circle_xz(&sk_bend, bend_r, pipe_r)?;
@@ -162,38 +145,6 @@ fn build_vertical_elbow_stub(
             "profiles": "all",
             "operation": "new",
             "body_name": elbow_b,
-        }),
-    )?;
-    let sk_bore = format!("草图_转竖弯头内孔_{bname}");
-    let bore_b = format!("{bname}_转竖弯头内孔");
-    crate::core::geom::sketch_circle_xz(&sk_bore, bend_r, bore_r)?;
-    cmd(
-        "solid.revolve",
-        json!({
-            "sketch": sk_bore,
-            "axis": { "type": "world", "axis": "Z" },
-            "angle": 92.0,
-            "profiles": "all",
-            "operation": "new",
-            "body_name": bore_b,
-        }),
-    )?;
-    cmd(
-        "solid.move",
-        json!({
-            "bodies": [bore_b],
-            "origin": [0.0, 0.0, 0.0],
-            "axis": [0.0, 0.0, 1.0],
-            "angle": -1.0,
-        }),
-    )?;
-    cmd(
-        "solid.combine",
-        json!({
-            "target": elbow_b,
-            "tools": [bore_b],
-            "operation": "cut",
-            "keep_tools": false,
         }),
     )?;
     cmd(
@@ -227,7 +178,7 @@ fn build_vertical_elbow_stub(
         }),
     )?;
 
-    // 3) 弯头顶面配对法兰 + 密封垫片（朝 +X 向上）
+    // 3) 弯头顶面配对法兰（朝 +X 向上）
     let elbow_out = [
         elbow_in[0] + valve_axis[0] * bend_r + d[0] * bend_r,
         elbow_in[1] + valve_axis[1] * bend_r + d[1] * bend_r,
@@ -249,19 +200,103 @@ fn build_vertical_elbow_stub(
             "body_name": stub_flg,
         }),
     )?;
+
+    // 4) 先实心合并（短节 + 弯头 + 配对法兰），再统一开孔：
+    //    两段直孔半径略大 0.3 mm，弯曲内孔按 bore_r 转 94° 覆盖两端，消除同半径圆柱面∩环面的 SMLib 奇异重合边
+    cmd(
+        "solid.combine",
+        json!({
+            "target": stub_pipe,
+            "tools": [elbow_b, stub_flg],
+            "operation": "join",
+            "keep_tools": false,
+        }),
+    )?;
     cmd(
         "solid.cylinder",
         json!({
-            "radius": bore_r,
-            "height": flg_t + 10.0,
+            "radius": bore_r + 0.3,
+            "height": reach + 10.5,
             "base": [
-                elbow_out[0] - valve_axis[0] * 5.0,
-                elbow_out[1] - valve_axis[1] * 5.0,
-                elbow_out[2] - valve_axis[2] * 5.0,
+                mount_base[0] - d[0] * 10.0,
+                mount_base[1] - d[1] * 10.0,
+                mount_base[2] - d[2] * 10.0,
+            ],
+            "axis": d,
+            "operation": "cut",
+            "targets": [stub_pipe],
+        }),
+    )?;
+    cmd(
+        "solid.cylinder",
+        json!({
+            "radius": bore_r + 0.3,
+            "height": flg_t + 6.0,
+            "base": [
+                elbow_out[0] - valve_axis[0] * 0.5,
+                elbow_out[1] - valve_axis[1] * 0.5,
+                elbow_out[2] - valve_axis[2] * 0.5,
             ],
             "axis": valve_axis,
             "operation": "cut",
-            "targets": [stub_flg],
+            "targets": [stub_pipe],
+        }),
+    )?;
+    let sk_bore = format!("草图_转竖弯头内孔_{bname}");
+    let bore_b = format!("{bname}_转竖弯头内孔");
+    crate::core::geom::sketch_circle_xz(&sk_bore, bend_r, bore_r)?;
+    cmd(
+        "solid.revolve",
+        json!({
+            "sketch": sk_bore,
+            "axis": { "type": "world", "axis": "Z" },
+            "angle": 94.0,
+            "profiles": "all",
+            "operation": "new",
+            "body_name": bore_b,
+        }),
+    )?;
+    cmd(
+        "solid.move",
+        json!({
+            "bodies": [bore_b],
+            "origin": [0.0, 0.0, 0.0],
+            "axis": [0.0, 0.0, 1.0],
+            "angle": -2.0,
+        }),
+    )?;
+    cmd(
+        "solid.move",
+        json!({
+            "bodies": [bore_b],
+            "translate": [-bend_r, 0.0, 0.0],
+        }),
+    )?;
+    if let Some((ra, ang)) = rot_axis_angle([-1.0, 0.0, 0.0], d) {
+        cmd(
+            "solid.move",
+            json!({
+                "bodies": [bore_b],
+                "origin": [0.0, 0.0, 0.0],
+                "axis": ra,
+                "angle": ang,
+            }),
+        )?;
+    }
+    cmd(
+        "solid.move",
+        json!({
+            "bodies": [bore_b],
+            "translate": elbow_in,
+        }),
+    )?;
+    cmd(
+        "solid.combine",
+        json!({
+            "target": stub_pipe,
+            "tools": [bore_b],
+            "operation": "cut",
+            "keep_tools": false,
         }),
     )?;
     let stub_gsk = format!("{bname}_密封垫片");
@@ -310,9 +345,7 @@ fn build_vertical_elbow_stub(
         valve_u,
         valve_v,
         is_elbow: true,
-        elbow_reach: reach,
-        elbow_bend_r: bend_r,
-        tools: vec![stub_gsk, stub_flg, elbow_b, stub_pipe],
+        tools: vec![stub_gsk, stub_pipe],
     })
 }
 
@@ -402,8 +435,6 @@ fn build_mount_nozzle_stub(
         valve_u: u,
         valve_v: v,
         is_elbow: false,
-        elbow_reach: 0.0,
-        elbow_bend_r: 0.0,
         // 按自上而下依次物理接触顺序排列（stub_gsk 接 valve_base → stub_flg → stub_pipe），保证 Combine 全程单连通无警告
         tools: vec![stub_gsk, stub_flg, stub_pipe],
     })

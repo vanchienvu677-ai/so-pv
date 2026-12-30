@@ -54,8 +54,6 @@ pub(in crate::builders::accessory) fn build_safety_valve(
             valve_u: u,
             valve_v: v,
             is_elbow: false,
-            elbow_reach: 0.0,
-            elbow_bend_r: 0.0,
             tools: Vec::new(),
         }
     } else if ctx.is_vertical && !ctx.is_head {
@@ -81,7 +79,6 @@ pub(in crate::builders::accessory) fn build_safety_valve(
             gsk_in_in,
         )?
     };
-    let radial_d = d;
     let (valve_base, pair_base, pair_thk, stub_offset, d, u, v, stub_tools) = (
         stub.valve_base,
         stub.pair_base,
@@ -419,32 +416,17 @@ pub(in crate::builders::accessory) fn build_safety_valve(
                 "keep_tools": false,
             }),
         )?;
-        // 入口通道（弯头模式分两段切除水平短管与竖直出口；直装模式单段贯通）
+        // 入口通道（弯头模式由 build_vertical_elbow_stub 已贯通短节/弯头/配对法兰，此处仅切阀体入口避免同径重合）
         if stub.is_elbow {
             cmd(
                 "solid.cylinder",
                 json!({
                     "radius": in_bore_r,
-                    "height": stub.elbow_reach + 10.0,
+                    "height": sv.inlet_to_center_mm + 16.0,
                     "base": [
-                        mount_base[0] - radial_d[0] * 8.0,
-                        mount_base[1] - radial_d[1] * 8.0,
-                        mount_base[2] - radial_d[2] * 8.0,
-                    ],
-                    "axis": radial_d,
-                    "operation": "cut",
-                    "targets": [bname],
-                }),
-            )?;
-            cmd(
-                "solid.cylinder",
-                json!({
-                    "radius": in_bore_r,
-                    "height": stub_offset + sv.inlet_to_center_mm + stub.elbow_bend_r + 16.0,
-                    "base": [
-                        pair_base[0] - d[0] * 2.0,
-                        pair_base[1] - d[1] * 2.0,
-                        pair_base[2] - d[2] * 2.0,
+                        valve_base[0] - d[0] * 0.5,
+                        valve_base[1] - d[1] * 0.5,
+                        valve_base[2] - d[2] * 0.5,
                     ],
                     "axis": d,
                     "operation": "cut",

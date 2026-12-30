@@ -65,7 +65,7 @@
       "min_formed_thickness_mm": {
         "type": "number",
         "title": "最小成形厚度 (mm)",
-        "default": 12.2,
+        "description": "留空默认取名义厚度",
         "minimum": 2,
         "maximum": 200,
         "x-solidcraft-visible-when": {
