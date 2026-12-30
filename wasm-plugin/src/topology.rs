@@ -157,6 +157,141 @@ pub fn attachment_z(a: &Attachment, origin_z: f64) -> Option<f64> {
     Some(origin_z + el)
 }
 
+/// 计算封头外表面上指定径向偏心距 `offset_mm` 处的轴向坐标（相对装配原点）。
+/// 与 `parent_resolve::head_outer_surface_x` 口径严格一致；非封头类型返回 `None`。
+pub fn head_outer_surface_x_of(
+    parent: &MainComponent,
+    slot: &Slot,
+    offset_mm: f64,
+) -> Option<f64> {
+    if !matches!(
+        parent.kind.as_str(),
+        "elliptical_head" | "spherical_head" | "dished_head" | "flat_head"
+    ) {
+        return None;
+    }
+    let dir = parent
+        .params
+        .get("direction")
+        .and_then(|v| v.as_str())
+        .unwrap_or("+X");
+    let sign = if dir.eq_ignore_ascii_case("-X") {
+        -1.0
+    } else {
+        1.0
+    };
+    let tangent_x = if sign < 0.0 {
+        slot.end_mm()
+    } else {
+        slot.start_mm
+    };
+    let d = num(&parent.params, "diameter_mm")?;
+    let t = num(&parent.params, "nominal_thickness_mm")
+        .or_else(|| num(&parent.params, "thickness_mm"))
+        .unwrap_or(0.0);
+    let basis = parent
+        .params
+        .get("diameter_basis")
+        .and_then(|v| v.as_str())
+        .unwrap_or("ID");
+    let di = if basis.eq_ignore_ascii_case("OD") {
+        d - 2.0 * t
+    } else {
+        d
+    };
+    let x = match parent.kind.as_str() {
+        "flat_head" => {
+            if sign < 0.0 {
+                slot.start_mm
+            } else {
+                slot.end_mm()
+            }
+        }
+        "spherical_head" => {
+            let r_s = di / 2.0 + t;
+            let h2 = num(&parent.params, "straight_flange_mm")
+                .unwrap_or_else(|| (slot.length_mm - di / 2.0).max(0.0));
+            let sph_x = (r_s * r_s - offset_mm * offset_mm).max(0.0).sqrt();
+            tangent_x + sign * (h2 + sph_x)
+        }
+        "dished_head" => {
+            let ri = num(&parent.params, "crown_radius_mm").unwrap_or(di);
+            let r_k = num(&parent.params, "knuckle_radius_mm").unwrap_or(0.10 * di);
+            let cos_t = ((di / 2.0 - r_k) / (ri - r_k)).clamp(-1.0, 1.0);
+            let theta = cos_t.acos();
+            let hi = ri - (ri - r_k) * theta.sin();
+            let h2 = num(&parent.params, "straight_flange_mm")
+                .unwrap_or_else(|| (slot.length_mm - hi).max(0.0));
+            let ro_s = ri + t;
+            let y_join = ro_s * cos_t;
+            let dx = if offset_mm <= y_join {
+                let xc_s = h2 + hi - ri;
+                xc_s + (ro_s * ro_s - offset_mm * offset_mm).max(0.0).sqrt()
+            } else {
+                let yc_k = di / 2.0 - r_k;
+                let ro_k = r_k + t;
+                let dy = (offset_mm - yc_k).max(0.0);
+                h2 + (ro_k * ro_k - dy * dy).max(0.0).sqrt()
+            };
+            tangent_x + sign * dx
+        }
+        _ => {
+            let a = di / 2.0 + t;
+            let b = di / 4.0 + t;
+            let h2 = num(&parent.params, "straight_flange_mm")
+                .unwrap_or_else(|| (slot.length_mm - di / 4.0).max(0.0));
+            let ell_x = b * (1.0 - (offset_mm / a).powi(2)).max(0.0).sqrt();
+            tangent_x + sign * (h2 + ell_x)
+        }
+    };
+    Some(x)
+}
+
+/// 结合主构件信息推导附属件目标坐标（卧式 X，立式 Z）：
+/// - 封头附属件按封头外表面真实轴向坐标计算，避免 `axial_pos_mm = 0` 被误拽回切线/环焊缝；
+/// - 立式自动换算标高（`elevation_auto: true`）随父件槽位同步平移；
+/// - 显式标高（`elevation_datum: "vessel_base"` 且无 `elevation_auto`）仍保留绝对标高语义。
+pub fn attachment_target_in_assembly(
+    orientation: &str,
+    a: &Attachment,
+    main_components: &[MainComponent],
+    slots: &[Slot],
+    origin: &[f64; 3],
+) -> Option<f64> {
+    let vertical = orientation.eq_ignore_ascii_case("vertical");
+    let elev_auto = a
+        .params
+        .get("elevation_auto")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let has_explicit_elev = a.params.get("elevation_mm").is_some() && !elev_auto;
+
+    if let Some(pid) = a.parent_id.as_deref() {
+        if let (Some(parent), Some(slot)) = (
+            main_components.iter().find(|c| c.id == pid),
+            slots.iter().find(|s| s.id == pid),
+        ) {
+            if matches!(
+                parent.kind.as_str(),
+                "elliptical_head" | "spherical_head" | "dished_head" | "flat_head"
+            ) && (!vertical || !has_explicit_elev)
+            {
+                let offset = num(&a.params, "radial_offset_mm").unwrap_or(0.0).abs();
+                if let Some(surf_x) = head_outer_surface_x_of(parent, slot, offset) {
+                    return Some(if vertical { origin[2] + surf_x } else { surf_x });
+                }
+            }
+        }
+    }
+
+    if vertical && elev_auto {
+        if let Some(x) = attachment_x(a, slots) {
+            return Some(origin[2] + x);
+        }
+    }
+    attachment_target(orientation, a, slots, origin)
+}
+
 /// 按装配朝向给出附属件目标坐标：卧式取 X，立式取 Z。
 /// 立式缺 elevation_datum/elevation_mm 时返回 None（由调用方跳过并报告）。
 pub fn attachment_target(
@@ -345,5 +480,79 @@ mod vertical_tests {
         }];
         let slots = layout(&comps).unwrap();
         assert_eq!(slots[0].length_mm, 1225.0);
+    }
+
+    #[test]
+    fn assembly_target_tracks_head_surface_and_vertical_auto_elevation() {
+        let comps = vec![
+            MainComponent {
+                id: "shell_1".into(),
+                kind: "shell".into(),
+                component: "C_shell_1".into(),
+                params: json!({ "diameter_basis": "ID", "diameter_mm": 1600.0, "nominal_thickness_mm": 10.0, "length_mm": 4000.0 })
+                    .as_object()
+                    .cloned()
+                    .unwrap(),
+                extra: Map::new(),
+            },
+            MainComponent {
+                id: "head_r".into(),
+                kind: "elliptical_head".into(),
+                component: "C_head_r".into(),
+                params: json!({ "diameter_basis": "ID", "diameter_mm": 1600.0, "nominal_thickness_mm": 10.0, "straight_flange_mm": 40.0, "direction": "+X" })
+                    .as_object()
+                    .cloned()
+                    .unwrap(),
+                extra: Map::new(),
+            },
+        ];
+        let slots = layout(&comps).unwrap();
+        let head_noz = Attachment {
+            id: "n_head".into(),
+            kind: "nozzle_manhole".into(),
+            parent_id: Some("head_r".into()),
+            component: None,
+            params: json!({ "axial_pos_mm": 0.0, "axial_ref": "left_tl", "radial_offset_mm": 0.0 })
+                .as_object()
+                .cloned()
+                .unwrap(),
+            extra: Map::new(),
+        };
+        // 右椭圆封头顶点 = 4000 + 40 + 400 + 10 = 4450（而非切线 4000）
+        assert_eq!(
+            attachment_target_in_assembly("horizontal", &head_noz, &comps, &slots, &[0.0; 3]),
+            Some(4450.0)
+        );
+        // 立式 auto 标高随壳体长度变化自动跟踪新槽位；显式绝对标高保持不变
+        let auto_att = Attachment {
+            id: "n_auto".into(),
+            kind: "nozzle_manhole".into(),
+            parent_id: Some("head_r".into()),
+            component: None,
+            params: json!({ "axial_pos_mm": 0.0, "axial_ref": "left_tl", "elevation_datum": "vessel_base", "elevation_mm": 3450.0, "elevation_auto": true })
+                .as_object()
+                .cloned()
+                .unwrap(),
+            extra: Map::new(),
+        };
+        let fixed_att = Attachment {
+            id: "n_fixed".into(),
+            kind: "nozzle_manhole".into(),
+            parent_id: Some("head_r".into()),
+            component: None,
+            params: json!({ "axial_pos_mm": 0.0, "axial_ref": "left_tl", "elevation_datum": "vessel_base", "elevation_mm": 3450.0 })
+                .as_object()
+                .cloned()
+                .unwrap(),
+            extra: Map::new(),
+        };
+        assert_eq!(
+            attachment_target_in_assembly("vertical", &auto_att, &comps, &slots, &[0.0, 0.0, 100.0]),
+            Some(4550.0)
+        );
+        assert_eq!(
+            attachment_target_in_assembly("vertical", &fixed_att, &comps, &slots, &[0.0, 0.0, 100.0]),
+            Some(3550.0)
+        );
     }
 }

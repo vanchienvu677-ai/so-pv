@@ -125,6 +125,7 @@ struct EditSnapshot {
     old_id: String,
     old_kind: String,
     old_component: Option<String>,
+    old_opening_feature: Option<u64>,
     old_di_mm: Option<f64>,
     old_len_mm: Option<f64>,
     old_thk_mm: Option<f64>,
@@ -229,6 +230,7 @@ fn capture_and_remove_old(
             old_id: old.id,
             old_kind: old.kind,
             old_component: comp,
+            old_opening_feature: None,
             old_di_mm: old_di,
             old_len_mm: old_len,
             old_thk_mm: old_thk,
@@ -241,11 +243,8 @@ fn capture_and_remove_old(
 
     if let Some(pos) = a.attachments.iter().position(|t| t.id == edit_id) {
         let old = a.attachments.remove(pos);
-        // 旧版开孔特征挂在父壳体组件内；重建前先按记录的特征 id 删除，
-        // 否则原位编辑会留下旧孔并在同一位置再切一刀。
-        if let Some(feature) = old.params.get("opening_feature").and_then(Value::as_u64) {
-            delete_opening_feature_best_effort(feature)?;
-        }
+        // 旧开孔特征先暂存至快照，等重建与复原全部成功后才删除，确保失败回滚时不永久损毁父壳体。
+        let old_opening_feature = old.params.get("opening_feature").and_then(Value::as_u64);
         a.welds
             .retain(|w| w.attachment_id.as_deref() != Some(edit_id));
         let comp = old.component.clone().filter(|s| !s.is_empty());
@@ -262,6 +261,7 @@ fn capture_and_remove_old(
             old_id: old.id,
             old_kind: old.kind,
             old_component: comp,
+            old_opening_feature,
             old_di_mm: None,
             old_len_mm: None,
             old_thk_mm: None,
@@ -1211,8 +1211,10 @@ fn run_in_place_edit(
         }
     }
     apply_vertical_orientation_if_needed(&mut reply, false)?;
-    if let Some(name) = &snap.old_component {
-        delete_old_component_best_effort(name)?;
+    // 所有可失败的建模与身份复原完成后，再按顺序清理旧开孔 → 切新孔 → 删除旧组件，
+    // 最大限度保障 try_with_rollback 失败回滚时不会永久损毁旧模型。
+    if let Some(feature) = snap.old_opening_feature {
+        delete_opening_feature_best_effort(feature)?;
     }
     if let Some((parent_comp, restore_comp, opening)) = edit.opening {
         let feature = execute_parent_opening(&parent_comp, restore_comp.as_deref(), opening)?;
@@ -1229,6 +1231,9 @@ fn run_in_place_edit(
                 reply["data_revision"] = json!(revision);
             }
         }
+    }
+    if let Some(name) = &snap.old_component {
+        delete_old_component_best_effort(name)?;
     }
     reply["id"] = json!(snap.old_id);
     reply["edited"] = json!(true);
@@ -1351,6 +1356,9 @@ pub fn sync_vertical_z_metadata(doc: &mut Document) -> bool {
                 if att.params.get("elevation_datum").is_none() {
                     att.params
                         .insert("elevation_datum".into(), json!("vessel_base"));
+                    if att.parent_id.is_some() && att.params.get("axial_pos_mm").is_some() {
+                        att.params.insert("elevation_auto".into(), json!(true));
+                    }
                 }
                 if att.params.get("elevation_mm").is_none() {
                     att.params.insert("elevation_mm".into(), json!(ax));
@@ -1483,6 +1491,7 @@ pub fn switch_orientation(doc: &mut Document, target: &str) -> Result<usize, Plu
             att.params.remove("abs_z_mm");
             att.params.remove("elevation_mm");
             att.params.remove("elevation_datum");
+            att.params.remove("elevation_auto");
         }
     }
     Ok(comp_names.len())

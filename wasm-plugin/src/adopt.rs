@@ -420,6 +420,9 @@ fn guess_elliptical_head(
         return None;
     }
     let di = dia;
+    let dir = infer_head_direction(axis, &cyls[0].origin, faces, |f| {
+        f.surface != "cylinder" && f.surface != "plane" && f.surface != "sphere"
+    });
     Some(Guess {
         kind: "elliptical_head",
         confidence: (0.8 + name_bonus(name, "elliptical_head", di)).min(0.95),
@@ -428,6 +431,7 @@ fn guess_elliptical_head(
             ("diameter_mm", r2(di)),
             ("nominal_thickness_mm", r2(thickness)),
             ("straight_flange_mm", json!(40.0)),
+            ("direction", json!(dir)),
         ]),
         missing: vec!["material"],
         signals: vec![
@@ -451,14 +455,45 @@ fn guess_spherical_head(faces: &[Face], cyls_main: &[&Cyl], name: &str) -> Optio
         return None;
     }
     let center = cyls_main.first().map(|c| c.origin).unwrap_or([0.0; 3]);
+    let dir = infer_head_direction(&[1.0, 0.0, 0.0], &center, faces, |f| f.surface == "sphere");
     Some(Guess {
         kind: "spherical_head",
         confidence: (0.7 + name_bonus(name, "spherical_head", di)).min(0.9),
-        params: map2(&[("diameter_basis", json!("ID")), ("diameter_mm", r2(di))]),
+        params: map2(&[
+            ("diameter_basis", json!("ID")),
+            ("diameter_mm", r2(di)),
+            ("direction", json!(dir)),
+        ]),
         missing: vec!["nominal_thickness_mm", "material"],
         signals: vec![format!("球面特征 Ø{di:.1} + 圆柱对接颈")],
         center,
     })
+}
+
+/// 按曲面质心相对直边切线 `origin` 沿主轴的投影方向推导封头朝向（`+X` 或 `-X`）。
+fn infer_head_direction(
+    axis: &[f64; 3],
+    origin: &[f64; 3],
+    faces: &[Face],
+    pred: impl Fn(&Face) -> bool,
+) -> &'static str {
+    let sign = if axis[0] < -0.5 { -1.0 } else { 1.0 };
+    let mut sum_proj = 0.0_f64;
+    let mut count = 0_usize;
+    for f in faces {
+        if pred(f) {
+            let proj = dot(&sub(&f.centroid, origin), axis) * sign;
+            if proj.abs() > 1e-3 {
+                sum_proj += proj;
+                count += 1;
+            }
+        }
+    }
+    if count > 0 && sum_proj < 0.0 {
+        "-X"
+    } else {
+        "+X"
+    }
 }
 
 /// 管口判定：小半径同轴圆柱族；法兰盘与螺栓孔是强信号。
@@ -578,6 +613,34 @@ pub fn classify(faces_json: &Value, bbox: Option<[f64; 6]>, name: &str) -> Optio
         if let Some(g) = guess_spherical_head(&faces, &cyls, name) {
             return Some(g);
         }
+        // DN150+ 带法兰管口/人孔具有同轴多阶梯圆柱或螺栓孔阵列，必须在 guess_shell_or_flat 之前优先识别。
+        let mut uniq_r: Vec<f64> = Vec::new();
+        for c in &cyls {
+            if !uniq_r.iter().any(|r| (*r - c.radius).abs() < 0.5) {
+                uniq_r.push(c.radius);
+            }
+        }
+        let max_r = uniq_r.iter().copied().fold(0.0_f64, f64::max);
+        let bolt_holes = faces
+            .iter()
+            .filter_map(|f| f.cyl.as_ref())
+            .filter(|c| (4.0..=30.0).contains(&c.radius) && dot(&c.axis, &unit_axis).abs() > 0.98)
+            .filter(|c| {
+                let v = sub(&c.origin, &cyls[0].origin);
+                let along = dot(&v, &unit_axis);
+                let d_perp = len3(&[
+                    v[0] - along * unit_axis[0],
+                    v[1] - along * unit_axis[1],
+                    v[2] - along * unit_axis[2],
+                ]);
+                d_perp > 20.0
+            })
+            .count();
+        if max_r < 450.0 && (bolt_holes >= 4 || uniq_r.len() >= 3) {
+            if let Some(g) = guess_nozzle(&unit_axis, &cyls, &faces, name) {
+                return Some(g);
+            }
+        }
         if let Some(g) = guess_shell_or_flat(&unit_axis, &cyls, &faces, name) {
             return Some(g);
         }
@@ -585,8 +648,8 @@ pub fn classify(faces_json: &Value, bbox: Option<[f64; 6]>, name: &str) -> Optio
 
     // 单圆柱：先看是不是接管短节，再走筒节/平盖。
     if !cyls.is_empty() {
-        let r = cyls[0].radius;
-        if 2.0 * r < 450.0 {
+        let max_r = cyls.iter().map(|c| c.radius).fold(0.0_f64, f64::max);
+        if max_r < 450.0 {
             if let Some(g) = guess_nozzle(&unit_axis, &cyls, &faces, name) {
                 return Some(g);
             }
@@ -1106,7 +1169,16 @@ pub fn confirm(raw: &Value) -> Result<Value, crate::craft::plugin::types::Plugin
             }));
             continue;
         };
-        let axis_guess = nozzle_axis_of(&r.body)?;
+        let mut axis_guess = nozzle_axis_of(&r.body)?;
+        // 使用管口质心相对主轴线的径向矢量校准外指符号，防止反轴建模导致方位角偏差 180°。
+        let outward = if vertical {
+            [r.center[0], r.center[1], 0.0]
+        } else {
+            [0.0, r.center[1], r.center[2]]
+        };
+        if dot(&outward, &outward) > 1.0 && dot(&axis_guess, &outward) < 0.0 {
+            axis_guess = [-axis_guess[0], -axis_guess[1], -axis_guess[2]];
+        }
         let angle = if vertical {
             nearest_angle_vertical(&axis_guess)
         } else {
@@ -1524,5 +1596,34 @@ mod tests {
         assert_eq!(val["ok"], json!(true));
         assert_eq!(val["truncated"], json!(true));
         assert!(val["scanned"].as_u64().unwrap() <= 96);
+    }
+
+    #[test]
+    fn dn200_flanged_nozzle_not_misclassified_as_shell_and_left_head_has_direction() {
+        // DN200 A 系列 (OD=219.1, r=109.55, ID=203.1, r=101.55) + 法兰外圆 (OD=340, r=170)
+        let dn200_noz = json!({
+            "faces": [
+                { "surface_type": "cylinder", "cylinder": { "axis": [0, 1, 0], "origin": [500, 1000, 0], "radius": 170.0 } },
+                { "surface_type": "cylinder", "cylinder": { "axis": [0, 1, 0], "origin": [500, 950, 0], "radius": 109.55 } },
+                { "surface_type": "cylinder", "cylinder": { "axis": [0, 1, 0], "origin": [500, 950, 0], "radius": 101.55 } },
+                { "surface_type": "plane", "plane_normal": [0, 1, 0], "centroid": [500, 1012, 0] },
+                { "surface_type": "plane", "plane_normal": [0, -1, 0], "centroid": [500, 988, 0] }
+            ]
+        });
+        let g = classify(&dn200_noz, None, "N2").expect("应识别为管口而非筒节");
+        assert_eq!(g.kind, "nozzle");
+        assert_eq!(g.params.get("dn").and_then(|v| v.as_f64()), Some(200.0));
+
+        // 样条面质心在直边切线 -X 侧 → 应推导出 direction = "-X"
+        let left_head = json!({
+            "faces": [
+                { "surface_type": "cylinder", "cylinder": { "axis": [1, 0, 0], "origin": [0, 0, 0], "radius": 1214.0 } },
+                { "surface_type": "cylinder", "cylinder": { "axis": [1, 0, 0], "origin": [0, 0, 0], "radius": 1200.0 } },
+                { "surface_type": "bspline", "centroid": [-350, 0, 0] }
+            ]
+        });
+        let gh = classify(&left_head, None, "左封头").expect("应识别为椭圆封头");
+        assert_eq!(gh.kind, "elliptical_head");
+        assert_eq!(gh.params.get("direction").and_then(|v| v.as_str()), Some("-X"));
     }
 }

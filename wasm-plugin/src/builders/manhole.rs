@@ -13,7 +13,7 @@
 
 use crate::catalog;
 use crate::core::cad_ops::{
-    add_stud_hex_nuts_ring, annular_ring_op, append_sub_bodies, create_component,
+    add_stud_hex_nuts_ring, annular_ring_op, append_sub_bodies, create_component_named,
     cut_bolt_circle_pattern, hex_nut_dims_mm, safe_u_handle_center_offset, washer_dims_mm,
 };
 use crate::standards::manhole::{
@@ -914,7 +914,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             "RF".to_string()
         }
     } else {
-        "RF".to_string()
+        crate::standards::manhole::default_manhole_facing(&std_name, &rating).to_string()
     };
     let (cover_delta, h2_delta) = if supports_mfm_tg {
         manhole_facing_delta_mm(&facing)
@@ -1092,7 +1092,11 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     });
     control::progress(0.2, &format!("创建人孔 {tag}：{std_name} DN{dn:.0}"));
 
-    let (_comp_id, comp_name, body) = create_component(&format!("MANHOLE_{tag}_DN{dn:.0}"))?;
+    let kind_cn = if is_handhole { "手孔" } else { "人孔" };
+    let (_comp_id, comp_name, body) = create_component_named(
+        &format!("MANHOLE_{tag}_DN{dn:.0}"),
+        &format!("{kind_cn}_{tag}_DN{dn:.0}"),
+    )?;
     let preview = store::is_preview();
 
     // 标准 H1 基准：壳体外表面（z=0）至法兰密封面（z=neck_h）。
@@ -1490,6 +1494,37 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                         "targets": [flg_body],
                     }),
                 )?;
+                if facing == "MFM" {
+                    let fm_od = (rf_od - 16.0).max(od + 8.0);
+                    if fm_od > od + 4.0 && fm_od < rf_od - 2.0 {
+                        cmd(
+                            "solid.cylinder",
+                            json!({
+                                "radius": fm_od * 0.5,
+                                "height": 4.2,
+                                "base": pt_along(neck_h - 4.0),
+                                "axis": axis,
+                                "operation": "cut",
+                                "targets": [flg_body],
+                            }),
+                        )?;
+                    }
+                } else if facing == "TG" {
+                    let g_id = (od + 12.0).max(rf_od - 36.0);
+                    let g_od = (rf_od - 10.0).max(g_id + 6.0);
+                    if g_od > g_id + 2.0 && g_od < rf_od - 2.0 {
+                        annular_ring_op(
+                            &flg_body,
+                            "flg_tg_groove",
+                            pt_along(neck_h - 4.0),
+                            axis,
+                            g_id * 0.5,
+                            g_od * 0.5,
+                            4.2,
+                            "cut",
+                        )?;
+                    }
+                }
             }
             cmd(
                 "solid.cylinder",
@@ -1560,16 +1595,57 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             )?;
             if rf_od > od + 4.0 && rf_h > 0.0 {
                 let neg_axis = [-axis[0], -axis[1], -axis[2]];
-                annular_ring_op(
-                    &cover_body,
-                    "cov_rf",
-                    pt_along(cover_z + 0.3),
-                    neg_axis,
-                    0.0,
-                    rf_od * 0.5,
-                    rf_h + 0.3,
-                    "join",
-                )?;
+                if facing == "MFM" {
+                    let fm_od = (rf_od - 16.0).max(od + 8.0);
+                    let m_od = (fm_od - 1.0).max(od + 4.0);
+                    annular_ring_op(
+                        &cover_body,
+                        "cov_mfm",
+                        pt_along(cover_z + 0.3),
+                        neg_axis,
+                        0.0,
+                        m_od * 0.5,
+                        rf_h + 2.8,
+                        "join",
+                    )?;
+                } else if facing == "TG" {
+                    let g_id = (od + 12.0).max(rf_od - 36.0);
+                    let g_od = (rf_od - 10.0).max(g_id + 6.0);
+                    if g_od > g_id + 2.0 && g_od < rf_od - 2.0 {
+                        annular_ring_op(
+                            &cover_body,
+                            "cov_tg_tongue",
+                            pt_along(cover_z + 0.3),
+                            neg_axis,
+                            (g_id + 0.5) * 0.5,
+                            (g_od - 0.5) * 0.5,
+                            rf_h + 2.8,
+                            "join",
+                        )?;
+                    } else {
+                        annular_ring_op(
+                            &cover_body,
+                            "cov_rf",
+                            pt_along(cover_z + 0.3),
+                            neg_axis,
+                            0.0,
+                            rf_od * 0.5,
+                            rf_h + 0.3,
+                            "join",
+                        )?;
+                    }
+                } else {
+                    annular_ring_op(
+                        &cover_body,
+                        "cov_rf",
+                        pt_along(cover_z + 0.3),
+                        neg_axis,
+                        0.0,
+                        rf_od * 0.5,
+                        rf_h + 0.3,
+                        "join",
+                    )?;
+                }
             }
 
             // HG/T 21527-2014 回转拱盖快开人孔：按标准球冠半径 R = DN 精确分 6 段生成平滑球冠拱盖。

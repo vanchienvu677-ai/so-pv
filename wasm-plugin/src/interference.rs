@@ -135,10 +135,13 @@ fn shell_outer_radius_and_tn(c: &MainComponent) -> (f64, f64) {
 fn resolve_nozzle_axial(
     att: &Attachment,
     orientation: &str,
+    main_components: &[crate::schema::MainComponent],
     slots: &[Slot],
     origin: &[f64; 3],
 ) -> Option<f64> {
-    if let Some(ax) = topology::attachment_target(orientation, att, slots, origin) {
+    if let Some(ax) =
+        topology::attachment_target_in_assembly(orientation, att, main_components, slots, origin)
+    {
         return Some(ax);
     }
     if orientation.eq_ignore_ascii_case("vertical") {
@@ -183,7 +186,9 @@ fn collect_nozzles(
         let Some(pid) = att.parent_id.as_deref() else {
             continue;
         };
-        let Some(axial_mm) = resolve_nozzle_axial(att, orientation, slots, origin) else {
+        let Some(axial_mm) =
+            resolve_nozzle_axial(att, orientation, &a.main_components, slots, origin)
+        else {
             continue;
         };
         let tag = att
@@ -602,8 +607,8 @@ pub fn analyze(doc: &Document, opts: &CheckOptions) -> CheckReport {
             }
             let r_n = n.shell_radius_mm();
             let ax_clear = (n.axial_mm - sx).abs() - eff_half_w - r_n;
-            // 鞍座位于底部 180°（-Y）
-            let ang_from_bottom = angle_diff_deg(n.angle_deg, 180.0);
+            // 鞍座位于底部 90°（-Z，与 radial_dir(90°) = [0, 0, -1] 及 saddle.rs 一致）
+            let ang_from_bottom = angle_diff_deg(n.angle_deg, 90.0);
             let ang_clear_mm = ro * ((ang_from_bottom - eff_half_ang) * PI / 180.0) - r_n;
 
             if ax_clear < 0.0 && ang_clear_mm < 0.0 {
@@ -1162,7 +1167,7 @@ mod tests {
             .unwrap(),
             extra: Map::new(),
         });
-        // N2 压在底部 180° 鞍座上
+        // N2 压在底部 90° 鞍座上
         a.attachments.push(Attachment {
             id: "n2".into(),
             kind: "nozzle_manhole".into(),
@@ -1174,6 +1179,28 @@ mod tests {
                 "pipe_od_mm": 168.3,
                 "flange_od_mm": 285.0,
                 "flange_thickness_mm": 24.0,
+                "angle_deg": 90.0,
+                "axial_pos_mm": 600.0,
+                "axial_ref": "left_tl",
+                "projection_mm": 250.0
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: Map::new(),
+        });
+        // N3 位于水平腰侧 180°（与鞍座轴向重合但周向距 132° 垫板边缘仍有 24° 安全弧距），不得误报鞍座重叠
+        a.attachments.push(Attachment {
+            id: "n3".into(),
+            kind: "nozzle_manhole".into(),
+            parent_id: Some("shell_1".into()),
+            component: Some("NOZZLE_N3".into()),
+            params: json!({
+                "tag": "N3",
+                "dn": 100.0,
+                "pipe_od_mm": 114.3,
+                "flange_od_mm": 220.0,
+                "flange_thickness_mm": 20.0,
                 "angle_deg": 180.0,
                 "axial_pos_mm": 600.0,
                 "axial_ref": "left_tl",
@@ -1190,12 +1217,17 @@ mod tests {
             .issues
             .iter()
             .any(|i| i.kind == "nozzle_long_weld_overlap"));
-        assert!(r.issues.iter().any(|i| i.kind == "nozzle_saddle_overlap"));
+        assert!(r.issues.iter().any(|i| {
+            i.kind == "nozzle_saddle_overlap" && i.items.iter().any(|s| s == "N2")
+        }));
+        assert!(!r.issues.iter().any(|i| {
+            i.kind == "nozzle_saddle_overlap" && i.items.iter().any(|s| s == "N3")
+        }));
         assert!(r
             .issues
             .iter()
             .any(|i| i.kind == "insulation_projection_short"));
-        assert_eq!(r.checked_nozzles, 2);
+        assert_eq!(r.checked_nozzles, 3);
         assert_eq!(r.checked_welds, 2);
         assert_eq!(r.checked_saddles, 1);
     }

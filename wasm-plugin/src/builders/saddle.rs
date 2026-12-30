@@ -15,7 +15,7 @@ use crate::catalog;
 use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
 use crate::error::invalid;
-use crate::core::cad_ops::create_component;
+use crate::core::cad_ops::create_component_named;
 use crate::parent_resolve::{resolve_axial_x, resolve_parent};
 use crate::schema::Attachment;
 use crate::store::{self, cmd};
@@ -352,10 +352,10 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     if (wrap - 120.0).abs() > 1e-9 && (wrap - 150.0).abs() > 1e-9 {
         return Err(invalid("wrap_angle_deg", "包角只能是 120° 或 150°"));
     }
-    // BIII / BV 无垫板；A / BI / BII / BIV 带垫板（NB/T 47065.1-2018 表 1）。
+    // BIII / BV 无垫板；A / BI / BII / BIV 带垫板（NB/T 47065.1-2018 表 1 单一真源）。
     let with_wear = input
         .with_wear_plate
-        .unwrap_or(!matches!(saddle_type.as_str(), "BIII" | "BV"));
+        .unwrap_or_else(|| crate::standards::saddle::default_saddle_with_wear(&saddle_type));
     let use_std = input.use_standard_table.unwrap_or(true);
     let grade = input.material.as_deref().unwrap_or("Q235B");
     let host_material = catalog::host_material(grade)?;
@@ -381,12 +381,6 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             format!("{saddle_type} 型鞍座适用于 DN168~950，DN{di:.0} 请选用 A/BI/BII"),
         ));
     }
-    let standard_mark = format!(
-        "{}{}-{}",
-        saddle_type,
-        di.round() as i64,
-        if end_kind == "fixed" { "F" } else { "S" }
-    );
     let shell_t = parent.thickness_mm;
     // NB/T 47065.1：L 为筒体切线间长度（仅统计筒节，不含封头曲面深度）
     let l_span = doc
@@ -521,6 +515,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         50.0
     };
 
+    // API 省略时保持单座默认（兼容既有单座端到端测试）；对话框默认勾选成对双鞍座并显式传参。
     let pair_mode = input.pair_symmetric.unwrap_or(false);
     let specs: Vec<(&str, &str)> = if pair_mode {
         vec![("left_tl", "fixed"), ("right_tl", "sliding")]
@@ -539,8 +534,15 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     let mut first_comp = String::new();
     let mut first_body = String::new();
     let mut first_x = 0.0_f64;
+    let mut first_standard_mark = String::new();
 
     for (idx, (cur_ref, cur_end)) in specs.iter().enumerate() {
+        let cur_standard_mark = format!(
+            "{}{}-{}",
+            saddle_type,
+            di.round() as i64,
+            if *cur_end == "fixed" { "F" } else { "S" }
+        );
         let x_center = resolve_axial_x(&slot, cur_ref, input.a_mm, "父筒节")?;
         let id = doc.next_id("saddle");
         control::progress(
@@ -551,7 +553,11 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             ),
         );
 
-        let (comp_id, comp_name, body) = create_component(&format!("SADDLE_{saddle_type}"))?;
+        let end_cn = if *cur_end == "sliding" { "滑动" } else { "固定" };
+        let (comp_id, comp_name, body) = create_component_named(
+            &format!("SADDLE_{saddle_type}"),
+            &format!("鞍式支座_{saddle_type}_{end_cn}"),
+        )?;
 
         // NB/T 47065.1-2018 图 12：左端支座腹板靠外侧（-X）、筋板朝内（+X）；
         // 右端支座镜像，腹板靠外侧（+X）、筋板朝内（-X）。
@@ -895,7 +901,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         params.insert("bolt_hole_mm".into(), json!(std_dims.bolt_hole_mm));
         params.insert("bolt_slot_len_mm".into(), json!(std_dims.bolt_slot_len_mm));
         params.insert("representation".into(), json!(rep));
-        params.insert("standard_mark".into(), json!(&standard_mark));
+        params.insert("standard_mark".into(), json!(&cur_standard_mark));
         params.insert("bent".into(), json!(is_bent));
         params.insert("standard".into(), json!("NB/T 47065.1-2018"));
         params.insert("standard_ref".into(), json!("NB/T 47065.1-2018"));
@@ -920,6 +926,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             first_comp = comp_name;
             first_body = body;
             first_x = x_center;
+            first_standard_mark = cur_standard_mark;
         }
         created_ids.push(id);
     }
@@ -930,7 +937,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         "preview": preview,
         "kind": "saddle",
         "saddle_type": saddle_type,
-        "standard_mark": standard_mark,
+        "standard_mark": first_standard_mark,
         "bent": is_bent,
         "id": first_id,
         "ids": created_ids,

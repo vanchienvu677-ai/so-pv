@@ -103,6 +103,18 @@ fn rank_to_code(rank: u8) -> &'static str {
 /// 按 TSG 21-2016 附件 A 图 A-1 / 图 A-2 推导单腔容器类别（含 A1.3.5(1) 压线就高）。
 pub fn classify_tsg21(medium_group: &str, design_pressure_mpa: f64, volume_m3: f64) -> Tsg21Result {
     const EPS: f64 = 1e-9;
+    if !design_pressure_mpa.is_finite()
+        || !volume_m3.is_finite()
+        || design_pressure_mpa < 0.0
+        || volume_m3 < 0.0
+    {
+        return Tsg21Result {
+            category: "non_regulated",
+            label: "非监检容器",
+            regulated: false,
+            note: "设计压力或容积参数无效（非有限值或负值），按非监检占位并请核对输入".into(),
+        };
+    }
     let is_first = medium_group.trim().eq_ignore_ascii_case("first");
     let group_cn = if is_first {
         "第一组介质(图 A-1)"
@@ -295,15 +307,21 @@ pub fn update(params: &Value) -> Result<Value, PluginError> {
                 ch.name = name.to_string();
             }
             if let Some(p) = opt_f64(params, "design_pressure_mpa") {
-                if p < 0.0 {
-                    return Err(invalid("design_pressure_mpa", "设计压力不能为负"));
+                if !p.is_finite() || p < 0.0 {
+                    return Err(invalid("design_pressure_mpa", "设计压力必须为非负有限数"));
                 }
                 ch.design_pressure_mpa = Some(p);
             }
             if let Some(p) = opt_f64(params, "work_pressure_mpa") {
+                if !p.is_finite() {
+                    return Err(invalid("work_pressure_mpa", "工作压力必须为有限数"));
+                }
                 ch.work_pressure_mpa = Some(p);
             }
             if let Some(t) = opt_f64(params, "design_temp_c") {
+                if !t.is_finite() {
+                    return Err(invalid("design_temp_c", "设计温度必须为有限数"));
+                }
                 ch.design_temp_c = Some(t);
             }
             if let Some(m) = opt_str(params, "medium") {
@@ -328,8 +346,8 @@ pub fn update(params: &Value) -> Result<Value, PluginError> {
                 ch.toxicity_hazard = Some(tox.to_string());
             }
             if let Some(ca) = opt_f64(params, "corrosion_allowance_mm") {
-                if ca < 0.0 {
-                    return Err(invalid("corrosion_allowance_mm", "腐蚀裕量不能为负"));
+                if !ca.is_finite() || ca < 0.0 {
+                    return Err(invalid("corrosion_allowance_mm", "腐蚀裕量必须为非负有限数"));
                 }
                 ch.corrosion_allowance_mm = Some(ca);
             }
@@ -505,6 +523,14 @@ mod tests {
         let low_v = classify_tsg21("first", 2.0, 0.02);
         assert!(!low_v.regulated);
         assert_eq!(low_v.category, "non_regulated");
+
+        let nan_p = classify_tsg21("first", f64::NAN, 10.0);
+        assert!(!nan_p.regulated);
+        assert_eq!(nan_p.category, "non_regulated");
+
+        let nan_v = classify_tsg21("second", 1.6, f64::NAN);
+        assert!(!nan_v.regulated);
+        assert_eq!(nan_v.category, "non_regulated");
     }
 
     #[test]

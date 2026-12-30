@@ -22,21 +22,9 @@ pub(crate) fn csv_escape(s: &str) -> String {
     }
 }
 
-/// GB/T 6170 六角螺母单件理论质量（kg），按 across-flats × 螺母高度包络计算。
+/// GB/T 6170 六角螺母单件理论质量（kg），复用 `cad_ops::hex_nut_dims_mm` 覆盖 M10~M68 全规格。
 pub(crate) fn hex_nut_mass_kg(bolt_dia_mm: f64) -> f64 {
-    let (s, m) = match bolt_dia_mm.round() as i64 {
-        16 => (24.0, 14.8),
-        20 => (30.0, 18.0),
-        24 => (36.0, 21.5),
-        27 => (41.0, 23.8),
-        30 => (46.0, 25.6),
-        33 => (50.0, 28.7),
-        36 => (55.0, 31.0),
-        39 => (60.0, 33.4),
-        45 => (70.0, 38.0),
-        52 => (80.0, 42.0),
-        _ => ((bolt_dia_mm * 1.5).max(10.0), (bolt_dia_mm * 0.8).max(6.0)),
-    };
+    let (s, m) = crate::core::cad_ops::hex_nut_dims_mm(bolt_dia_mm);
     let hex_area = 0.866_025_403_784_438_6 * s * s;
     let hole_area = std::f64::consts::PI * (bolt_dia_mm * 0.5).powi(2);
     (hex_area - hole_area).max(0.0) * m * 7.85e-6

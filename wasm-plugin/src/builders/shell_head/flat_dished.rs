@@ -3,8 +3,8 @@
 use super::sgn;
 use crate::catalog;
 use crate::core::cad_ops::{
-    annular_ring_op, clear_radius_inside_bolt_circle, create_component, cut_bolt_circle_pattern,
-    main_insertion_point,
+    annular_ring_op, clear_radius_inside_bolt_circle, create_component_named,
+    cut_bolt_circle_pattern, main_insertion_point,
 };
 use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
@@ -108,6 +108,12 @@ pub fn insert_flat_head(raw: &Value) -> Result<Value, PluginError> {
         .unwrap_or(inherited_shell_t)
         .max(0.0);
     let (di, shell_outer_r) = if basis == "OD" {
+        if shell_t <= 0.0 {
+            return Err(invalid(
+                "shell_thickness_mm",
+                "使用 OD 外径基准且前序非筒节时，请填写 shell_thickness_mm",
+            ));
+        }
         (input.diameter_mm - 2.0 * shell_t, input.diameter_mm / 2.0)
     } else {
         (input.diameter_mm, input.diameter_mm / 2.0 + shell_t)
@@ -167,6 +173,15 @@ pub fn insert_flat_head(raw: &Value) -> Result<Value, PluginError> {
         } else {
             33.0
         });
+    if fh_type == "bolted_blind" && bolt_circle_mm + bolt_hole_mm.max(4.0) >= 2.0 * outer_r {
+        return Err(invalid(
+            "bolt_circle_mm",
+            format!(
+                "螺栓中心圆 {bolt_circle_mm:.0} mm 相对外径 {:.0} mm 过大（孔缘破边），请检查 flange_od_mm / bolt_circle_mm",
+                2.0 * outer_r
+            ),
+        ));
+    }
     let bolt_count = input
         .bolt_count
         .or_else(|| std_vf.map(|vf| vf.bolt_count))
@@ -192,7 +207,11 @@ pub fn insert_flat_head(raw: &Value) -> Result<Value, PluginError> {
         0.15,
         &format!("创建平盖封头 {id}：{fh_type} DN{di:.0} × δ{thk:.0} (K={k_factor:.2})"),
     );
-    let (comp_id, comp_name, body) = create_component(&format!("HEAD_FLAT_DN{di:.0}"))?;
+    let side_cn = if dir == "-X" { "左" } else { "右" };
+    let (comp_id, comp_name, body) = create_component_named(
+        &format!("HEAD_FLAT_DN{di:.0}"),
+        &format!("{side_cn}平盖封头_DN{di:.0}"),
+    )?;
     let preview = store::is_preview();
     if fh_type == "flanged" {
         // 翻边对接平盖：直边短节 + 外平盖板
@@ -235,7 +254,6 @@ pub fn insert_flat_head(raw: &Value) -> Result<Value, PluginError> {
         if !preview && fh_type == "bolted_blind" {
             // 密封面（按 NB/T 47021~47023 D2/D3/D4 精建 RF 突面、M 凸面、FM 凹面、T 榫环、TG/G 槽环）
             let seal_axis = [-sign, 0.0, 0.0];
-            let seal_origin = [base, 0.0, 0.0];
             let d2_r = std_vf
                 .map(|vf| vf.seal_od_mm * 0.5)
                 .unwrap_or_else(|| {
@@ -313,11 +331,11 @@ pub fn insert_flat_head(raw: &Value) -> Result<Value, PluginError> {
                     annular_ring_op(
                         &body,
                         "fh_rf",
-                        seal_origin,
+                        [base - sign * 0.5, 0.0, 0.0],
                         seal_axis,
                         0.0,
                         d2_r,
-                        2.5,
+                        3.0,
                         "join",
                     )?;
                 }
@@ -524,7 +542,11 @@ pub fn insert_dished_head(raw: &Value) -> Result<Value, PluginError> {
 
     let id = doc.next_id("head");
     control::progress(0.15, &format!("创建碟形封头 {id}：THA DN{di:.0} × δ{t:.0}"));
-    let (_comp_id, comp_name, body) = create_component(&format!("HEAD_THA_DN{di:.0}"))?;
+    let side_cn = if dir == "-X" { "左" } else { "右" };
+    let (_comp_id, comp_name, body) = create_component_named(
+        &format!("HEAD_THA_DN{di:.0}"),
+        &format!("{side_cn}碟形封头_DN{di:.0}"),
+    )?;
     let sk = format!("Sk_Dished_{_comp_id}");
 
     // 过渡圆弧与球冠圆弧各用三次贝塞尔近似（与 EHA/EHS 同样的控制点写法），
@@ -557,10 +579,17 @@ pub fn insert_dished_head(raw: &Value) -> Result<Value, PluginError> {
 
     let half = std::f64::consts::FRAC_PI_2;
     cmd("sketch.create", json!({ "plane": "XY", "name": sk }))?;
-    cmd(
-        "sketch.line",
-        json!({ "points": [[px(0.0), di / 2.0], [px(0.0), di / 2.0 + t], [px(h2), di / 2.0 + t]] }),
-    )?;
+    if h2 > 1e-6 {
+        cmd(
+            "sketch.line",
+            json!({ "points": [[px(0.0), di / 2.0], [px(0.0), di / 2.0 + t], [px(h2), di / 2.0 + t]] }),
+        )?;
+    } else {
+        cmd(
+            "sketch.line",
+            json!({ "points": [[px(0.0), di / 2.0], [px(0.0), di / 2.0 + t]] }),
+        )?;
+    }
     cmd(
         "sketch.spline.control_point",
         json!({ "points": arc(xc_k, yc_k, r_k + t, 0.0, theta) }),
@@ -581,10 +610,12 @@ pub fn insert_dished_head(raw: &Value) -> Result<Value, PluginError> {
         "sketch.spline.control_point",
         json!({ "points": arc(xc_k, yc_k, r_k, theta, 0.0) }),
     )?;
-    cmd(
-        "sketch.line",
-        json!({ "points": [[px(h2), di / 2.0], [px(0.0), di / 2.0]] }),
-    )?;
+    if h2 > 1e-6 {
+        cmd(
+            "sketch.line",
+            json!({ "points": [[px(h2), di / 2.0], [px(0.0), di / 2.0]] }),
+        )?;
+    }
     cmd(
         "solid.revolve",
         json!({ "axis": "X", "angle": "360 deg", "profiles": "all", "body_name": body }),

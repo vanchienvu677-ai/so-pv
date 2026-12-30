@@ -101,16 +101,17 @@ pub fn allowable_stress_mpa_for_thickness(
         [140.0, 140.0, 125.0, 110.0, 95.0]
     };
     let s20 = curve[0];
-    let st = if temp_c <= 20.0 {
+    let t_eff = if temp_c.is_finite() { temp_c } else { 20.0 };
+    let st = if t_eff <= 20.0 {
         curve[0]
-    } else if temp_c <= 100.0 {
-        curve[0] + (curve[1] - curve[0]) * (temp_c - 20.0) / 80.0
-    } else if temp_c <= 200.0 {
-        curve[1] + (curve[2] - curve[1]) * (temp_c - 100.0) / 100.0
-    } else if temp_c <= 300.0 {
-        curve[2] + (curve[3] - curve[2]) * (temp_c - 200.0) / 100.0
-    } else if temp_c <= 400.0 {
-        curve[3] + (curve[4] - curve[3]) * (temp_c - 300.0) / 100.0
+    } else if t_eff <= 100.0 {
+        curve[0] + (curve[1] - curve[0]) * (t_eff - 20.0) / 80.0
+    } else if t_eff <= 200.0 {
+        curve[1] + (curve[2] - curve[1]) * (t_eff - 100.0) / 100.0
+    } else if t_eff <= 300.0 {
+        curve[2] + (curve[3] - curve[2]) * (t_eff - 200.0) / 100.0
+    } else if t_eff <= 400.0 {
+        curve[3] + (curve[4] - curve[3]) * (t_eff - 300.0) / 100.0
     } else {
         curve[4] * 0.85
     };
@@ -124,13 +125,15 @@ pub fn allowable_stress_mpa(material: &str, temp_c: f64) -> (f64, f64) {
 }
 
 /// 解析法兰压力等级对应的常温最大允许工作压力（MPa，近似名义等级红线）。
-/// HG/T 20592-2009 PN 系列（PN2.5/6/10/16/25/40/63/100/160）均为 bar 制，需除以 10；
-/// 仅小于 2.0 的显式 MPa 写法（如 PN0.6 / PN1.6）保持 MPa。
+/// 常压 / ATM / PN0 映射为 0.0 MPa；HG/T 20592-2009 PN 系列（PN2.5/6/10/16/25/40/63/100/160）均为 bar 制，需除以 10。
 pub fn rating_to_mpa(rating: &str) -> Option<f64> {
     let r = rating.trim().to_ascii_uppercase();
+    if r == "常压" || r == "ATM" || r == "PN0" {
+        return Some(0.0);
+    }
     if let Some(rest) = r.strip_prefix("PN") {
         if let Ok(v) = rest.trim().parse::<f64>() {
-            return Some(if v >= 2.0 { v / 10.0 } else { v });
+            return Some(if v >= 2.5 { v / 10.0 } else { v });
         }
     }
     if r.contains("CLASS") || r.contains("CL") {
@@ -205,12 +208,18 @@ pub fn evaluate(doc: &Document) -> StrengthReport {
         .and_then(|c| c.design_pressure_mpa)
         .filter(|&v| v.is_finite() && v > 0.0);
 
-    let temp_c = ch.and_then(|c| c.design_temp_c).unwrap_or(100.0);
+    let temp_c = ch
+        .and_then(|c| c.design_temp_c)
+        .filter(|v| v.is_finite())
+        .unwrap_or(100.0);
     let phi = ch
         .and_then(|c| c.weld_efficiency)
-        .filter(|&v| v > 0.5 && v <= 1.0)
+        .filter(|&v| v.is_finite() && v > 0.5 && v <= 1.0)
         .unwrap_or(0.85);
-    let c2_default = ch.and_then(|c| c.corrosion_allowance_mm).unwrap_or(2.0);
+    let c2_default = ch
+        .and_then(|c| c.corrosion_allowance_mm)
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .unwrap_or(2.0);
     let c1_default = 0.3;
 
     let mut max_stress_ratio = 1.0_f64;
@@ -252,24 +261,48 @@ pub fn evaluate(doc: &Document) -> StrengthReport {
             .and_then(|v| v.as_str())
             .unwrap_or("Q345R");
         let (s20, st) = allowable_stress_mpa_for_thickness(mat, temp_c, tn);
+        let is_16mndr = mat.to_ascii_uppercase().contains("16MNDR");
+        if temp_c > 400.0 || (is_16mndr && temp_c > 350.0) {
+            let limit = if is_16mndr { 350.0 } else { 400.0 };
+            rep.findings.push(StrengthFinding {
+                severity: "warning",
+                kind: "temp_out_of_range",
+                item: c.id.clone(),
+                message: format!(
+                    "{}（{mat}）设计温度 {temp_c:.0}°C 超过常用许用应力曲线上限 {limit:.0}°C，请按 GB/T 150.2-2024 核对高温许用应力",
+                    c.id
+                ),
+            });
+        }
         max_stress_ratio = max_stress_ratio.max(s20 / st);
         let c1 = c
             .params
             .get("negative_tolerance_mm")
             .and_then(|v| v.as_f64())
+            .filter(|v| v.is_finite() && *v >= 0.0)
             .unwrap_or(c1_default);
         let c2 = c
             .params
             .get("corrosion_allowance_mm")
             .and_then(|v| v.as_f64())
+            .filter(|v| v.is_finite() && *v >= 0.0)
             .unwrap_or(c2_default);
         let delta_eff = (tn - c1 - c2).max(0.0);
 
+        let mut formula_overflow = false;
+        let mut safe_div = |num: f64, denom: f64| -> Option<f64> {
+            if !denom.is_finite() || denom <= 0.0 {
+                formula_overflow = true;
+                None
+            } else {
+                Some(num / denom)
+            }
+        };
         let delta_calc = match c.kind.as_str() {
-            "shell" => Some(p * di / (2.0 * st * phi - p).max(1.0)),
-            "elliptical_head" => Some(p * di / (2.0 * st * phi - 0.5 * p).max(1.0)),
-            "spherical_head" => Some(p * di / (4.0 * st * phi - p).max(1.0)),
-            "dished_head" => Some(1.54 * p * di / (2.0 * st * phi - p).max(1.0)),
+            "shell" => safe_div(p * di, 2.0 * st * phi - p),
+            "elliptical_head" => safe_div(p * di, 2.0 * st * phi - 0.5 * p),
+            "spherical_head" => safe_div(p * di, 4.0 * st * phi - p),
+            "dished_head" => safe_div(1.54 * p * di, 2.0 * st * phi - p),
             "cone" => {
                 let alpha_deg = c
                     .params
@@ -294,30 +327,55 @@ pub fn evaluate(doc: &Document) -> StrengthReport {
                     });
                 }
                 let cos_a = alpha_deg.to_radians().cos().max(0.25);
-                Some(p * di / ((2.0 * st * phi - p).max(1.0) * cos_a))
+                safe_div(p * di, (2.0 * st * phi - p) * cos_a)
             }
             "flat_head" => {
-                let denom = (st * phi).max(1.0);
-                let fh_type = c
-                    .params
-                    .get("flat_head_type")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("welded");
-                let k_factor = c
-                    .params
-                    .get("k_factor")
-                    .and_then(|v| v.as_f64())
-                    .filter(|&k| k > 0.0)
-                    .unwrap_or(match fh_type {
-                        "flanged" => 0.33,
-                        "bolted_blind" => 0.30,
-                        _ => 0.40,
-                    });
-                Some(di * (k_factor * p / denom).sqrt())
+                let denom = st * phi;
+                if denom <= 0.0 || !denom.is_finite() {
+                    formula_overflow = true;
+                    None
+                } else {
+                    let fh_type = c
+                        .params
+                        .get("flat_head_type")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("welded");
+                    let k_factor = c
+                        .params
+                        .get("k_factor")
+                        .and_then(|v| v.as_f64())
+                        .filter(|&k| k > 0.0)
+                        .unwrap_or(match fh_type {
+                            "flanged" => 0.33,
+                            "bolted_blind" => 0.30,
+                            _ => 0.40,
+                        });
+                    let d_calc = if fh_type == "bolted_blind" {
+                        c.params
+                            .get("bolt_circle_mm")
+                            .and_then(|v| v.as_f64())
+                            .filter(|&v| v > di)
+                            .unwrap_or(di)
+                    } else {
+                        di
+                    };
+                    Some(d_calc * (k_factor * p / denom).sqrt())
+                }
             }
             _ => None,
         };
-        if let Some(dc) = delta_calc {
+        if formula_overflow {
+            rep.checked_mains += 1;
+            rep.findings.push(StrengthFinding {
+                severity: "error",
+                kind: "formula_out_of_range",
+                item: c.id.clone(),
+                message: format!(
+                    "{}（{mat}）设计压力 {p:.2} MPa 已超出薄壁内压公式适用极限（[σ]^t={st:.0}，φ={phi:.2}），请提高材料等级或改用厚壁公式",
+                    c.id
+                ),
+            });
+        } else if let Some(dc) = delta_calc {
             rep.checked_mains += 1;
             if delta_eff + 0.05 < dc {
                 rep.findings.push(StrengthFinding {
@@ -334,11 +392,16 @@ pub fn evaluate(doc: &Document) -> StrengthReport {
     }
 
     // 2) 法兰公称压力 vs 设计压力红线 + 开孔免补强筛查
-    let repad_tags: std::collections::HashSet<&str> = a
+    let repad_tags: std::collections::HashSet<String> = a
         .attachments
         .iter()
         .filter(|t| t.kind == "repad")
-        .filter_map(|t| t.params.get("nozzle_tag").and_then(|v| v.as_str()))
+        .filter_map(|t| {
+            t.params
+                .get("nozzle_tag")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_ascii_uppercase())
+        })
         .collect();
 
     for att in &a.attachments {
@@ -373,7 +436,10 @@ pub fn evaluate(doc: &Document) -> StrengthReport {
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
             let needs_repad = dn > 89.0 || (p > 2.5 && dn > 32.0);
-            if needs_repad && !repad_tags.contains(tag) && !is_forged_neck {
+            if needs_repad
+                && !repad_tags.contains(&tag.trim().to_ascii_uppercase())
+                && !is_forged_neck
+            {
                 let reason = if dn > 89.0 {
                     format!("DN{dn:.0} > 89 mm")
                 } else {
@@ -681,5 +747,71 @@ mod tests {
         assert_eq!(r.checked_mains, 1);
         assert!(r.findings.iter().any(|f| f.kind == "cone_knuckle_recommended"));
         assert!(r.findings.iter().any(|f| f.kind == "thickness_insufficient"));
+    }
+
+    #[test]
+    fn flags_atm_manhole_overpressure_temp_warning_and_formula_overflow() {
+        assert_eq!(rating_to_mpa("常压"), Some(0.0));
+        assert_eq!(rating_to_mpa("ATM"), Some(0.0));
+        let mut doc = Document::default();
+        doc.tech_spec.chambers.push(Chamber {
+            id: "ch_1".into(),
+            name: "主腔".into(),
+            vessel_category: "III".into(),
+            design_pressure_mpa: Some(1.6),
+            work_pressure_mpa: Some(1.4),
+            design_temp_c: Some(450.0),
+            medium: None,
+            medium_group: Some("second".into()),
+            toxicity_hazard: None,
+            corrosion_allowance_mm: Some(2.0),
+            weld_efficiency: Some(0.85),
+            ndt_method: None,
+            ndt_ratio_pct: None,
+            ndt_grade: None,
+            pwht: None,
+            test_medium: Some("water".into()),
+            test_position: None,
+            test_pressure_mpa: Some(2.5),
+            extra: Map::new(),
+        });
+        doc.assembly_mut().main_components.push(MainComponent {
+            id: "shell_1".into(),
+            kind: "shell".into(),
+            component: "SHELL_1".into(),
+            params: json!({
+                "diameter_basis": "ID",
+                "diameter_mm": 1600.0,
+                "nominal_thickness_mm": 12.0,
+                "material": "16MnDR"
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: Map::new(),
+        });
+        doc.assembly_mut().attachments.push(Attachment {
+            id: "mh_1".into(),
+            kind: "nozzle_manhole".into(),
+            parent_id: Some("shell_1".into()),
+            component: None,
+            params: json!({
+                "tag": "M1",
+                "dn": 500.0,
+                "pressure_rating": "常压"
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: Map::new(),
+        });
+        let r = evaluate(&doc);
+        assert!(r.findings.iter().any(|f| f.kind == "flange_under_rated" && f.item == "M1"));
+        assert!(r.findings.iter().any(|f| f.kind == "temp_out_of_range"));
+
+        // 超高压力导致薄壁公式分母 <= 0 时，必须明确报告 formula_out_of_range
+        doc.tech_spec.chambers[0].design_pressure_mpa = Some(500.0);
+        let r2 = evaluate(&doc);
+        assert!(r2.findings.iter().any(|f| f.kind == "formula_out_of_range"));
     }
 }

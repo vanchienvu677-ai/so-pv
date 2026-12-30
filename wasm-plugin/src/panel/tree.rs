@@ -236,7 +236,11 @@ pub(super) fn spec_of(kind: &str, params: &serde_json::Map<String, serde_json::V
             g("height_mm").unwrap_or(250.0)
         ),
         "dished_head" => format!(
-            "THA DN{:.0} × δ{:.0}",
+            "THA({}) DN{:.0} × δ{:.0}",
+            params
+                .get("direction")
+                .and_then(|v| v.as_str())
+                .unwrap_or("+X"),
             g("diameter_mm").unwrap_or(0.0),
             g("nominal_thickness_mm").unwrap_or(0.0)
         ),
@@ -459,13 +463,10 @@ fn attach_status_with<'a>(
             }
         }
     }
-    if t.params.get("opening").and_then(|v| v.as_str()) == Some("pending") {
-        return "开孔待补";
-    }
     if t.params.get("dirty").and_then(|v| v.as_bool()) == Some(true) {
         return "待同步";
     }
-    match t.parent_id.as_deref() {
+    let parent_status = match t.parent_id.as_deref() {
         None => "整机级",
         Some(pid) => match find_parent(pid) {
             None => "孤儿(父件缺失)",
@@ -478,7 +479,14 @@ fn attach_status_with<'a>(
                 "附属件"
             }
         },
+    };
+    if parent_status.starts_with("孤儿") {
+        return parent_status;
     }
+    if t.params.get("opening").and_then(|v| v.as_str()) == Some("pending") {
+        return "开孔待补";
+    }
+    parent_status
 }
 
 pub(super) fn project(
@@ -565,8 +573,13 @@ pub(super) fn project(
             if status != "主构件" {
                 issue_count += 1;
             }
+            let main_label = if c.component.trim().is_empty() {
+                c.id.as_str()
+            } else {
+                c.component.as_str()
+            };
             data.push(text(format!("/tree/{row}/id"), c.id.clone()));
-            data.push(text(format!("/tree/{row}/label"), c.component.clone()));
+            data.push(text(format!("/tree/{row}/label"), main_label));
             data.push(text(format!("/tree/{row}/type"), kind_label(&c.kind)));
             data.push(text(
                 format!("/tree/{row}/spec"),
@@ -581,8 +594,13 @@ pub(super) fn project(
             if status.starts_with("模型") || status.starts_with("孤儿") {
                 issue_count += 1;
             }
+            let att_label = t
+                .component
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(&t.id);
             data.push(text(format!("/tree/{row}/id"), t.id.clone()));
-            data.push(text(format!("/tree/{row}/label"), t.id.clone()));
+            data.push(text(format!("/tree/{row}/label"), att_label));
             data.push(text(format!("/tree/{row}/type"), kind_label(&t.kind)));
             data.push(text(
                 format!("/tree/{row}/spec"),

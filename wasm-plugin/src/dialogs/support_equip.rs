@@ -13,7 +13,7 @@ pub(crate) fn patch_support(values: &Value, doc: Option<&Document>) -> Map<Strin
     let selected_parent_id =
         patch_parent_id(&mut out, values, &candidates, str_val(values, "parent_id"));
 
-    let pair_mode = bool_val(values, "pair_symmetric").unwrap_or(false);
+    let pair_mode = bool_val(values, "pair_symmetric").unwrap_or(true);
     out.insert("end_kind".into(), json!({ "visible": !pair_mode }));
     out.insert("ref_end".into(), json!({ "visible": !pair_mode }));
     if q.is_vertical() {
@@ -46,7 +46,7 @@ pub(crate) fn patch_support(values: &Value, doc: Option<&Document>) -> Map<Strin
             let stype = str_val(values, "saddle_type").unwrap_or("BI");
             let sdims = catalog::saddle_standard_dims(di, stype);
             let with_wear = bool_val(values, "with_wear_plate")
-                .unwrap_or(!matches!(stype, "BIII" | "BIV" | "BV"));
+                .unwrap_or_else(|| crate::standards::saddle::default_saddle_with_wear(stype));
             let h_mm = ri + shell_t + (if with_wear { sdims.wear_thk_mm } else { 0.0 }) + sdims.clearance_h_mm;
             out.insert(
                 "a_mm".into(),

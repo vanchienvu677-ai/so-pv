@@ -23,6 +23,14 @@ pub struct SaddleStandardDims {
     pub rib_count: u32,           // 1/2（小径）、4（DN1000~2000）或 6（DN2100~6000），按 NB/T 47065.1-2018 表 1
 }
 
+/// NB/T 47065.1-2018 表 1：BIII / BV 无垫板；A / BI / BII / BIV 带垫板。
+pub fn default_saddle_with_wear(saddle_type: &str) -> bool {
+    !matches!(
+        saddle_type.trim().to_ascii_uppercase().as_str(),
+        "BIII" | "BV"
+    )
+}
+
 /// NB/T 47065.1-2018 筋板 l3（横向净距）与 b3（顶部轴向宽）。
 /// 小直径 DN168~950 取表 5~7；120°（A/BI/BIII/BIV/BV）取表 2~4/8~10；150°（BII）取表 11~13。
 fn saddle_rib_dims(di_mm: f64, is_150: bool) -> (f64, f64) {

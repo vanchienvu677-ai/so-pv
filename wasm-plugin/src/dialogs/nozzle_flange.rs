@@ -488,13 +488,21 @@ pub(crate) fn patch_manhole(values: &Value, doc: Option<&Document>) -> Map<Strin
     }
     out.insert("pressure_rating".into(), Value::Object(rating_patch));
     let std_u = std_name.to_ascii_uppercase();
-    let show_davit = !is_handhole && !std_u.contains("21515");
+    let show_davit = (!is_handhole && !std_u.contains("21515"))
+        || std_u.contains("21532")
+        || std_u.contains("21535");
     let show_bolts = !std_u.contains("21525") && !std_u.contains("21534");
     let supports_mfm_tg = crate::standards::manhole::manhole_supports_mfm_tg(std_name);
+    let default_facing = crate::standards::manhole::default_manhole_facing(std_name, rating);
     let facing = if supports_mfm_tg {
-        str_val(values, "facing").unwrap_or("RF")
+        let cur = str_val(values, "facing").unwrap_or("RF");
+        if matches!(cur, "RF" | "MFM" | "TG") {
+            cur
+        } else {
+            "RF"
+        }
     } else {
-        "RF"
+        default_facing
     };
     let (cover_delta, h2_delta) = if supports_mfm_tg {
         crate::standards::manhole::manhole_facing_delta_mm(facing)
@@ -504,14 +512,17 @@ pub(crate) fn patch_manhole(values: &Value, doc: Option<&Document>) -> Map<Strin
     let mut facing_patch = Map::new();
     facing_patch.insert("visible".into(), json!(supports_mfm_tg));
     if !supports_mfm_tg {
-        facing_patch.insert("value".into(), json!("RF"));
-    } else if cover_delta.abs() > 0.01 {
-        facing_patch.insert(
-            "hint".into(),
-            json!(format!(
-                "按 HG/T 21514-2014 表 2.0.3：{facing} 密封面相对 RF 盖净厚 {cover_delta:+.1} mm、H2 {h2_delta:+.1} mm"
-            )),
-        );
+        facing_patch.insert("value".into(), json!(default_facing));
+    } else {
+        facing_patch.insert("choices".into(), json!(["RF", "MFM", "TG"]));
+        if cover_delta.abs() > 0.01 {
+            facing_patch.insert(
+                "hint".into(),
+                json!(format!(
+                    "按 HG/T 21514~21524-2014 表 2.0.3：{facing} 密封面相对 RF 盖净厚 {cover_delta:+.1} mm、H2 {h2_delta:+.1} mm"
+                )),
+            );
+        }
     }
     out.insert("facing".into(), Value::Object(facing_patch));
     out.insert("with_davit".into(), json!({ "visible": show_davit }));

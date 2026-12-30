@@ -116,8 +116,7 @@ pub fn find_structural_steel(designation: &str) -> Option<StructuralSteelSpec> {
     let norm = designation
         .trim()
         .replace(' ', "")
-        .replace('×', "x")
-        .replace('*', "x")
+        .replace(['×', '*'], "x")
         .replace('∠', "L")
         .to_ascii_uppercase();
     // 允许用 "C10" / "10#" 查询 "[10"

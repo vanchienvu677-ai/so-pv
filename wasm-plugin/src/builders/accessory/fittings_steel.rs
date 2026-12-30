@@ -197,7 +197,7 @@ pub(super) fn build_reducer(
     let large_dn = input.dn.unwrap_or(150.0).round().max(1.0) as u32;
     let small_dn = input
         .small_dn
-        .unwrap_or_else(|| if large_dn >= 150 { 100.0 } else { 50.0 })
+        .unwrap_or(if large_dn >= 150 { 100.0 } else { 50.0 })
         .round()
         .max(1.0) as u32;
     let spec = catalog::find_reducer(large_dn, small_dn).ok_or_else(|| {

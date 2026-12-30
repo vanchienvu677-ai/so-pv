@@ -1062,6 +1062,24 @@ pub fn manhole_rf_dims(standard: &str, dn: f64, rating: &str) -> Option<(f64, f6
     facing_dims(rating, dn).map(|(d, _, _)| (d, 2.0))
 }
 
+/// 按 HG/T 21515~21535-2014 / NB/T 47021-2012 返回标准默认密封面型式（单一真源）。
+pub fn default_manhole_facing(standard: &str, rating: &str) -> &'static str {
+    let u = standard.to_ascii_uppercase();
+    if u.contains("21515") || u.contains("21528") {
+        "FF"
+    } else if u.contains("21525") || u.contains("21533") {
+        "GF"
+    } else if u.contains("21526") || u.contains("21527") || u.contains("21535") {
+        "FS"
+    } else if u.contains("21534") {
+        "TG"
+    } else if rating == "常压" {
+        "FF"
+    } else {
+        "RF"
+    }
+}
+
 /// 判断人孔/手孔标准是否支持 MFM（凹凸面）与 TG（榫槽面）密封面。
 /// 仅带颈平焊与带颈对焊人孔/手孔（HG/T 21517/21518/21520/21521/21523/21524/21530/21531/21532）支持 RF/MFM/TG 切换。
 pub fn manhole_supports_mfm_tg(standard: &str) -> bool {

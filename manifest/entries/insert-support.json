@@ -19,7 +19,7 @@
       "saddle_type": {
         "type": "string",
         "title": "支座型式",
-        "description": "按 NB/T 47065.1-2018 选型（A 轻型 / BI·BII 带垫板重型 / BIII·BIV 无垫板重型 / BV 弯制）",
+        "description": "按 NB/T 47065.1-2018 选型（A 轻型 / BI·BII 带垫板重型 / BIII 无垫板重型 / BIV 带垫板弯制 / BV 无垫板弯制）",
         "oneOf": [
           {
             "const": "A",
@@ -43,7 +43,7 @@
           },
           {
             "const": "BIV",
-            "title": "BIV 型（重型 150° 无垫板）",
+            "title": "BIV 型（弯制 120° 带垫板）",
             "x-solidcraft-image": "images/saddle-bii.png"
           },
           {

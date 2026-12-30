@@ -104,7 +104,9 @@ pub fn validate_manhole_spec(standard: &str, dn: f64, rating: &str) -> Result<()
         ));
     }
 
-    let rating_ok = if std_u.contains("21515") || std_u.contains("21525") || spec.is_handhole {
+    let rating_ok = if std_u.contains("21515") || std_u.contains("21525") {
+        rat_u.is_empty() || rat_u == "常压" || rat_u == "PN0" || rat_u == "ATM"
+    } else if spec.is_handhole {
         true
     } else if std_u.contains("21518") {
         matches!(
@@ -288,6 +290,8 @@ mod tests {
     #[test]
     fn ssot_manhole_validation_matches_spec() {
         assert!(validate_manhole_spec("HG/T 21515-2014", 500.0, "常压").is_ok());
+        assert!(validate_manhole_spec("HG/T 21515-2014", 500.0, "PN40").is_err());
+        assert!(validate_manhole_spec("HG/T 21525-2014", 450.0, "PN16").is_err());
         assert!(validate_manhole_spec("HG/T 21517-2014", 400.0, "PN10").is_ok());
         assert!(validate_manhole_spec("HG/T 21517-2014", 400.0, "PN16").is_ok());
         assert!(validate_manhole_spec("HG/T 21518-2014", 400.0, "PN16").is_err());

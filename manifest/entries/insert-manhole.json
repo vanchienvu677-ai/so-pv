@@ -36,7 +36,7 @@
           },
           {
             "const": "HG/T 21518-2014",
-            "title": "HG/T 21518-2014 回转盖带颈对焊（PN16~40）"
+            "title": "HG/T 21518-2014 回转盖带颈对焊（PN16~63）"
           },
           {
             "const": "HG/T 21519-2014",
@@ -96,7 +96,7 @@
           },
           {
             "const": "HG/T 21532-2014",
-            "title": "HG/T 21532-2014 回转盖带颈对焊法兰手孔（PN25/40/63）"
+            "title": "HG/T 21532-2014 回转盖带颈对焊法兰手孔（PN40/63）"
           },
           {
             "const": "HG/T 21533-2014",
@@ -104,7 +104,7 @@
           },
           {
             "const": "HG/T 21534-2014",
-            "title": "HG/T 21534-2014 旋柄快开手孔（常压/PN6）"
+            "title": "HG/T 21534-2014 旋柄快开手孔（PN2.5）"
           },
           {
             "const": "HG/T 21535-2014",
@@ -179,14 +179,6 @@
           {
             "const": "PN63",
             "title": "PN63"
-          },
-          {
-            "const": "Class 150",
-            "title": "Class 150"
-          },
-          {
-            "const": "Class 300",
-            "title": "Class 300"
           }
         ]
       },
@@ -194,7 +186,7 @@
         "type": "string",
         "title": "密封面型式",
         "default": "RF",
-        "description": "带颈平焊/带颈对焊人孔与手孔支持 RF（突面）/ MFM（凹凸面）/ TG（榫槽面）",
+        "description": "带颈平焊/带颈对焊人孔与手孔支持 RF（突面）/ MFM（凹凸面）/ TG（榫槽面）；常压/快开按标准默认 FF/GF/FS/TG",
         "oneOf": [
           {
             "const": "RF",
@@ -207,6 +199,18 @@
           {
             "const": "TG",
             "title": "TG 榫槽面（盖净厚 -3.5 mm）"
+          },
+          {
+            "const": "FF",
+            "title": "FF 全平面（常压）"
+          },
+          {
+            "const": "GF",
+            "title": "GF 槽平面（常压快开）"
+          },
+          {
+            "const": "FS",
+            "title": "FS 平面（快开）"
           }
         ]
       },
@@ -250,7 +254,7 @@
         "title": "带回转铰链/吊盖吊柱",
         "default": true,
         "x-solidcraft-section": "盖板附件与开孔",
-        "description": "仅人孔有效；手孔强制不带吊柱/铰链"
+        "description": "人孔及回转盖手孔（21532/21535）有效；普通手孔不带吊柱/铰链"
       },
       "material": {
         "$ref": "#/$defs/material_default_q345r"

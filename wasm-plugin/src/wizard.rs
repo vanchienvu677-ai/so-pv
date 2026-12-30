@@ -80,7 +80,12 @@ pub fn plan_horizontal_tank(params: &Value) -> Result<HorizontalTankPlan, Plugin
     }
 
     let ri = diameter_mm * 0.5;
-    let recommended_a = (0.2 * shell_length_mm).min(0.5 * ri).max(200.0).round();
+    let a_limit = (0.2 * shell_length_mm).min(0.5 * ri);
+    let recommended_a = if a_limit >= 200.0 {
+        a_limit.round().max(200.0)
+    } else {
+        a_limit.floor().max(1.0)
+    };
     let saddle_a_mm = params
         .get("saddle_a_mm")
         .and_then(|v| v.as_f64())
@@ -106,6 +111,33 @@ pub fn plan_horizontal_tank(params: &Value) -> Result<HorizontalTankPlan, Plugin
             "设备样板仅支持 horizontal_tank / vertical_vessel / packed_tower / bem_heat_exchanger",
         ));
     }
+    let saddle_type = str_or(params, "saddle_type", "BI").to_ascii_uppercase();
+    if matches!(vessel_preset.as_str(), "horizontal_tank" | "bem_heat_exchanger") {
+        if saddle_a_mm > a_limit + 1e-6 {
+            return Err(invalid(
+                "saddle_a_mm",
+                format!(
+                    "NB/T 47065.1-2018 要求 A ≤ min(0.2L, 0.5Ri)={a_limit:.0} mm，当前 A={saddle_a_mm:.0} mm"
+                ),
+            ));
+        }
+        if matches!(saddle_type.as_str(), "A" | "BII") && diameter_mm < 999.5 {
+            return Err(invalid(
+                "saddle_type",
+                format!(
+                    "{saddle_type} 型鞍座适用于 DN1000~6000，DN{diameter_mm:.0} 请选用 BI/BIII/BIV/BV"
+                ),
+            ));
+        }
+        if matches!(saddle_type.as_str(), "BIII" | "BIV" | "BV") && diameter_mm > 950.5 {
+            return Err(invalid(
+                "saddle_type",
+                format!(
+                    "{saddle_type} 型鞍座适用于 DN168~950，DN{diameter_mm:.0} 请选用 A/BI/BII"
+                ),
+            ));
+        }
+    }
     let default_name = match vessel_preset.as_str() {
         "vertical_vessel" => "立式缓冲罐",
         "packed_tower" => "填料塔器",
@@ -124,7 +156,7 @@ pub fn plan_horizontal_tank(params: &Value) -> Result<HorizontalTankPlan, Plugin
         nominal_thickness_mm,
         head_type,
         material: str_or(params, "material", "Q345R").to_string(),
-        saddle_type: str_or(params, "saddle_type", "BI").to_string(),
+        saddle_type,
         saddle_a_mm,
         saddle_material: str_or(params, "saddle_material", "Q235B").to_string(),
         with_standard_nozzles: params
@@ -148,6 +180,16 @@ fn pn_temp_derate(temp_c: f64) -> f64 {
     else if temp_c <= 250.0 { 0.76 }
     else if temp_c <= 300.0 { 0.69 }
     else { 0.60 }
+}
+
+/// 按压力等级选择合法且通过 `validate_manhole_spec` 校验的向导人孔/手孔组合。
+fn wizard_manhole_for_pn(pn: &str) -> (&'static str, u32, bool) {
+    if pn == "PN63" {
+        // HG/T 21532-2014 覆盖 DN250 × PN40/PN63 回转盖带颈对焊手孔
+        ("HG/T 21532-2014", 250, true)
+    } else {
+        ("HG/T 21518-2014", 500, true)
+    }
 }
 
 /// 按设计压力/温度反算所需 PN 等级，避免 1.6 MPa/100°C 误选 PN16。
@@ -346,6 +388,7 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
         }
         _ => {
             // 卧式储罐 / BEM 固定管板换热器：左固定端鞍座 + 右滑动端鞍座
+            let with_wear = crate::standards::saddle::default_saddle_with_wear(&plan.saddle_type);
             let s_left = saddle::insert(&json!({
                 "parent_id": shell_id,
                 "saddle_type": plan.saddle_type,
@@ -353,7 +396,7 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
                 "ref_end": "left_tl",
                 "a_mm": plan.saddle_a_mm,
                 "use_standard_table": true,
-                "with_wear_plate": true,
+                "with_wear_plate": with_wear,
                 "material": plan.saddle_material,
             }))?;
             let s_right = saddle::insert(&json!({
@@ -363,7 +406,7 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
                 "ref_end": "right_tl",
                 "a_mm": plan.saddle_a_mm,
                 "use_standard_table": true,
-                "with_wear_plate": true,
+                "with_wear_plate": with_wear,
                 "material": plan.saddle_material,
             }))?;
             for s in [&s_left, &s_right] {
@@ -431,11 +474,7 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
         }
         if plan.diameter_mm >= 1000.0 && l >= 2000.0 {
             let pn = standard_pn_for(&plan);
-            let (mh_std, mh_dn, mh_davit) = if pn == "PN63" {
-                ("HG/T 21531-2014", 250, false)
-            } else {
-                ("HG/T 21518-2014", 500, true)
-            };
+            let (mh_std, mh_dn, mh_davit) = wizard_manhole_for_pn(pn);
             let mh = manhole::insert(&json!({
                 "parent_id": shell_id,
                 "standard": mh_std,
@@ -526,5 +565,56 @@ mod tests {
             "saddle_a_mm": 600.0
         }));
         assert!(err.is_err());
+    }
+
+    #[test]
+    fn wizard_manhole_specs_pass_validation_across_all_pn_tiers() {
+        for (p, t, expect_pn) in [
+            (1.0, 50.0, "PN16"),
+            (2.0, 50.0, "PN25"),
+            (3.0, 50.0, "PN40"),
+            (4.0, 100.0, "PN63"),
+        ] {
+            let plan = plan_horizontal_tank(&json!({
+                "diameter_mm": 2400.0,
+                "shell_length_mm": 4000.0,
+                "design_pressure_mpa": p,
+                "design_temp_c": t
+            }))
+            .unwrap();
+            let pn = standard_pn_for(&plan);
+            assert_eq!(pn, expect_pn);
+            let (mh_std, mh_dn, _) = wizard_manhole_for_pn(pn);
+            assert!(
+                crate::standards::spec::validate_manhole_spec(mh_std, mh_dn as f64, pn).is_ok(),
+                "向导组合 {mh_std} DN{mh_dn} {pn} 必须通过标准表校验"
+            );
+        }
+    }
+
+    #[test]
+    fn small_short_vessel_saddle_a_respects_standard_limit() {
+        let plan = plan_horizontal_tank(&json!({
+            "diameter_mm": 500.0,
+            "shell_length_mm": 800.0
+        }))
+        .unwrap();
+        // min(0.2 * 800 = 160, 0.5 * 250 = 125) = 125
+        assert_eq!(plan.saddle_a_mm, 125.0);
+        assert!(plan.saddle_a_mm <= 0.2 * 800.0 + 1e-6);
+        assert!(plan.saddle_a_mm <= 0.5 * 250.0 + 1e-6);
+
+        assert!(plan_horizontal_tank(&json!({
+            "diameter_mm": 600.0,
+            "shell_length_mm": 2000.0,
+            "saddle_type": "A"
+        }))
+        .is_err());
+        assert!(plan_horizontal_tank(&json!({
+            "diameter_mm": 2000.0,
+            "shell_length_mm": 4000.0,
+            "saddle_type": "BIII"
+        }))
+        .is_err());
     }
 }

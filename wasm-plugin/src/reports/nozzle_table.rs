@@ -52,6 +52,7 @@ pub fn build_nozzle_table(doc: &Document) -> Value {
             let flg_std = att
                 .params
                 .get("flange_standard")
+                .or_else(|| att.params.get("standard"))
                 .and_then(|v| v.as_str())
                 .unwrap_or("HG/T 20592-2009")
                 .to_string();
@@ -71,16 +72,30 @@ pub fn build_nozzle_table(doc: &Document) -> Value {
                 .params
                 .get("facing")
                 .and_then(|v| v.as_str())
-                .unwrap_or("RF")
-                .to_string();
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| {
+                    if att.params.get("standard").is_some() {
+                        crate::standards::manhole::default_manhole_facing(&flg_std, &rating)
+                            .to_string()
+                    } else {
+                        "RF".to_string()
+                    }
+                });
             let angle_deg = att
                 .params
                 .get("angle_deg")
                 .and_then(|v| v.as_f64())
                 .unwrap_or(0.0);
-            let axial_mm = topology::attachment_target(&a.orientation, att, &slots, &a.origin_mm)
-                .or_else(|| att.params.get("abs_x_mm").and_then(|v| v.as_f64()))
-                .unwrap_or(0.0);
+            let axial_mm = topology::attachment_target_in_assembly(
+                &a.orientation,
+                att,
+                &a.main_components,
+                &slots,
+                &a.origin_mm,
+            )
+            .or_else(|| att.params.get("abs_x_mm").and_then(|v| v.as_f64()))
+            .unwrap_or(0.0);
             let projection_mm = att
                 .params
                 .get("projection_mm")
@@ -96,6 +111,7 @@ pub fn build_nozzle_table(doc: &Document) -> Value {
             let inner_arc_mm = round1(ri * rad);
             let opening_status = match att.params.get("opening").and_then(|v| v.as_str()) {
                 Some("cut") => "已开孔",
+                Some("pending") => "开孔待补",
                 _ => "贴合未开孔",
             }
             .to_string();

@@ -2,7 +2,7 @@
 
 use super::{sgn, KAPPA};
 use crate::catalog;
-use crate::core::cad_ops::{create_component, main_insertion_point};
+use crate::core::cad_ops::{create_component_named, main_insertion_point};
 use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
 use crate::error::invalid;
@@ -116,7 +116,11 @@ pub fn insert_head(raw: &Value) -> Result<Value, PluginError> {
     let id = doc.next_id("head");
     control::progress(0.15, &format!("创建封头 {id}：EHA DN{di:.0} × δ{t:.0}"));
 
-    let (comp_id, comp_name, body) = create_component(&format!("HEAD_EHA_DN{di:.0}"))?;
+    let side_cn = if dir == "-X" { "左" } else { "右" };
+    let (comp_id, comp_name, body) = create_component_named(
+        &format!("HEAD_EHA_DN{di:.0}"),
+        &format!("{side_cn}椭圆封头_DN{di:.0}"),
+    )?;
     let a = di / 2.0;
     let b = depth;
     let ao = a + t;
@@ -325,15 +329,26 @@ pub fn insert_spherical_head(raw: &Value) -> Result<Value, PluginError> {
 
     let id = doc.next_id("head");
     control::progress(0.15, &format!("创建球形封头 {id}：EHS DN{di:.0} × δ{t:.0}"));
-    let (_comp_id, comp_name, body) = create_component(&format!("HEAD_EHS_DN{di:.0}"))?;
+    let side_cn = if dir == "-X" { "左" } else { "右" };
+    let (_comp_id, comp_name, body) = create_component_named(
+        &format!("HEAD_EHS_DN{di:.0}"),
+        &format!("{side_cn}半球形封头_DN{di:.0}"),
+    )?;
     let sk = format!("Sk_Head_{_comp_id}");
 
     cmd("sketch.create", json!({ "plane": "XY", "name": sk }))?;
     // 端面环 → 外直边 → 外半球弧 → 球顶 → 内半球弧 → 内直边 → 闭合
-    cmd(
-        "sketch.line",
-        json!({ "points": [[px(0.0), a], [px(0.0), ao], [px(h2), ao]] }),
-    )?;
+    if h2 > 1e-6 {
+        cmd(
+            "sketch.line",
+            json!({ "points": [[px(0.0), a], [px(0.0), ao], [px(h2), ao]] }),
+        )?;
+    } else {
+        cmd(
+            "sketch.line",
+            json!({ "points": [[px(0.0), a], [px(0.0), ao]] }),
+        )?;
+    }
     cmd(
         "sketch.spline.control_point",
         json!({ "points": [
@@ -356,10 +371,12 @@ pub fn insert_spherical_head(raw: &Value) -> Result<Value, PluginError> {
             [px(h2), a]
         ]}),
     )?;
-    cmd(
-        "sketch.line",
-        json!({ "points": [[px(h2), a], [px(0.0), a]] }),
-    )?;
+    if h2 > 1e-6 {
+        cmd(
+            "sketch.line",
+            json!({ "points": [[px(h2), a], [px(0.0), a]] }),
+        )?;
+    }
     cmd(
         "solid.revolve",
         json!({ "axis": "X", "angle": "360 deg", "profiles": "all", "body_name": body }),

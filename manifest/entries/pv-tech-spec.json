@@ -178,6 +178,11 @@
         "title": "焊后热处理 (PWHT)",
         "default": false
       },
+      "stress_corrosion": {
+        "type": "boolean",
+        "title": "存在应力腐蚀环境",
+        "default": false
+      },
       "test_medium": {
         "type": "string",
         "title": "耐压试验介质",

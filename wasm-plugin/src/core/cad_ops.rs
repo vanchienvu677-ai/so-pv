@@ -49,7 +49,190 @@ pub(crate) fn try_with_rollback<T>(
     Ok(result)
 }
 
-pub(crate) fn create_component(tag: &str) -> Result<(u64, String, String), PluginError> {
+/// 将内部英文实体前缀映射为与 BOM 明细表口径一致的中文展示名；
+/// 未知测试前缀（如单元测试 `"FIRST"`）返回 `None` 以保留原样。
+pub(crate) fn chinese_component_tag(tag: &str) -> Option<String> {
+    if let Some(rest) = tag.strip_prefix("SHELL_") {
+        return Some(format!("筒节_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("HEAD_EHA_") {
+        return Some(format!("椭圆封头_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("HEAD_EHS_") {
+        return Some(format!("半球形封头_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("HEAD_THA_") {
+        return Some(format!("碟形封头_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("HEAD_FLAT_") {
+        return Some(format!("平盖封头_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("CONE_") {
+        return Some(format!("锥段_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("SADDLE_") {
+        return Some(format!("鞍式支座_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("NOZZLE_") {
+        return Some(format!("接管_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("MANHOLE_") {
+        return Some(format!("人孔_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("REPAD_") {
+        return Some(format!("补强圈_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("STIFF_") {
+        return Some(format!("外压加强圈_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("VFLANGE_") {
+        return Some(format!("容器设备法兰_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("TUBE_BUNDLE_") {
+        return Some(format!("换热器管束_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("COIL_internal_") {
+        return Some(format!("内加热盘管_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("COIL_external_") {
+        return Some(format!("外加热盘管_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("COIL_") {
+        return Some(format!("加热盘管_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("LINING_") {
+        return Some(format!("防腐衬里_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("DEMISTER_") {
+        return Some(format!("丝网除沫器_{rest}"));
+    }
+    if tag == "IMPINGEMENT_PLATE" {
+        return Some("防冲板".to_string());
+    }
+    if tag == "VORTEX_BREAKER" {
+        return Some("防涡板".to_string());
+    }
+    if let Some(rest) = tag.strip_prefix("PACKING_GRID_") {
+        return Some(format!("填料格栅_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("INSUL_RING_") {
+        return Some(format!("保温支撑圈_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("TRAY_RING_") {
+        return Some(format!("塔板支承圈_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("LIQ_DIST_") {
+        return Some(format!("液体分布器_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("LIQ_COLL_") {
+        return Some(format!("液体收集器_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("LEG_") {
+        return Some(format!("腿式支座_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("BRACKET_") {
+        return Some(format!("支承式支座_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("RIGID_RING_") {
+        return Some(format!("刚性环支座_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("SKIRT_") {
+        return Some(format!("裙式支座_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("EAR_") {
+        return Some(format!("耳式支座_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("LUG_") {
+        return Some(format!("吊耳_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("TEE_") {
+        return Some(format!("对焊等径三通_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("REDUCER_") {
+        return Some(format!("对焊同心异径管_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("PIPE_CAP_") {
+        return Some(format!("钢制对焊管帽_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("SPEC_BLIND_") {
+        return Some(format!("8字盲板_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("STEEL_") {
+        return Some(format!("热轧型钢_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("SAFETY_VALVE_") {
+        return Some(format!("弹簧安全阀_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("BREATHER_VALVE_") {
+        return Some(format!("呼吸阀_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("BREATHER_") {
+        return Some(format!("呼吸阀_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("FLAME_ARRESTOR_") {
+        return Some(format!("阻火器_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("ARRESTOR_") {
+        return Some(format!("阻火器_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("FLAME_") {
+        return Some(format!("阻火器_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("RUPTURE_DISC_") {
+        return Some(format!("爆破片安全装置_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("ELBOW_90_") {
+        return Some(format!("90度对焊弯头_{rest}"));
+    }
+    if tag == "NAMEPLATE" {
+        return Some("铭牌及支架".to_string());
+    }
+    if let Some(rest) = tag.strip_prefix("SIGHT_GLASS_") {
+        return Some(format!("带颈视镜_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("LEVEL_GAUGE_") {
+        return Some(format!("液位计_{rest}"));
+    }
+    if tag == "EARTHING_LUG" {
+        return Some("接地耳".to_string());
+    }
+    if let Some(rest) = tag.strip_prefix("PLATFORM_") {
+        return Some(format!("操作平台_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("LADDER_") {
+        return Some(format!("钢直梯_{rest}"));
+    }
+    if let Some(rest) = tag.strip_prefix("AGITATOR_") {
+        return Some(format!("搅拌器总成_{rest}"));
+    }
+    None
+}
+
+/// 将底层 B-Rep 实体名前缀清洗为纯 ASCII（字母、数字与 `_`），兼顾 STEP 导出与跨软件兼容。
+fn sanitize_ascii_tag(tag: &str) -> String {
+    let mut out = String::with_capacity(tag.len());
+    for ch in tag.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            out.push(ch);
+        } else {
+            out.push('_');
+        }
+    }
+    while out.contains("__") {
+        out = out.replace("__", "_");
+    }
+    let trimmed = out.trim_matches('_');
+    if trimmed.is_empty() {
+        "PART".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn create_component_inner(
+    body_tag: &str,
+    name_prefix: String,
+) -> Result<(u64, String, String), PluginError> {
     let created = cmd("component.create", json!({ "parent": 0, "activate": true }))?;
     let id = created
         .get("component")
@@ -60,10 +243,28 @@ pub(crate) fn create_component(tag: &str) -> Result<(u64, String, String), Plugi
             resources.components.push(id);
         }
     });
-    let name = format!("{tag}_c{id}");
-    let body = format!("{tag}_Body_{id}");
-    cmd("component.rename", json!({ "component": id, "name": name }))?;
-    Ok((id, name, body))
+    let full_name = format!("{name_prefix}{id}");
+    let safe_tag = sanitize_ascii_tag(body_tag);
+    let body = format!("{safe_tag}_Body_{id}");
+    cmd("component.rename", json!({ "component": id, "name": full_name }))?;
+    Ok((id, full_name, body))
+}
+
+/// 创建组件：模型树展示名采用中文 `display_name_{id}`（对齐 BOM 口径且保证同型件与原地修改唯一），
+/// 底层 B-Rep 实体名保留纯 ASCII `{body_tag}_Body_{id}`，兼顾 STEP 导出与跨软件兼容。
+pub(crate) fn create_component_named(
+    body_tag: &str,
+    display_name: &str,
+) -> Result<(u64, String, String), PluginError> {
+    create_component_inner(body_tag, format!("{display_name}_"))
+}
+
+pub(crate) fn create_component(tag: &str) -> Result<(u64, String, String), PluginError> {
+    let prefix = match chinese_component_tag(tag) {
+        Some(cn) => format!("{cn}_"),
+        None => format!("{tag}_c"),
+    };
+    create_component_inner(tag, prefix)
 }
 
 pub(crate) fn rotate_vertical_bodies(bodies: &[&str]) -> Result<(), PluginError> {
@@ -1140,8 +1341,8 @@ pub(crate) fn add_radial_gusset_ring(
 #[cfg(test)]
 mod fastener_tests {
     use super::{
-        align_x_rotation, extract_feature_ref, hex_nut_dims_mm, metric_thread_pitch_mm,
-        nut_chamfer_envelope_xy, stud_meridian_profile_xy, washer_dims_mm,
+        align_x_rotation, chinese_component_tag, extract_feature_ref, hex_nut_dims_mm,
+        metric_thread_pitch_mm, nut_chamfer_envelope_xy, stud_meridian_profile_xy, washer_dims_mm,
     };
 
     #[test]
@@ -1222,5 +1423,16 @@ mod fastener_tests {
         assert_eq!(extract_feature_ref(&json!({ "feature": null, "name": "Extrude8" }), "fb"), "Extrude8");
         assert_eq!(extract_feature_ref(&json!({ "name": "" }), "fb"), "fb");
         assert_eq!(extract_feature_ref(&json!({}), "fb"), "fb");
+    }
+
+    #[test]
+    fn chinese_component_tag_maps_safety_and_preserves_unknown() {
+        assert_eq!(chinese_component_tag("ARRESTOR_DN100").as_deref(), Some("阻火器_DN100"));
+        assert_eq!(chinese_component_tag("FLAME_ARRESTOR_DN100").as_deref(), Some("阻火器_DN100"));
+        assert_eq!(chinese_component_tag("BREATHER_DN150").as_deref(), Some("呼吸阀_DN150"));
+        assert_eq!(chinese_component_tag("SHELL_DN1600").as_deref(), Some("筒节_DN1600"));
+        assert_eq!(chinese_component_tag("HEAD_FLAT_DN1600").as_deref(), Some("平盖封头_DN1600"));
+        assert_eq!(chinese_component_tag("HEAD_THA_DN1600").as_deref(), Some("碟形封头_DN1600"));
+        assert_eq!(chinese_component_tag("FIRST"), None);
     }
 }

@@ -237,20 +237,41 @@ pub fn attachment_mass_kg(att: &Attachment) -> f64 {
                 .get("pipe_thickness_mm")
                 .and_then(|v| v.as_f64())
                 .unwrap_or(0.0);
-            let len = att
+            let with_flange = att
+                .params
+                .get("with_flange")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            let flg_od = if with_flange {
+                att.params
+                    .get("flange_od_mm")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.0)
+            } else {
+                0.0
+            };
+            let flg_t = if with_flange {
+                att.params
+                    .get("flange_thickness_mm")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.0)
+            } else {
+                0.0
+            };
+            let inner = att
+                .params
+                .get("inner_protrusion_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let raw_len = att
                 .params
                 .get("h1_mm")
                 .and_then(|v| v.as_f64())
                 .unwrap_or_else(|| {
-                    // 旧模型 projection_mm 为“外伸总高”，扣法兰与盖厚得到筒节高度。
+                    // 旧模型 projection_mm 为“外伸总高”，有法兰时扣法兰与盖厚得到筒节高度。
                     let proj = att
                         .params
                         .get("projection_mm")
-                        .and_then(|v| v.as_f64())
-                        .unwrap_or(0.0);
-                    let ft = att
-                        .params
-                        .get("flange_thickness_mm")
                         .and_then(|v| v.as_f64())
                         .unwrap_or(0.0);
                     let ct = att
@@ -259,34 +280,29 @@ pub fn attachment_mass_kg(att: &Attachment) -> f64 {
                         .and_then(|v| v.as_f64())
                         .unwrap_or(0.0);
                     if proj > 0.0 {
-                        (proj - ft - ct).max(60.0)
+                        (proj - flg_t - ct).max(60.0)
                     } else {
                         0.0
                     }
-                })
-                + att
-                    .params
-                    .get("inner_protrusion_mm")
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(0.0);
+                });
+            let len = if with_flange && flg_od > od && flg_t > 0.0 {
+                (raw_len - if att.params.get("h1_mm").is_some() { flg_t } else { 0.0 }).max(0.0)
+                    + inner
+            } else {
+                raw_len + inner
+            };
             let r_out = od * 0.5;
             let r_in = (r_out - wall).max(0.0);
             let metal_mm3 = PI * (r_out * r_out - r_in * r_in) * len;
-            let flg_od = att
-                .params
-                .get("flange_od_mm")
-                .and_then(|v| v.as_f64())
-                .unwrap_or(0.0);
-            let flg_t = att
-                .params
-                .get("flange_thickness_mm")
-                .and_then(|v| v.as_f64())
-                .unwrap_or(0.0);
-            let rf_od = att
-                .params
-                .get("rf_od_mm")
-                .and_then(|v| v.as_f64())
-                .unwrap_or(0.0);
+            let rf_od = if with_flange {
+                att.params
+                    .get("rf_od_mm")
+                    .or_else(|| att.params.get("flange_rf_od_mm"))
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.0)
+            } else {
+                0.0
+            };
             let rf_h = if rf_od > od + 4.0 { 2.0 } else { 0.0 };
             let flg_base_t = (flg_t - rf_h).max(0.0);
             let flg_mm3 = if flg_od > od && flg_base_t > 0.0 {
@@ -300,16 +316,22 @@ pub fn attachment_mass_kg(att: &Attachment) -> f64 {
             } else {
                 0.0
             };
-            let hub_od = att
-                .params
-                .get("hub_od_mm")
-                .and_then(|v| v.as_f64())
-                .unwrap_or(0.0);
-            let hub_len = att
-                .params
-                .get("hub_len_mm")
-                .and_then(|v| v.as_f64())
-                .unwrap_or(0.0);
+            let hub_od = if with_flange {
+                att.params
+                    .get("hub_od_mm")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.0)
+            } else {
+                0.0
+            };
+            let hub_len = if with_flange {
+                att.params
+                    .get("hub_len_mm")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.0)
+            } else {
+                0.0
+            };
             let hub_mm3 = if hub_od > od + 0.5 && hub_len > 0.0 {
                 let r1 = od * 0.5;
                 let r2 = hub_od * 0.5;
@@ -729,6 +751,75 @@ pub fn attachment_mass_kg(att: &Attachment) -> f64 {
                 .unwrap_or(5.0);
             (PI * (d * 0.5).powi(2) + PI * d * h) * t_p * 1e-9 * rho
         }
+        "demister" => {
+            if let Some(w) = att.params.get("mass_kg").and_then(|v| v.as_f64()) {
+                return w;
+            }
+            let d = att
+                .params
+                .get("diameter_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let h = att
+                .params
+                .get("height_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(150.0);
+            PI * (d * 0.5).powi(2) * h * 1e-9 * (rho * 0.12)
+        }
+        "impingement_plate" => {
+            if let Some(w) = att.params.get("mass_kg").and_then(|v| v.as_f64()) {
+                return w;
+            }
+            let d = att
+                .params
+                .get("diameter_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let t = att
+                .params
+                .get("thickness_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(6.0);
+            PI * (d * 0.5).powi(2) * t * 1e-9 * rho
+        }
+        "vortex_breaker" => {
+            if let Some(w) = att.params.get("mass_kg").and_then(|v| v.as_f64()) {
+                return w;
+            }
+            let span = att
+                .params
+                .get("diameter_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let h = att
+                .params
+                .get("height_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(100.0);
+            let blades = att
+                .params
+                .get("blade_count")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(4.0);
+            blades * (span * 0.5) * h * 6.0 * 1e-9 * rho
+        }
+        "packing_support" => {
+            if let Some(w) = att.params.get("mass_kg").and_then(|v| v.as_f64()) {
+                return w;
+            }
+            let d = att
+                .params
+                .get("diameter_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let h = att
+                .params
+                .get("height_mm")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(40.0);
+            PI * (d * 0.5).powi(2) * h * 0.25 * 1e-9 * rho
+        }
         "safety_valve"
         | "rupture_disc"
         | "breather_valve"
@@ -847,5 +938,51 @@ mod tests {
         };
         let ax_kg = attachment_mass_kg(&ax);
         assert!(ax_kg > 5.0 && ax_kg < 25.0, "AX-5t 空心轴式吊耳净重应合理：{ax_kg}");
+
+        let no_flg = Attachment {
+            id: "n_no_flg".into(),
+            kind: "nozzle_manhole".into(),
+            parent_id: Some("shell_1".into()),
+            component: None,
+            params: json!({
+                "pipe_od_mm": 114.3,
+                "pipe_thickness_mm": 6.0,
+                "projection_mm": 200.0,
+                "flange_od_mm": 220.0,
+                "flange_thickness_mm": 20.0,
+                "with_flange": false,
+                "material": "Q345R"
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: Map::new(),
+        };
+        let with_flg = Attachment {
+            params: {
+                let mut m = no_flg.params.clone();
+                m.insert("with_flange".into(), json!(true));
+                m
+            },
+            ..no_flg.clone()
+        };
+        assert!(attachment_mass_kg(&no_flg) < attachment_mass_kg(&with_flg));
+
+        for (kind, extra_json) in [
+            ("demister", json!({ "diameter_mm": 1600.0, "height_mm": 150.0 })),
+            ("impingement_plate", json!({ "diameter_mm": 300.0, "thickness_mm": 6.0 })),
+            ("vortex_breaker", json!({ "diameter_mm": 200.0, "height_mm": 100.0, "blade_count": 4 })),
+            ("packing_support", json!({ "diameter_mm": 1600.0, "height_mm": 40.0 })),
+        ] {
+            let att = Attachment {
+                id: format!("i_{kind}"),
+                kind: kind.into(),
+                parent_id: Some("shell_1".into()),
+                component: None,
+                params: extra_json.as_object().cloned().unwrap(),
+                extra: Map::new(),
+            };
+            assert!(attachment_mass_kg(&att) > 0.0, "{kind} 净重应大于 0");
+        }
     }
 }

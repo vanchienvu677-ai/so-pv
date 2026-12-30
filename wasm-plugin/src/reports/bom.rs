@@ -316,7 +316,7 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                                 .and_then(|v| v.as_f64())
                                 .unwrap_or(0.0);
                             if proj > 0.0 {
-                                (proj - flg_t - cover_t).max(60.0)
+                                proj
                             } else {
                                 catalog::manhole_std_neck(std_no, dn, rating)
                                     .map(|(_, h1, _)| h1)
@@ -341,8 +341,13 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                         .unwrap_or(md.bolt_len_mm);
                     let r_o = od * 0.5;
                     let r_i = (r_o - wall).max(0.0);
-
-                    let neck_kg = round2(PI * (r_o * r_o - r_i * r_i) * h1 * 1e-9 * rho);
+                    // 扣除与法兰内孔~管外径重叠段高度 flg_t，避免管颈与法兰重复计重
+                    let neck_net_len = if flg_od > 0.0 && flg_t > 0.0 {
+                        (h1 - flg_t).max(0.0)
+                    } else {
+                        h1
+                    };
+                    let neck_kg = round2(PI * (r_o * r_o - r_i * r_i) * neck_net_len * 1e-9 * rho);
                     rows.push(BomRow {
                         item_no: next_no,
                         id: att.id.clone(),
@@ -358,6 +363,15 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                     });
                     next_no += 1;
 
+                    let mh_facing = att
+                        .params
+                        .get("facing")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or_else(|| {
+                            crate::standards::manhole::default_manhole_facing(std_no, rating)
+                        });
+
                     if flg_od > 0.0 && flg_t > 0.0 {
                         let flg_kg = round2(
                             PI * ((flg_od * 0.5).powi(2) - r_i * r_i).max(0.0) * flg_t * 1e-9 * rho,
@@ -368,7 +382,7 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                             category: part_cn.into(),
                             name: format!("{part_cn} {tag} 法兰"),
                             spec: format!(
-                                "{flange_type} DN{dn:.0}-{rating} D{flg_od:.0} b{flg_t:.0} RF"
+                                "{flange_type} DN{dn:.0}-{rating} D{flg_od:.0} b{flg_t:.0} {mh_facing}"
                             ),
                             standard: std_no.into(),
                             material: mat.clone(),
@@ -399,17 +413,30 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                     }
 
                     if include_fasteners {
+                        let pn_gsk = catalog::pn_gasket_dims(rating, dn);
+                        let gsk_id = pn_gsk.map(|g| g.d1_mm).unwrap_or(dn.max(10.0));
+                        let gsk_od = pn_gsk
+                            .map(|g| g.d4_mm)
+                            .unwrap_or_else(|| (md.bolt_circle_mm - md.bolt_hole_mm - 4.0).max(gsk_id + 30.0));
+                        let gsk_t = pn_gsk.map(|g| g.wind_thk_mm).unwrap_or(3.0);
+                        let mh_gsk_kg = round2(
+                            (PI * ((gsk_od * 0.5).powi(2) - (gsk_id * 0.5).powi(2)).max(0.0)
+                                * gsk_t
+                                * 1e-9
+                                * 2200.0)
+                                .max(0.05),
+                        );
                         rows.push(BomRow {
                             item_no: next_no,
                             id: format!("{}_gasket", att.id),
                             category: "垫片".into(),
                             name: format!("{part_cn} {tag} 垫片"),
-                            spec: format!("DN{dn:.0}-{rating} RF"),
+                            spec: format!("DN{dn:.0}-{rating} {mh_facing}"),
                             standard: format!("{std_no} 配套"),
                             material: "非石棉纤维橡胶 / 304+柔性石墨".into(),
                             qty: 1,
-                            unit_mass_kg: 0.25,
-                            total_mass_kg: 0.25,
+                            unit_mass_kg: mh_gsk_kg,
+                            total_mass_kg: mh_gsk_kg,
                             blank_note: String::new(),
                         });
                         next_no += 1;
@@ -472,19 +499,54 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                         .get("pipe_thickness_mm")
                         .and_then(|v| v.as_f64())
                         .unwrap_or(6.0);
-                    let len = att
+                    let with_flange = att
+                        .params
+                        .get("with_flange")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(true);
+                    let with_blind = att
+                        .params
+                        .get("with_blind")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    let flg_od = att
+                        .params
+                        .get("flange_od_mm")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.0);
+                    let flg_t = att
+                        .params
+                        .get("flange_thickness_mm")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.0);
+                    let proj = att
                         .params
                         .get("projection_mm")
                         .and_then(|v| v.as_f64())
-                        .unwrap_or(200.0)
-                        + att
-                            .params
-                            .get("inner_protrusion_mm")
-                            .and_then(|v| v.as_f64())
-                            .unwrap_or(0.0);
+                        .unwrap_or(200.0);
+                    let inner = att
+                        .params
+                        .get("inner_protrusion_mm")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.0);
+                    let proj_from = att
+                        .params
+                        .get("projection_from")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("flange_face");
+                    let len = proj + inner;
+                    let pipe_net_len = if with_flange
+                        && flg_od > od
+                        && flg_t > 0.0
+                        && proj_from == "flange_face"
+                    {
+                        (proj - flg_t).max(0.0) + inner
+                    } else {
+                        len
+                    };
                     let r_o = od * 0.5;
                     let r_i = (r_o - wall).max(0.0);
-                    let pipe_kg = round2(PI * (r_o * r_o - r_i * r_i) * len * 1e-9 * rho);
+                    let pipe_kg = round2(PI * (r_o * r_o - r_i * r_i) * pipe_net_len * 1e-9 * rho);
                     let is_forged = att
                         .params
                         .get("forged_neck")
@@ -518,16 +580,6 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                     });
                     next_no += 1;
 
-                    let flg_od = att
-                        .params
-                        .get("flange_od_mm")
-                        .and_then(|v| v.as_f64())
-                        .unwrap_or(0.0);
-                    let flg_t = att
-                        .params
-                        .get("flange_thickness_mm")
-                        .and_then(|v| v.as_f64())
-                        .unwrap_or(0.0);
                     let flg_std = att
                         .params
                         .get("flange_standard")
@@ -549,15 +601,23 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                         .and_then(|v| v.as_str())
                         .unwrap_or("RF");
 
-                    if flg_od > od && flg_t > 0.0 {
-                        let flg_kg = round2(
-                            PI * ((flg_od * 0.5).powi(2) - r_i * r_i).max(0.0) * flg_t * 1e-9 * rho,
-                        );
+                    if with_flange && flg_od > od && flg_t > 0.0 {
+                        let is_bl_type = flg_type.eq_ignore_ascii_case("BL");
+                        let flg_area = if is_bl_type {
+                            (flg_od * 0.5).powi(2)
+                        } else {
+                            ((flg_od * 0.5).powi(2) - r_i * r_i).max(0.0)
+                        };
+                        let flg_kg = round2(PI * flg_area * flg_t * 1e-9 * rho);
                         rows.push(BomRow {
                             item_no: next_no,
                             id: format!("{}_flange", att.id),
-                            category: "法兰".into(),
-                            name: format!("{tag} 法兰"),
+                            category: if is_bl_type { "盲板法兰" } else { "法兰" }.into(),
+                            name: if is_bl_type {
+                                format!("{tag} 盲板法兰")
+                            } else {
+                                format!("{tag} 法兰")
+                            },
                             spec: format!("{flg_type} DN{dn:.0}-{rating} {facing}"),
                             standard: flg_std.into(),
                             material: mat.clone(),
@@ -567,6 +627,31 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                             blank_note: String::new(),
                         });
                         next_no += 1;
+
+                        if with_blind && !is_bl_type {
+                            let bl = catalog::flange_dims_by_type(flg_std, "BL", rating, dn, od);
+                            let bl_od = if bl.od_mm > 0.0 { bl.od_mm } else { flg_od };
+                            let bl_t = if bl.thickness_mm > 0.0 {
+                                bl.thickness_mm
+                            } else {
+                                flg_t
+                            };
+                            let bl_kg = round2(PI * (bl_od * 0.5).powi(2) * bl_t * 1e-9 * rho);
+                            rows.push(BomRow {
+                                item_no: next_no,
+                                id: format!("{}_blind", att.id),
+                                category: "盲板法兰".into(),
+                                name: format!("{tag} 配对盲板"),
+                                spec: format!("BL DN{dn:.0}-{rating} {facing}"),
+                                standard: flg_std.into(),
+                                material: mat.clone(),
+                                qty: 1,
+                                unit_mass_kg: bl_kg,
+                                total_mass_kg: bl_kg,
+                                blank_note: String::new(),
+                            });
+                            next_no += 1;
+                        }
 
                         if include_fasteners {
                             let fdims = catalog::flange_dims(flg_std, rating, dn, od);
@@ -594,13 +679,28 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                             };
                             let is_lined = catalog::lining_spec(&mat).is_some();
                             let pn_num = catalog::parse_rating_num(rating);
+                            let pn_gsk = catalog::pn_gasket_dims(rating, dn);
+                            let est_gsk_kg = {
+                                let g_id = pn_gsk.map(|g| g.d1_mm).unwrap_or(od.max(10.0));
+                                let g_od = pn_gsk
+                                    .map(|g| g.d4_mm)
+                                    .unwrap_or_else(|| (fdims.bolt_circle_mm - fdims.bolt_hole_mm - 4.0).max(g_id + 20.0));
+                                let g_t = pn_gsk.map(|g| g.wind_thk_mm).unwrap_or(4.5);
+                                round2(
+                                    (PI * ((g_od * 0.5).powi(2) - (g_id * 0.5).powi(2)).max(0.0)
+                                        * g_t
+                                        * 1e-9
+                                        * 2600.0)
+                                        .max(0.04),
+                                )
+                            };
                             let (g_name, g_spec, g_std, g_mat, g_kg) = if is_lined {
                                 (
                                     format!("{tag} PTFE 包覆垫"),
                                     format!("DN{dn:.0}-{rating} 衬里翻边专用"),
                                     "HG/T 4088-2024".to_string(),
                                     "PTFE包覆非金属".to_string(),
-                                    0.18,
+                                    est_gsk_kg,
                                 )
                             } else if facing.eq_ignore_ascii_case("RJ") {
                                 if let Some(rtj) = catalog::hgt20612_rtj_gasket(dn, pn_num) {
@@ -620,7 +720,7 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                                         format!("DN{dn:.0}-{rating} RJ"),
                                         "HG/T 20612-2009".to_string(),
                                         "304 / 软铁".to_string(),
-                                        0.6,
+                                        round2((est_gsk_kg * 3.0).max(0.2)),
                                     )
                                 }
                             } else if !is_class && pn_num >= 100 {
@@ -643,7 +743,7 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                                         format!("DN{dn:.0}-{rating} {facing}"),
                                         "HG/T 20611-2009".to_string(),
                                         "304+柔性石墨".to_string(),
-                                        0.35,
+                                        round2((est_gsk_kg * 1.8).max(0.15)),
                                     )
                                 }
                             } else {
@@ -652,7 +752,7 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                                     format!("DN{dn:.0}-{rating} {facing}"),
                                     gasket_std.to_string(),
                                     "304+柔性石墨".to_string(),
-                                    0.2,
+                                    est_gsk_kg,
                                 )
                             };
                             let bolt_note = if is_lined {
@@ -678,21 +778,36 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                             });
                             next_no += 1;
 
-                            let bolt_qty = fdims.bolt_count.max(4);
-                            rows.push(BomRow {
-                                item_no: next_no,
-                                id: format!("{}_bolts", att.id),
-                                category: "紧固件".into(),
-                                name: format!("{tag} 紧固件"),
-                                spec: bolt_spec,
-                                standard: bolt_std.into(),
-                                material: bolt_mat.into(),
-                                qty: bolt_qty,
-                                unit_mass_kg: 0.35,
-                                total_mass_kg: round2(0.35 * bolt_qty as f64),
-                                blank_note: String::new(),
-                            });
-                            next_no += 1;
+                            let bolt_qty = fdims.bolt_count;
+                            if bolt_qty > 0 {
+                                let bolt_d = (fdims.bolt_hole_mm - 2.0).max(12.0);
+                                let bolt_l = (2.0 * flg_t
+                                    + if is_lined {
+                                        catalog::lining_flange_bolt_extra_mm(dn)
+                                    } else {
+                                        0.0
+                                    }
+                                    + 2.0 * bolt_d
+                                    + 12.0)
+                                    .max(60.0);
+                                let stud_kg =
+                                    PI * (bolt_d * 0.5e-3).powi(2) * (bolt_l * 1e-3) * 7850.0;
+                                let per_set_kg = round2(stud_kg + 2.0 * hex_nut_mass_kg(bolt_d));
+                                rows.push(BomRow {
+                                    item_no: next_no,
+                                    id: format!("{}_bolts", att.id),
+                                    category: "紧固件".into(),
+                                    name: format!("{tag} 紧固件"),
+                                    spec: bolt_spec,
+                                    standard: bolt_std.into(),
+                                    material: bolt_mat.into(),
+                                    qty: bolt_qty,
+                                    unit_mass_kg: per_set_kg,
+                                    total_mass_kg: round2(per_set_kg * bolt_qty as f64),
+                                    blank_note: String::new(),
+                                });
+                                next_no += 1;
+                            }
                         }
                     }
                 }
@@ -858,8 +973,10 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                             })
                             .or_else(|| catalog::nbt47027_stud(pn_mpa, dn));
                         if let Some(st) = stud_opt {
-                            let u_kg =
-                                round2(st.bolt_dia_mm * st.bolt_dia_mm * st.length_mm * 6.2e-6);
+                            let u_kg = round2(
+                                st.bolt_dia_mm * st.bolt_dia_mm * st.length_mm * 6.2e-6
+                                    + 2.0 * hex_nut_mass_kg(st.bolt_dia_mm),
+                            );
                             rows.push(BomRow {
                                 item_no: next_no,
                                 id: format!("{}_studs", att.id),
@@ -1361,13 +1478,19 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                         .get("turns")
                         .and_then(|v| v.as_f64())
                         .unwrap_or(0.0);
+                    let wall_t = att
+                        .params
+                        .get("pipe_thickness_mm")
+                        .or_else(|| att.params.get("wall_thickness_mm"))
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(3.5);
                     let kg = round2(mass::attachment_mass_kg(att));
                     rows.push(BomRow {
                         item_no: next_no,
                         id: att.id.clone(),
                         category: "传热件".into(),
                         name: "加热盘管".into(),
-                        spec: format!("Ø{od:.0}×3.5 盘径Ø{d_c:.0}×{turns:.0}圈"),
+                        spec: format!("Ø{od:.0}×{wall_t:.1} 盘径Ø{d_c:.0}×{turns:.0}圈"),
                         standard: "HG/T 20582-2020 / GB/T 13296-2023 / GB/T 9948-2025".into(),
                         material: mat,
                         qty: 1,
