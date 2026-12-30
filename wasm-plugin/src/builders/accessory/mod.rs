@@ -73,6 +73,15 @@ pub(super) struct AccessoryInput {
     pub ladder_length_mm: Option<f64>,
     #[serde(default)]
     pub with_cage: Option<bool>,
+    /// 扇形平台敞开出入口端（none / start / end / both，GB 4053.3-2025）
+    #[serde(default)]
+    pub open_end: Option<String>,
+    /// 敞开出入口端沿切向延伸至直梯边的过渡舌板长度（mm）
+    #[serde(default)]
+    pub entry_bridge_mm: Option<f64>,
+    /// 钢直梯出口朝向（front / left / right，GB 4053.1-2025；left/right 会在梯顶护笼对应侧留贯通门洞）
+    #[serde(default)]
+    pub exit_side: Option<String>,
     #[serde(default)]
     pub material: Option<String>,
     #[serde(default)]
@@ -190,9 +199,15 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             (0.0, x_surf, r_out, [sign, 0.0, 0.0], [x_surf, 0.0, 0.0])
         }
     } else {
-        // SP 侧壁吊耳默认靠近上封头切线，使吊耳孔探出进入封头收口区留足卸扣穿装净空
+        // SP 侧壁吊耳默认按 HG/T 21574-2018 表 9.0.2 使弧形垫板顶缘严格平齐上封头切线
         let default_pos = if atype == "lifting_lug" && lug_style_early == "SP" {
-            (parent.slot.length_mm - 120.0).max(0.0)
+            let load_t = input.load_ton.unwrap_or(5.0);
+            let dims = crate::catalog::lifting_lug_dims_for_series(
+                "SP",
+                load_t,
+                input.lug_series,
+            );
+            (parent.slot.length_mm - dims.pad_width_mm * 0.5).max(0.0)
         } else {
             parent.slot.length_mm * 0.5
         };

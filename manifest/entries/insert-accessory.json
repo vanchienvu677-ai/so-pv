@@ -308,6 +308,35 @@
           "eq": "ladder"
         }
       },
+      "open_end": {
+        "type": "string",
+        "title": "平台敞开出入口端",
+        "enum": ["none", "start", "end", "both"],
+        "default": "none",
+        "x-solidcraft-visible-when": {
+          "field": "accessory_type",
+          "eq": "platform"
+        }
+      },
+      "entry_bridge_mm": {
+        "type": "number",
+        "title": "出入口过渡舌板长度 (mm)",
+        "default": 0,
+        "x-solidcraft-visible-when": {
+          "field": "accessory_type",
+          "eq": "platform"
+        }
+      },
+      "exit_side": {
+        "type": "string",
+        "title": "直梯出口门洞侧",
+        "enum": ["front", "left", "right"],
+        "default": "front",
+        "x-solidcraft-visible-when": {
+          "field": "accessory_type",
+          "eq": "ladder"
+        }
+      },
       "angle_deg": {
         "type": "number",
         "title": "方位角 (°)",

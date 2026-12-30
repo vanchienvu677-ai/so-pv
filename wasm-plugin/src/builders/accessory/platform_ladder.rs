@@ -10,6 +10,136 @@ use crate::core::pipeline::radial_dir;
 use crate::store::cmd;
 use serde_json::{json, Map, Value};
 
+/// 在 `YZ` 平面用内外双解析真圆弧 + 两条径向边拉伸出光滑圆弧扇形板/环（彻底消除多段直折线棱角）。
+/// 与 `radial_dir(angle_deg) = [0, cos(a), -sin(a)]` 严格对齐。
+#[allow(clippy::too_many_arguments)]
+fn extrude_annular_sector(
+    sk_name: &str,
+    r_in: f64,
+    r_out: f64,
+    a_start_deg: f64,
+    arc_deg: f64,
+    x_start: f64,
+    height: f64,
+    body_name: &str,
+) -> Result<(), PluginError> {
+    let pt = |r: f64, a_deg: f64| {
+        let a = a_deg.to_radians();
+        [r * a.cos(), -r * a.sin()]
+    };
+    let a0 = a_start_deg;
+    let a1 = a_start_deg + arc_deg;
+    let i0 = pt(r_in, a0);
+    let o0 = pt(r_out, a0);
+    let o1 = pt(r_out, a1);
+    let i1 = pt(r_in, a1);
+    cmd("sketch.create", json!({ "plane": "YZ", "name": sk_name }))?;
+    cmd("sketch.line", json!({ "points": [i0, o0] }))?;
+    // 当包角 > 180° 时拆成两段圆弧避免 center_point 走劣弧
+    if arc_deg > 179.5 {
+        let am = a0 + arc_deg * 0.5;
+        let om = pt(r_out, am);
+        let im = pt(r_in, am);
+        cmd(
+            "sketch.arc.center_point",
+            json!({ "center": [0.0, 0.0], "start": o0, "end": om, "clockwise": true }),
+        )?;
+        cmd(
+            "sketch.arc.center_point",
+            json!({ "center": [0.0, 0.0], "start": om, "end": o1, "clockwise": true }),
+        )?;
+        cmd("sketch.line", json!({ "points": [o1, i1] }))?;
+        cmd(
+            "sketch.arc.center_point",
+            json!({ "center": [0.0, 0.0], "start": i1, "end": im, "clockwise": false }),
+        )?;
+        cmd(
+            "sketch.arc.center_point",
+            json!({ "center": [0.0, 0.0], "start": im, "end": i0, "clockwise": false }),
+        )?;
+    } else {
+        cmd(
+            "sketch.arc.center_point",
+            json!({ "center": [0.0, 0.0], "start": o0, "end": o1, "clockwise": true }),
+        )?;
+        cmd("sketch.line", json!({ "points": [o1, i1] }))?;
+        cmd(
+            "sketch.arc.center_point",
+            json!({ "center": [0.0, 0.0], "start": i1, "end": i0, "clockwise": false }),
+        )?;
+    }
+    let mut ex = json!({
+        "sketch": sk_name,
+        "distance": height,
+        "direction": "positive",
+        "operation": "new",
+        "body_name": body_name,
+    });
+    if x_start.abs() > 1e-9 {
+        ex["start_offset"] = json!(x_start);
+    }
+    cmd("solid.extrude", ex)?;
+    Ok(())
+}
+
+/// 绕筒体轴线 `[1, 0, 0]` 回转圆形截面，生成 100% 连续光滑的圆弧扶手/横杆圆管。
+#[allow(clippy::too_many_arguments)]
+fn revolve_arc_rail(
+    sk_name: &str,
+    x_center: f64,
+    radius_mm: f64,
+    tube_r_mm: f64,
+    a_start_deg: f64,
+    arc_deg: f64,
+    body_name: &str,
+) -> Result<(), PluginError> {
+    let dr0 = radial_dir(a_start_deg);
+    // 截面画在过 a_start 的子午平面 (x_dir = +X, y_dir = dr0)；
+    // SolidCraft 的 solid.revolve 会忽略自定义 axis.dir 的负号，故固定绕世界 X 轴并取负角 -arc_deg，
+    // 严格与 radial_dir(a) 增大方向 (+Y -> -Z) 一致。
+    cmd(
+        "sketch.create",
+        json!({
+            "plane": {
+                "origin": [x_center, 0.0, 0.0],
+                "x_dir": [1.0, 0.0, 0.0],
+                "y_dir": dr0,
+            },
+            "name": sk_name,
+        }),
+    )?;
+    cmd(
+        "sketch.arc.center_point",
+        json!({
+            "center": [0.0, radius_mm],
+            "start": [-tube_r_mm, radius_mm],
+            "end": [tube_r_mm, radius_mm],
+            "clockwise": true,
+        }),
+    )?;
+    cmd(
+        "sketch.arc.center_point",
+        json!({
+            "center": [0.0, radius_mm],
+            "start": [tube_r_mm, radius_mm],
+            "end": [-tube_r_mm, radius_mm],
+            "clockwise": true,
+        }),
+    )?;
+    cmd(
+        "solid.revolve",
+        json!({
+            "sketch": sk_name,
+            "axis": { "type": "world", "axis": "X" },
+            "angle": format!("-{arc_deg:.6} deg"),
+            "profiles": "all",
+            "operation": "new",
+            "body_name": body_name,
+        }),
+    )?;
+    Ok(())
+}
+
 pub(super) fn build_platform(
     ctx: &AccessoryCtx<'_>,
     params: &mut Map<String, Value>,
@@ -54,16 +184,12 @@ pub(super) fn build_platform(
         create_component(&format!("PLATFORM_W{width:.0}_{arc_deg:.0}D"))?;
 
     let a_start = input.angle_deg - arc_deg * 0.5;
-    let yz_at = |ang: f64, r: f64| {
-        let dr = radial_dir(ang);
-        [dr[1] * r, dr[2] * r]
-    };
     let pt3_at = |x: f64, ang: f64, r: f64| {
         let dr = radial_dir(ang);
         [x, dr[1] * r, dr[2] * r]
     };
 
-    // 1. 平台花纹钢板/格栅踏板
+    // 1. 平台走道板（非整圈采用内外双真圆弧拉伸，彻底消除 15° 折线多边形棱角）
     if full_ring {
         cmd(
             "solid.cylinder",
@@ -88,30 +214,16 @@ pub(super) fn build_platform(
             }),
         )?;
     } else {
-        let segs = ((arc_deg / 15.0).ceil() as usize).clamp(4, 24);
-        let mut pts = Vec::with_capacity((segs + 1) * 2);
-        for i in 0..=segs {
-            let ang = a_start + arc_deg * (i as f64) / (segs as f64);
-            pts.push(yz_at(ang, r_ext));
-        }
-        for i in (0..=segs).rev() {
-            let ang = a_start + arc_deg * (i as f64) / (segs as f64);
-            pts.push(yz_at(ang, r_in));
-        }
-        let sk = format!("草图_平台走道板_{comp_id}");
-        cmd("sketch.create", json!({ "plane": "YZ", "name": sk }))?;
-        cmd("sketch.line", json!({ "points": pts, "closed": true }))?;
-        let mut ex = json!({
-            "sketch": sk,
-            "distance": deck_t,
-            "direction": "positive",
-            "operation": "new",
-            "body_name": bname,
-        });
-        if x_abs.abs() > 1e-9 {
-            ex["start_offset"] = json!(x_abs);
-        }
-        cmd("solid.extrude", ex)?;
+        extrude_annular_sector(
+            &format!("草图_平台走道板_{comp_id}"),
+            r_in,
+            r_ext,
+            a_start,
+            arc_deg,
+            x_abs,
+            deck_t,
+            &bname,
+        )?;
     }
 
     let arc_len_out = r_ext * arc_rad;
@@ -164,59 +276,23 @@ pub(super) fn build_platform(
             }
         }
 
-        // 2. 顶部扶手（标高 <20 m 为 1050 mm，≥20 m 为 1200 mm）与中间横杆（rail_h/2）：1 段种子 + 环形阵列
-        let a0 = post_angles[0];
-        let a1 = if full_ring {
-            post_angles[1 % post_count]
-        } else {
-            post_angles[1]
-        };
+        // 2. 顶部扶手（标高 <20 m 为 1050 mm，≥20 m 为 1200 mm）与中间横杆（rail_h/2）：解析真圆弧连续弯管
+        let rail_arc = if full_ring { 360.0 } else { arc_deg };
         for &(h_off, rad, tag) in &[(rail_h, 16.0, "顶部扶手"), (rail_h * 0.5, 12.5, "中间横杆")] {
-            let p0 = pt3_at(x_abs + deck_t + h_off, a0, post_r);
-            let p1 = pt3_at(x_abs + deck_t + h_off, a1, post_r);
-            let dv = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
-            let seg_l = (dv[0] * dv[0] + dv[1] * dv[1] + dv[2] * dv[2]).sqrt();
-            if seg_l > 1.0 {
-                let rb = format!("{bname}_{tag}0");
-                cmd(
-                    "solid.cylinder",
-                    json!({
-                        "radius": rad,
-                        "height": seg_l,
-                        "base": p0,
-                        "axis": [dv[0] / seg_l, dv[1] / seg_l, dv[2] / seg_l],
-                        "operation": "new",
-                        "body_name": rb,
-                    }),
-                )?;
-                tools.push(rb.clone());
-                if n_spans > 1 {
-                    // 每段张角 = arc/n，n 份首尾相接：总跨角 arc*(n-1)/n
-                    let span = arc_deg * (n_spans as f64 - 1.0) / (n_spans as f64);
-                    let rep = cmd(
-                        "solid.pattern.circular",
-                        json!({
-                            "bodies": [rb],
-                            "axis": { "origin": [0.0, 0.0, 0.0], "dir": [1.0, 0.0, 0.0] },
-                            "count": n_spans,
-                            "angle": format!("{:.6} deg", span),
-                            "reversed": true,
-                            "body_name_template": format!("{bname}_{tag}{{i}}"),
-                            "body_name_start": 1,
-                        }),
-                    )?;
-                    if let Some(arr) = rep.get("created_bodies").and_then(|v| v.as_array()) {
-                        for v in arr {
-                            if let Some(n) = v.as_str() {
-                                tools.push(n.to_string());
-                            }
-                        }
-                    }
-                }
-            }
+            let rb = format!("{bname}_{tag}");
+            revolve_arc_rail(
+                &format!("草图_{tag}_{comp_id}"),
+                x_abs + deck_t + h_off,
+                post_r,
+                rad,
+                a_start,
+                rail_arc,
+                &rb,
+            )?;
+            tools.push(rb);
         }
 
-        // 3. 踢脚板（H=toeboard_h=100 mm，沿外缘）+ 非整圈两端封口护栏与端头踢脚板
+        // 3. 踢脚板（H=toeboard_h=100 mm，沿外缘）+ 非整圈两端护栏与踢脚板
         let kick_b = format!("{bname}_踢脚板");
         if full_ring {
             cmd(
@@ -242,39 +318,159 @@ pub(super) fn build_platform(
                 }),
             )?;
         } else {
-            let segs = ((arc_deg / 15.0).ceil() as usize).clamp(4, 24);
-            let mut kpts = Vec::with_capacity((segs + 1) * 2);
-            for i in 0..=segs {
-                let ang = a_start + arc_deg * (i as f64) / (segs as f64);
-                kpts.push(yz_at(ang, r_ext));
-            }
-            for i in (0..=segs).rev() {
-                let ang = a_start + arc_deg * (i as f64) / (segs as f64);
-                kpts.push(yz_at(ang, r_ext - 6.0));
-            }
-            let sk_k = format!("草图_平台踢脚板_{comp_id}");
-            cmd("sketch.create", json!({ "plane": "YZ", "name": sk_k }))?;
-            cmd("sketch.line", json!({ "points": kpts, "closed": true }))?;
-            let mut ex_k = json!({
-                "sketch": sk_k,
-                "distance": toeboard_h,
-                "direction": "positive",
-                "operation": "new",
-                "body_name": kick_b,
-            });
-            if (x_abs + deck_t - 1.0).abs() > 1e-9 {
-                ex_k["start_offset"] = json!(x_abs + deck_t - 1.0);
-            }
-            cmd("solid.extrude", ex_k)?;
+            extrude_annular_sector(
+                &format!("草图_平台踢脚板_{comp_id}"),
+                r_ext - 6.0,
+                r_ext,
+                a_start,
+                arc_deg,
+                x_abs + deck_t - 1.0,
+                toeboard_h,
+                &kick_b,
+            )?;
         }
         tools.push(kick_b);
 
-        // 非 360° 扇形平台两端封口护栏（内侧立柱 + 上下径向横杆 + 端头踢脚板）
+        // 非 360° 扇形平台两端护栏与踢脚板（支持 open_end 按 GB 4053.3-2025 留 ≥500 mm 敞开出入口 + 过渡舌板）
         if !full_ring {
+            let open_end = input
+                .open_end
+                .as_deref()
+                .unwrap_or("none")
+                .trim()
+                .to_ascii_lowercase();
+            let bridge_len = input.entry_bridge_mm.unwrap_or(0.0).clamp(0.0, 450.0);
             let r_end_in = r_in + 25.0;
             let end_rail_len = (post_r - r_end_in).max(50.0);
+            let r_open_out = (r_out + 560.0).min(r_ext - 120.0).max(r_in + 500.0);
             for (ei, &end_ang) in [a_start, a_start + arc_deg].iter().enumerate() {
                 let dr = radial_dir(end_ang);
+                let is_open = (ei == 0 && matches!(open_end.as_str(), "start" | "both"))
+                    || (ei == 1 && matches!(open_end.as_str(), "end" | "both"));
+                if is_open {
+                    // 出入口门柱（位于 r_open_out），门柱至外角立柱 post_r 段保留短护栏与短踢脚板，门洞 r_in..r_open_out 敞开通行
+                    let gate_post = format!("{bname}_门柱{ei}");
+                    cmd(
+                        "solid.cylinder",
+                        json!({
+                            "radius": sei_p.rail_tube_diameter_mm * 0.5,
+                            "height": rail_h,
+                            "base": pt3_at(x_abs + deck_t - 1.0, end_ang, r_open_out),
+                            "axis": [1.0, 0.0, 0.0],
+                            "operation": "new",
+                            "body_name": gate_post,
+                        }),
+                    )?;
+                    tools.push(gate_post);
+                    let short_len = (post_r - r_open_out).max(20.0);
+                    for &(h_off, rad, tag) in &[
+                        (rail_h, 16.0, "端头短扶手"),
+                        (rail_h * 0.5, 12.5, "端头短横杆"),
+                    ] {
+                        let er = format!("{bname}_{tag}{ei}");
+                        cmd(
+                            "solid.cylinder",
+                            json!({
+                                "radius": rad,
+                                "height": short_len,
+                                "base": pt3_at(x_abs + deck_t + h_off, end_ang, r_open_out),
+                                "axis": dr,
+                                "operation": "new",
+                                "body_name": er,
+                            }),
+                        )?;
+                        tools.push(er);
+                    }
+                    let ek = format!("{bname}_端头短踢脚板{ei}");
+                    let sk_ek = format!("草图_端头短踢脚板_{comp_id}_{ei}");
+                    cmd(
+                        "sketch.create",
+                        json!({
+                            "plane": {
+                                "origin": pt3_at(x_abs + deck_t - 1.0, end_ang, r_open_out),
+                                "x_dir": dr,
+                                "y_dir": [1.0, 0.0, 0.0],
+                            },
+                            "name": sk_ek,
+                        }),
+                    )?;
+                    let short_w = (r_ext - r_open_out).max(20.0);
+                    cmd(
+                        "sketch.line",
+                        json!({
+                            "points": [
+                                [0.0, 0.0],
+                                [short_w, 0.0],
+                                [short_w, toeboard_h],
+                                [0.0, toeboard_h],
+                            ],
+                            "closed": true,
+                        }),
+                    )?;
+                    cmd(
+                        "solid.extrude",
+                        json!({
+                            "sketch": sk_ek,
+                            "distance": 6.0,
+                            "start_offset": -3.0,
+                            "direction": "positive",
+                            "operation": "new",
+                            "body_name": ek,
+                        }),
+                    )?;
+                    tools.push(ek);
+
+                    // 沿切向朝直梯边梁延伸过渡舌板（与走道板顶面齐平，覆盖 r_in..r_open_out）
+                    if bridge_len >= 10.0 {
+                        let tang_end = [0.0, dr[2], -dr[1]];
+                        let neg_tang_end = [-tang_end[0], -tang_end[1], -tang_end[2]];
+                        let br_b = format!("{bname}_过渡踏板{ei}");
+                        let sk_br = format!("草图_过渡踏板_{comp_id}_{ei}");
+                        let x_ax = [1.0, 0.0, 0.0];
+                        // 右手系验证：neg_tang_end × X = +dr（严格从 r_in 朝塔外挤出至 r_open_out）；
+                        // 当 ei==1 时直梯在 +tang_end 侧，故取 s ∈ [-bridge_len, 4.0] 沿 -neg_tang_end = +tang_end 伸向直梯
+                        let (s0, s1) = if ei == 1 {
+                            (-bridge_len, 4.0)
+                        } else {
+                            (-4.0, bridge_len)
+                        };
+                        cmd(
+                            "sketch.create",
+                            json!({
+                                "plane": {
+                                    "origin": pt3_at(x_abs, end_ang, r_in),
+                                    "x_dir": neg_tang_end,
+                                    "y_dir": x_ax,
+                                },
+                                "name": sk_br,
+                            }),
+                        )?;
+                        cmd(
+                            "sketch.line",
+                            json!({
+                                "points": [
+                                    [s0, 0.0],
+                                    [s1, 0.0],
+                                    [s1, deck_t],
+                                    [s0, deck_t],
+                                ],
+                                "closed": true,
+                            }),
+                        )?;
+                        cmd(
+                            "solid.extrude",
+                            json!({
+                                "sketch": sk_br,
+                                "distance": (r_open_out - r_in).max(50.0),
+                                "direction": "positive",
+                                "operation": "new",
+                                "body_name": br_b,
+                            }),
+                        )?;
+                        tools.push(br_b);
+                    }
+                    continue;
+                }
                 // 内侧端头立柱
                 let ep = format!("{bname}_端头立柱{ei}");
                 cmd(
@@ -380,29 +576,15 @@ pub(super) fn build_platform(
                     }),
                 )?;
             } else {
-                let segs = ((arc_deg / 15.0).ceil() as usize).clamp(4, 24);
-                let mut rpts = Vec::with_capacity((segs + 1) * 2);
-                for i in 0..=segs {
-                    let ang = a_start + arc_deg * (i as f64) / (segs as f64);
-                    rpts.push(yz_at(ang, r_edge_out));
-                }
-                for i in (0..=segs).rev() {
-                    let ang = a_start + arc_deg * (i as f64) / (segs as f64);
-                    rpts.push(yz_at(ang, r_edge_in));
-                }
-                let sk_rim = format!("草图_{tag}_{comp_id}");
-                cmd("sketch.create", json!({ "plane": "YZ", "name": sk_rim }))?;
-                cmd("sketch.line", json!({ "points": rpts, "closed": true }))?;
-                cmd(
-                    "solid.extrude",
-                    json!({
-                        "sketch": sk_rim,
-                        "distance": 65.0,
-                        "start_offset": x_abs - 64.0,
-                        "direction": "positive",
-                        "operation": "new",
-                        "body_name": rim_b,
-                    }),
+                extrude_annular_sector(
+                    &format!("草图_{tag}_{comp_id}"),
+                    r_edge_in,
+                    r_edge_out,
+                    a_start,
+                    arc_deg,
+                    x_abs - 64.0,
+                    65.0,
+                    &rim_b,
                 )?;
             }
             tools.push(rim_b);
@@ -819,16 +1001,31 @@ pub(super) fn build_ladder(
         // 顶圈上沿严格平齐平台栏杆顶高（x_abs + len + top_handrail_h），立杆不超伸；
         // 全部水平圈均通过左右连接扁钢焊固到梯框/出口上延扶手上，平台进出侧完全敞开。
         if with_cage && len > sei_c.start_height_mm {
+            let exit_side = input
+                .exit_side
+                .as_deref()
+                .unwrap_or("front")
+                .trim()
+                .to_ascii_lowercase();
             let x_c0 = x_abs + sei_c.start_height_mm;
             let x_c1 = x_abs + len + top_handrail_h;
+            let x_plat = x_abs + len;
             let cage_h = (x_c1 - x_c0).max(600.0);
+            let cage_h_below_plat = (x_plat - x_c0).max(300.0);
             let r_cage = sei_c.depth_mm * 0.5;
             let r_center = r_lad;
             let hoop_angles: [f64; 7] = [-90.0, -60.0, -30.0, 0.0, 30.0, 60.0, 90.0];
 
-            // 4a) 7 根护笼立杆：严格止于顶圈上沿 x_c1（不戳出平台栏杆上方）
+            // 4a) 7 根护笼立杆：GB 4053.1-2025 侧进出时，朝平台侧的边缘竖筋截断在平台踏面标高 x_plat，留出贯通迈步门洞
             let mut cv_dxf = String::new();
+            let mut side_cut_deg: Option<f64> = None;
             for &deg in &hoop_angles {
+                if (exit_side == "left" && (deg + 90.0).abs() < 1e-3)
+                    || (exit_side == "right" && (deg - 90.0).abs() < 1e-3)
+                {
+                    side_cut_deg = Some(deg);
+                    continue;
+                }
                 let rad = deg.to_radians();
                 let p = pt_rt(0.0, r_center + r_cage * rad.cos(), r_cage * rad.sin());
                 cv_dxf.push_str(&dxf_circle(p[1], p[2], 10.0));
@@ -852,8 +1049,25 @@ pub(super) fn build_ladder(
                 }),
             )?;
             cv_bodies = collect_created_bodies(&rep_cv, &cv_b);
+            if let Some(deg) = side_cut_deg {
+                let rad = deg.to_radians();
+                let p = pt_rt(x_c0, r_center + r_cage * rad.cos(), r_cage * rad.sin());
+                let side_bar = format!("{bname}_护笼门侧竖筋");
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": 10.0,
+                        "height": cage_h_below_plat,
+                        "base": p,
+                        "axis": [1.0, 0.0, 0.0],
+                        "operation": "new",
+                        "body_name": side_bar,
+                    }),
+                )?;
+                cv_bodies.push(side_bar);
+            }
 
-            // 4b) 全部水平护笼圈（50×6 扁钢，间距 900 mm，首圈底平 x_c0、顶圈顶平 x_c1）：单张 XY 草图一次回转 190°
+            // 4b) 全部水平护笼圈（50×6 扁钢，间距 900 mm，首圈底平 x_c0、顶圈顶平 x_c1）
             let n_hoops = ((cage_h / sei_c.hoop_spacing_mm).ceil() as usize + 1).clamp(2, 24);
             let hoop_x0 = x_c0 + 25.0;
             let hoop_x1 = (x_c1 - 25.0).max(hoop_x0 + 10.0);
@@ -902,22 +1116,27 @@ pub(super) fn build_ladder(
                 }),
             )?;
 
-            // 4c) 护笼水平圈与梯框/出口扶手左右连接扁钢（48×6，上下内缩 1 mm 打破与水平环顶底面共面，切向收至 r_cage 避免相切）
+            // 4c) 护笼水平圈与梯框/出口扶手左右连接扁钢（平台出入口标高以上不在 exit_side 侧横跨门洞）
             let mut conn_dxf = String::new();
             for h in 0..n_hoops {
                 let xh = hoop_x0 + (hoop_x1 - hoop_x0) * (h as f64) / ((n_hoops - 1) as f64);
-                conn_dxf.push_str(&dxf_rect(
-                    xh - 24.0,
-                    -r_cage,
-                    xh + 24.0,
-                    -(half_w - 6.0),
-                ));
-                conn_dxf.push_str(&dxf_rect(
-                    xh - 24.0,
-                    half_w - 6.0,
-                    xh + 24.0,
-                    r_cage,
-                ));
+                let in_exit_gate = xh > x_plat + 20.0;
+                if !(in_exit_gate && exit_side == "left") {
+                    conn_dxf.push_str(&dxf_rect(
+                        xh - 24.0,
+                        -r_cage,
+                        xh + 24.0,
+                        -(half_w - 6.0),
+                    ));
+                }
+                if !(in_exit_gate && exit_side == "right") {
+                    conn_dxf.push_str(&dxf_rect(
+                        xh - 24.0,
+                        half_w - 6.0,
+                        xh + 24.0,
+                        r_cage,
+                    ));
+                }
             }
             let sk_cc = format!("草图_护笼连接_{cid}");
             let cc_b = format!("{bname}_护笼连接件");

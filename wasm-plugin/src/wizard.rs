@@ -361,6 +361,11 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
                 }
                 let plat_ax = (l * 0.72).round();
                 let sk_len = 2200.0_f64;
+                // 直梯避开 180° 平台（-90°..+90°）端头及 Ø700 护笼半径，并在 +90° 端头开敞口出入口 + 过渡舌板无缝对接（GB 4053.1/.3-2025）
+                let r_lad = plan.diameter_mm * 0.5 + plan.nominal_thickness_mm + 200.0;
+                let lad_ang = (90.0 + (350.0_f64 / r_lad).asin().to_degrees() + 2.0).round();
+                let bridge_mm =
+                    ((r_lad * (lad_ang - 90.0).to_radians().sin()) - 255.0).max(0.0);
                 let plat = accessory::insert(&json!({
                     "parent_id": shell_id,
                     "accessory_type": "platform",
@@ -369,14 +374,13 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
                     "axial_ref": "left_tl",
                     "platform_width_mm": 800.0,
                     "platform_arc_deg": 180.0,
+                    "open_end": "end",
+                    "entry_bridge_mm": bridge_mm.round(),
                 }))?;
                 push_body(&plat);
                 if let Some(id) = plat.get("id").and_then(|v| v.as_str()) {
                     created_ids.push(id.to_string());
                 }
-                // 直梯避开 180° 平台（-90°..+90°）端头及 Ø700 护笼半径（350 + 40 净距），并下探至裙座底面上方 100 mm 落地
-                let r_lad = plan.diameter_mm * 0.5 + plan.nominal_thickness_mm + 200.0;
-                let lad_ang = (90.0 + (390.0_f64 / r_lad).asin().to_degrees() + 2.0).round();
                 let lad_start_below = sk_len - 100.0;
                 let lad = accessory::insert(&json!({
                     "parent_id": shell_id,
@@ -385,6 +389,7 @@ pub fn horizontal_tank(params: &Value) -> Result<Value, PluginError> {
                     "axial_pos_mm": -lad_start_below,
                     "axial_ref": "left_tl",
                     "ladder_length_mm": (lad_start_below + plat_ax).clamp(1500.0, 15000.0).round(),
+                    "exit_side": "left",
                 }))?;
                 push_body(&lad);
                 if let Some(id) = lad.get("id").and_then(|v| v.as_str()) {

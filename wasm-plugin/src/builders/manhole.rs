@@ -455,7 +455,7 @@ fn add_u_handle(
 }
 
 /// 计算吊盖人孔 90° 折弯转臂的弯曲半径及立柱/横臂直段长度 `(bend_r, post_straight, arm_straight)`。
-/// 默认取 `R = 3.0 * arm_r`（Ø36→R54 mm，Ø48→R72 mm），同时按套筒止推环上方净高 `post_clear` 与悬臂跨距 `arm_span` 钳位，
+/// 默认取 `R = 4.0 * arm_r`（Ø36→R72 mm，Ø48→R96 mm）使弯头更加舒展顺滑，同时按套筒止推环上方净高 `post_clear` 与悬臂跨距 `arm_span` 钳位，
 /// 确保止推环上方保留直段且弯头在中央吊环之前完成过渡。
 fn compute_davit_bend_geometry(
     post_len: f64,
@@ -467,7 +467,7 @@ fn compute_davit_bend_geometry(
     let r_min = arm_r * 1.15;
     let max_r_post = (post_clear * 0.85).min(post_len - 1.0).max(r_min);
     let max_r_arm = (arm_span * 0.55).min(arm_span - 1.0).max(r_min);
-    let bend_r = (arm_r * 3.0).min(max_r_post).min(max_r_arm).max(r_min);
+    let bend_r = (arm_r * 4.0).min(max_r_post).min(max_r_arm).max(r_min);
     let post_straight = (post_len - bend_r).max(1.0);
     let arm_straight = (arm_span - bend_r).max(1.0) + tail_ext.max(0.0);
     (bend_r, post_straight, arm_straight)
@@ -540,11 +540,44 @@ fn add_bent_davit_arm(
             "body_name": horiz_nm,
         }),
     )?;
+    // 横臂自由端解析半球封帽（消除生硬平切端面）
+    let cap_nm = format!("{body}_{prefix}_端帽");
+    let sk_cap = format!("草图_转臂端帽_{body}_{prefix}");
+    let tip_x = -(bend_r + arm_straight);
+    let tip_y = post_straight + bend_r;
+    cmd(
+        "sketch.create",
+        json!({ "plane": "XY", "name": sk_cap }),
+    )?;
+    cmd(
+        "sketch.arc.center_point",
+        json!({
+            "center": [tip_x, tip_y],
+            "start": [tip_x, tip_y + arm_r],
+            "end": [tip_x - arm_r, tip_y],
+            "clockwise": false,
+        }),
+    )?;
+    cmd(
+        "sketch.line",
+        json!({ "points": [[tip_x - arm_r, tip_y], [tip_x, tip_y], [tip_x, tip_y + arm_r]] }),
+    )?;
+    cmd(
+        "solid.revolve",
+        json!({
+            "sketch": sk_cap,
+            "axis": { "origin": [0.0, tip_y, 0.0], "dir": [1.0, 0.0, 0.0] },
+            "angle": "360 deg",
+            "profiles": "all",
+            "operation": "new",
+            "body_name": cap_nm,
+        }),
+    )?;
     cmd(
         "solid.combine",
         json!({
             "target": arm_body,
-            "tools": [bend_nm, horiz_nm],
+            "tools": [bend_nm, horiz_nm, cap_nm],
             "operation": "join",
             "touching": "one_body",
             "keep_tools": false,
@@ -2040,6 +2073,22 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                                 "targets": [body],
                             }),
                         )?;
+                        // 套筒下端对称止推环，消除直桶平底生硬感
+                        cmd(
+                            "solid.cylinder",
+                            json!({
+                                "radius": collar_r,
+                                "height": 14.0,
+                                "base": [
+                                    sleeve_base[0] - up_dir[0] * 14.0,
+                                    sleeve_base[1] - up_dir[1] * 14.0,
+                                    sleeve_base[2] - up_dir[2] * 14.0,
+                                ],
+                                "axis": up_dir,
+                                "operation": "join",
+                                "targets": [body],
+                            }),
+                        )?;
 
                         let davit_h3 = if total_h3_mm > 50.0 {
                             total_h3_mm
@@ -2079,22 +2128,81 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                                 post_total_h,
                                 post_clear,
                                 arm_len,
-                                arm_r,
+                                arm_r * 1.35,
                                 arm_r,
                             )?;
                             let eye_bottom_h = cover_h + flange_od * 0.5 - 15.0;
                             let eye_h = (target_top_h - eye_bottom_h).max(40.0);
+                            let eye_r = (arm_r * 0.58).max(9.0);
                             let eye_base = [
                                 arm_end[0] - up_dir[0] * eye_h,
                                 arm_end[1] - up_dir[1] * eye_h,
                                 arm_end[2] - up_dir[2] * eye_h,
                             ];
+                            // 横臂吊点套箍（消除细吊杆直角硬捅横臂底面）
+                            let clamp_w = (arm_r * 2.1).max(36.0);
                             cmd(
                                 "solid.cylinder",
                                 json!({
-                                    "radius": (arm_r * 0.55).max(8.0),
+                                    "radius": arm_r + 6.5,
+                                    "height": clamp_w,
+                                    "base": [
+                                        arm_end[0] - arm_dir[0] * (clamp_w * 0.5),
+                                        arm_end[1] - arm_dir[1] * (clamp_w * 0.5),
+                                        arm_end[2] - arm_dir[2] * (clamp_w * 0.5),
+                                    ],
+                                    "axis": arm_dir,
+                                    "operation": "join",
+                                    "targets": [body],
+                                }),
+                            )?;
+                            // 吊杆主体 + 顶部锁紧锥肩（顶面直达横臂中心线且完全收束于套箍内，消除月牙缝隙）
+                            cmd(
+                                "solid.cylinder",
+                                json!({
+                                    "radius": eye_r,
                                     "height": eye_h,
                                     "base": eye_base,
+                                    "axis": up_dir,
+                                    "operation": "join",
+                                    "targets": [body],
+                                }),
+                            )?;
+                            let collar_cone_h = arm_r + 18.0;
+                            let collar_cone_top_r =
+                                (eye_r * 1.55).min(arm_r + 2.0).min(clamp_w * 0.46);
+                            cmd(
+                                "solid.cone",
+                                json!({
+                                    "radius": eye_r * 1.25,
+                                    "top_radius": collar_cone_top_r,
+                                    "height": collar_cone_h,
+                                    "base": [
+                                        arm_end[0] - up_dir[0] * collar_cone_h,
+                                        arm_end[1] - up_dir[1] * collar_cone_h,
+                                        arm_end[2] - up_dir[2] * collar_cone_h,
+                                    ],
+                                    "axis": up_dir,
+                                    "operation": "join",
+                                    "targets": [body],
+                                }),
+                            )?;
+                            // 盖顶同轴圆台焊接座（沿 up_dir 埋入盖板圆弧并钳位在盖板厚度内，避免扁方片印记与侧向悬出）
+                            let boss_bot_r = (cover_thk * 0.44)
+                                .min(eye_r * 1.85)
+                                .max(eye_r * 1.25);
+                            let boss_top_r = (eye_r * 1.22).min(boss_bot_r);
+                            cmd(
+                                "solid.cone",
+                                json!({
+                                    "radius": boss_bot_r,
+                                    "top_radius": boss_top_r,
+                                    "height": 34.0,
+                                    "base": [
+                                        eye_base[0] - up_dir[0] * 6.0,
+                                        eye_base[1] - up_dir[1] * 6.0,
+                                        eye_base[2] - up_dir[2] * 6.0,
+                                    ],
                                     "axis": up_dir,
                                     "operation": "join",
                                     "targets": [body],
@@ -2567,7 +2675,7 @@ mod tests {
 
     #[test]
     fn davit_bend_geometry_clears_collar_and_maps_endpoints() {
-        for (arm_r, expected_r) in [(18.0_f64, 54.0_f64), (24.0_f64, 72.0_f64)] {
+        for (arm_r, expected_r) in [(18.0_f64, 72.0_f64), (24.0_f64, 96.0_f64)] {
             let post_len = 400.0;
             let post_clear = 140.0;
             let arm_span = 380.0;

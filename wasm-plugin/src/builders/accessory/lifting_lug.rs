@@ -813,11 +813,37 @@ pub(super) fn build_lifting_lug(
         if style == "SP" && !ctx.is_head {
             let x_pad_start = x_abs - dims.pad_width_mm * 0.5;
             let x_hole = x_pad_start + dims.pad_bottom_margin_mm + dims.hole_center_mm;
-            if x_hole < ctx.parent.slot.end_mm() - 20.0 {
+            let top_tl = ctx.parent.slot.end_mm();
+            if x_hole < top_tl - 20.0 {
                 params.insert(
                     "clearance_warning".into(),
                     json!("SP 吊耳销孔仍位于直筒段，耳板距筒壁较近可能导致卸扣穿装困难，建议移至上封头切线附近或改用 AX/HP"),
                 );
+            } else {
+                // 按 2:1 椭圆封头（直边 h2≈40 mm）估算销孔中心处的卸扣径向净空（mm）
+                let h2_est = 40.0_f64;
+                let dx_h = (x_hole - top_tl - h2_est).max(0.0);
+                let a = ctx.r_out;
+                let b = ctx.parent.di_mm * 0.25 + ctx.parent.thickness_mm;
+                let r_head_at_hole = if dx_h >= b {
+                    0.0
+                } else {
+                    a * (1.0 - (dx_h / b).powi(2)).max(0.0).sqrt()
+                };
+                let inner_r_lug = ctx.r_out + dims.pad_thk_mm - dims.ring_thk_mm.min(dims.pad_thk_mm);
+                let clearance = (inner_r_lug - r_head_at_hole).max(0.0);
+                params.insert(
+                    "head_clearance_mm".into(),
+                    json!((clearance * 10.0).round() / 10.0),
+                );
+                if clearance < 60.0 {
+                    params.insert(
+                        "clearance_warning".into(),
+                        json!(format!(
+                            "SP 吊耳销孔距上封头曲面径向净空约 {clearance:.0} mm（<60 mm），大吨位卸扣穿装可能偏紧，建议改用 AX 轴式或 TPB 顶板式吊耳"
+                        )),
+                    );
+                }
             }
         }
         params.insert("is_tailing".into(), json!(is_tailing));
