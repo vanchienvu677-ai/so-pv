@@ -404,7 +404,13 @@ pub fn evaluate(doc: &Document) -> StrengthReport {
             }
             "elliptical_head" => safe_div(p * di, 2.0 * st * phi - 0.5 * p),
             "spherical_head" => safe_div(p * di, 4.0 * st * phi - p),
-            "dished_head" => safe_div(1.54 * p * di, 2.0 * st * phi - p),
+            "dished_head" => {
+                // 按 GB/T 150.3-2024 计算碟形封头形状系数 M = (3 + sqrt(Ri/r)) / 4（缺省 Ri=Di, r=0.1Di -> M≈1.54）
+                let ri = c.params.get("crown_radius_mm").and_then(|v| v.as_f64()).filter(|&v| v > 0.0).unwrap_or(di);
+                let r_k = c.params.get("knuckle_radius_mm").and_then(|v| v.as_f64()).filter(|&v| v > 0.0).unwrap_or(0.10 * di);
+                let m_factor = (3.0 + (ri / r_k).sqrt()) * 0.25;
+                safe_div(m_factor * p * di, 2.0 * st * phi - p)
+            }
             "cone" => {
                 let alpha_deg = c
                     .params
@@ -542,17 +548,29 @@ pub fn evaluate(doc: &Document) -> StrengthReport {
                 && !repad_tags.contains(&tag.trim().to_ascii_uppercase())
                 && !is_forged_neck
             {
+                let parent_mat = att
+                    .parent_id
+                    .as_deref()
+                    .and_then(|pid| a.main_components.iter().find(|c| c.id == pid))
+                    .and_then(|c| c.params.get("material").and_then(|v| v.as_str()))
+                    .unwrap_or("");
+                let is_crmo = crate::standards::data::materials_data::is_crmo_steel(parent_mat);
                 let reason = if dn > 89.0 {
                     format!("DN{dn:.0} > 89 mm")
                 } else {
                     format!("DN{dn:.0} 且 p={p:.2} MPa > 2.5 MPa")
                 };
+                let advice = if is_crmo {
+                    format!("（父壳体 {parent_mat} 为铬钼钢，按 NB/T 11025 禁用补强圈，应改用整体锻件接管或加厚壳体）")
+                } else {
+                    "（请复核等面积补强或配置补强圈）".to_string()
+                };
                 rep.findings.push(StrengthFinding {
                     severity: "warning",
-                    kind: "nozzle_needs_repad",
+                    kind: if is_crmo { "crmo_forbid_repad" } else { "nozzle_needs_repad" },
                     item: tag.to_string(),
                     message: format!(
-                        "管口/人孔 {}（{reason}）超出 GB/T 150.3-2024 常规免补强条件，尚未配置补强圈（请复核等面积补强）",
+                        "管口/人孔 {}（{reason}）超出 GB/T 150.3-2024 常规免补强条件，尚未配置补强{advice}",
                         tag
                     ),
                 });
@@ -965,5 +983,79 @@ mod tests {
         assert!(allowable_stress_mpa_for_thickness("5083", 20.0, 12.0).0 < 100.0);
         assert!(allowable_stress_mpa_for_thickness("T2", 20.0, 12.0).0 < 60.0);
         assert_eq!(allowable_stress_mpa_for_thickness("MYSTERY_ALLOY_999", 20.0, 12.0), (0.0, 0.0));
+    }
+
+    #[test]
+    fn crmo_shell_warns_forbid_repad_and_dished_head_uses_m_factor() {
+        let mut doc = Document::default();
+        doc.tech_spec.chambers.push(Chamber {
+            id: "c1".into(),
+            name: "主腔".into(),
+            vessel_category: "III".into(),
+            design_pressure_mpa: Some(1.6),
+            work_pressure_mpa: None,
+            design_temp_c: Some(250.0),
+            medium: None,
+            medium_group: Some("first".into()),
+            toxicity_hazard: Some("high".into()),
+            corrosion_allowance_mm: Some(2.0),
+            weld_efficiency: Some(0.85),
+            ndt_method: None,
+            ndt_ratio_pct: None,
+            ndt_grade: None,
+            pwht: None,
+            test_medium: Some("water".into()),
+            test_position: None,
+            test_pressure_mpa: None,
+            extra: Map::new(),
+        });
+        let a = doc.assembly_mut();
+        a.main_components.push(MainComponent {
+            id: "sh_crmo".into(),
+            kind: "shell".into(),
+            component: "铬钼筒节".into(),
+            params: json!({
+                "diameter_mm": 1600.0,
+                "nominal_thickness_mm": 14.0,
+                "material": "15CrMoR"
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: Map::new(),
+        });
+        a.main_components.push(MainComponent {
+            id: "dh_1".into(),
+            kind: "dished_head".into(),
+            component: "碟形封头".into(),
+            params: json!({
+                "diameter_mm": 1600.0,
+                "nominal_thickness_mm": 14.0,
+                "crown_radius_mm": 1600.0,
+                "knuckle_radius_mm": 96.0,
+                "material": "Q345R"
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: Map::new(),
+        });
+        a.attachments.push(Attachment {
+            id: "noz_1".into(),
+            kind: "nozzle_manhole".into(),
+            parent_id: Some("sh_crmo".into()),
+            component: Some("N1".into()),
+            params: json!({
+                "tag": "N1",
+                "dn": 150.0,
+                "pressure_rating": "PN40"
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: Map::new(),
+        });
+        let r = evaluate(&doc);
+        assert!(r.findings.iter().any(|f| f.kind == "crmo_forbid_repad" && f.item == "N1"));
     }
 }

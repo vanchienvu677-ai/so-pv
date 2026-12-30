@@ -35,22 +35,30 @@
       "coil_diameter_mm": {
         "type": "number",
         "title": "盘管中心圆直径 (mm)",
-        "description": "留空按筒体内/外径自动推算"
+        "description": "留空按筒体内/外径自动推算",
+        "minimum": 150,
+        "maximum": 6000
       },
       "tube_od_mm": {
         "type": "number",
         "title": "盘管管外径 (mm)",
-        "default": 57
+        "default": 57,
+        "minimum": 14,
+        "maximum": 159
       },
       "turns": {
         "type": "number",
         "title": "螺旋圈数",
-        "default": 8
+        "default": 8,
+        "minimum": 1,
+        "maximum": 100
       },
       "pitch_mm": {
         "type": "number",
         "title": "螺距 (mm)",
-        "default": 150
+        "default": 150,
+        "minimum": 20,
+        "maximum": 1000
       },
       "axial_start_mm": {
         "type": "number",

@@ -16,27 +16,37 @@
         "type": "number",
         "title": "直径 (mm)",
         "description": "按直径基准填写；ID 基准时为内径 Di",
-        "default": 2400
+        "default": 2400,
+        "minimum": 200,
+        "maximum": 6000
       },
       "nominal_thickness_mm": {
         "type": "number",
         "title": "名义壁厚 δn (mm)",
-        "default": 14
+        "default": 14,
+        "minimum": 2,
+        "maximum": 200
       },
       "negative_tolerance_mm": {
         "type": "number",
         "title": "钢板负偏差 C1 (mm)",
-        "default": 0.3
+        "default": 0.3,
+        "minimum": 0,
+        "maximum": 5
       },
       "corrosion_allowance_mm": {
         "type": "number",
         "title": "腐蚀裕量 C2 (mm)",
-        "default": 2.0
+        "default": 2.0,
+        "minimum": 0,
+        "maximum": 20
       },
       "length_mm": {
         "type": "number",
         "title": "筒节长度 L (mm)",
-        "default": 4000
+        "default": 4000,
+        "minimum": 100,
+        "maximum": 20000
       },
       "longitudinal_seam_angle_deg": {
         "type": "number",

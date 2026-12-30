@@ -160,7 +160,13 @@
         "title": "压力等级（如 PN16 / PN40）",
         "x-solidcraft-visible-when": {
           "field": "accessory_type",
-          "in": ["sight_glass", "level_gauge", "safety_valve", "rupture_disc", "spectacle_blind"]
+          "in": [
+            "sight_glass",
+            "level_gauge",
+            "safety_valve",
+            "rupture_disc",
+            "spectacle_blind"
+          ]
         }
       },
       "cut_opening": {
@@ -304,7 +310,9 @@
         "x-solidcraft-visible-when": {
           "field": "accessory_type",
           "eq": "platform"
-        }
+        },
+        "minimum": 600,
+        "maximum": 1500
       },
       "platform_arc_deg": {
         "type": "number",
@@ -313,7 +321,9 @@
         "x-solidcraft-visible-when": {
           "field": "accessory_type",
           "eq": "platform"
-        }
+        },
+        "minimum": 45,
+        "maximum": 360
       },
       "ladder_length_mm": {
         "type": "number",
@@ -322,7 +332,9 @@
         "x-solidcraft-visible-when": {
           "field": "accessory_type",
           "eq": "ladder"
-        }
+        },
+        "minimum": 1000,
+        "maximum": 30000
       },
       "with_cage": {
         "type": "boolean",
@@ -336,7 +348,12 @@
       "open_end": {
         "type": "string",
         "title": "平台敞开出入口端",
-        "enum": ["none", "start", "end", "both"],
+        "enum": [
+          "none",
+          "start",
+          "end",
+          "both"
+        ],
         "default": "none",
         "x-solidcraft-visible-when": {
           "field": "accessory_type",
@@ -350,12 +367,18 @@
         "x-solidcraft-visible-when": {
           "field": "accessory_type",
           "eq": "platform"
-        }
+        },
+        "minimum": 0,
+        "maximum": 450
       },
       "exit_side": {
         "type": "string",
         "title": "直梯出口门洞侧",
-        "enum": ["front", "left", "right"],
+        "enum": [
+          "front",
+          "left",
+          "right"
+        ],
         "default": "front",
         "x-solidcraft-visible-when": {
           "field": "accessory_type",
@@ -366,7 +389,9 @@
         "type": "number",
         "title": "方位角 (°)",
         "default": 0,
-        "x-solidcraft-section": "定位"
+        "x-solidcraft-section": "定位",
+        "minimum": 0,
+        "maximum": 360
       },
       "axial_pos_mm": {
         "type": "number",

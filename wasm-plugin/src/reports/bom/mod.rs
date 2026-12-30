@@ -317,7 +317,20 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                         .unwrap_or(0.0);
                     let r_o = od * 0.5;
                     let r_i = dn * 0.5;
-                    let kg = round2(PI * (r_o * r_o - r_i * r_i).max(0.0) * thk * 1e-9 * rho);
+                    let neck_h = att
+                        .params
+                        .get("total_height_mm")
+                        .and_then(|v| v.as_f64())
+                        .map(|h| (h - thk).max(0.0))
+                        .unwrap_or(0.0);
+                    let v_ring = PI * (r_o * r_o - r_i * r_i).max(0.0) * thk;
+                    let v_neck = if neck_h > 0.0 {
+                        let neck_ro = (r_i + 24.0).min(r_o);
+                        PI * (neck_ro * neck_ro - r_i * r_i).max(0.0) * neck_h
+                    } else {
+                        0.0
+                    };
+                    let kg = round2((v_ring + v_neck) * 1e-9 * rho);
                     rows.push(BomRow {
                         item_no: next_no,
                         id: att.id.clone(),
@@ -1529,10 +1542,24 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
         }
     }
 
-    let total_metal_kg = round2(rows.iter().map(|r| r.total_mass_kg).sum());
+    let total_gross_kg = round2(rows.iter().map(|r| r.total_mass_kg).sum());
+    let total_fastener_kg = round2(
+        rows.iter()
+            .filter(|r| r.category == "紧固件")
+            .map(|r| r.total_mass_kg)
+            .sum(),
+    );
+    let total_non_metal_kg = round2(
+        rows.iter()
+            .filter(|r| matches!(r.category.as_str(), "垫片" | "防腐衬里"))
+            .map(|r| r.total_mass_kg)
+            .sum(),
+    );
+    // 金属净重不包含非金属垫片、防腐衬里及紧固件；充水总重按整台毛重 total_gross_kg 计算
+    let total_metal_kg = round2((total_gross_kg - total_fastener_kg - total_non_metal_kg).max(0.0));
     let vol_m3 = round3(panel::vessel_volume_m3(doc));
     let water_kg = round2(vol_m3 * 1000.0);
-    let hydro_total_kg = round2(total_metal_kg + water_kg);
+    let hydro_total_kg = round2(total_gross_kg + water_kg);
 
     let mut csv_lines =
         vec!["序号,编号,类别,名称,规格,标准号,材质,数量,单重(kg),总重(kg),下料/备注".to_string()];
@@ -1578,6 +1605,9 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
         "vessel_category_label": tech_spec::category_label(&doc.tech_spec.vessel_category),
         "row_count": rows.len(),
         "total_metal_kg": total_metal_kg,
+        "total_fastener_kg": total_fastener_kg,
+        "total_non_metal_kg": total_non_metal_kg,
+        "total_gross_kg": total_gross_kg,
         "volume_m3": vol_m3,
         "water_fill_kg": water_kg,
         "hydro_total_kg": hydro_total_kg,
@@ -1911,5 +1941,57 @@ mod tests {
         assert_eq!(hole_to_metric_bolt_d(39.0), 36.0);
         assert_eq!(hole_to_metric_bolt_d(45.0), 42.0);
         assert_eq!(hole_to_metric_bolt_d(51.0), 48.0);
+    }
+
+    #[test]
+    fn bom_separates_metal_fastener_and_non_metal_masses() {
+        let mut doc = Document::default();
+        let a = doc.assembly_mut();
+        a.main_components.push(MainComponent {
+            id: "sh_1".into(),
+            kind: "shell".into(),
+            component: "筒节".into(),
+            params: json!({
+                "diameter_mm": 1200.0,
+                "nominal_thickness_mm": 10.0,
+                "length_mm": 2000.0,
+                "material": "Q345R"
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: serde_json::Map::new(),
+        });
+        a.attachments.push(Attachment {
+            id: "noz_1".into(),
+            kind: "nozzle_manhole".into(),
+            parent_id: Some("sh_1".into()),
+            component: None,
+            params: json!({
+                "tag": "N1",
+                "dn": 100.0,
+                "pipe_od_mm": 114.3,
+                "pipe_thickness_mm": 6.0,
+                "with_flange": true,
+                "flange_standard": "HG/T 20592-2009",
+                "pressure_rating": "PN16",
+                "flange_type": "WN",
+                "flange_od_mm": 220.0,
+                "flange_thickness_mm": 20.0,
+                "projection_mm": 200.0,
+                "material": "Q345R"
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: serde_json::Map::new(),
+        });
+        let bom = build_bom(&doc, true);
+        let metal = bom["total_metal_kg"].as_f64().unwrap();
+        let fast = bom["total_fastener_kg"].as_f64().unwrap();
+        let non_m = bom["total_non_metal_kg"].as_f64().unwrap();
+        let gross = bom["total_gross_kg"].as_f64().unwrap();
+        assert!(metal > 0.0 && fast > 0.0 && non_m > 0.0);
+        assert!((metal + fast + non_m - gross).abs() < 0.05);
     }
 }

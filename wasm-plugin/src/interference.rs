@@ -333,7 +333,7 @@ pub fn analyze(doc: &Document, opts: &CheckOptions) -> CheckReport {
                     continue;
                 }
                 d3
-            } else if kind == "shell" {
+            } else if kind == "shell" || kind == "cone" {
                 let dx = n1.axial_mm - n2.axial_mm;
                 let d_arc = ro * (angle_diff_deg(n1.angle_deg, n2.angle_deg) * PI / 180.0);
                 (dx * dx + d_arc * d_arc).sqrt()

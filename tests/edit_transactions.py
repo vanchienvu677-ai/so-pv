@@ -85,7 +85,7 @@ def check_transactions(cli, package):
         doc = before[1]["document"]
         main = doc["assemblies"][0]["main_components"]
         left_head, old_shell, right_head = main
-        run("insert-shell", **{**shell, "length_mm": 1}, edit_id=old_shell["id"], error="筒节长度")
+        run("insert-shell", **{**shell, "length_mm": 1}, edit_id=old_shell["id"], error="must be at least 100")
         assert snapshot() == before, "failed edit changed the existing design"
         run("insert-shell", **shell, edit_id=old_shell["id"], if_revision=0, error="期望 revision")
         assert snapshot() == before, "stale edit changed the existing design"

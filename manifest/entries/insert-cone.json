@@ -15,28 +15,38 @@
       "large_diameter_mm": {
         "type": "number",
         "title": "大端直径 (mm)",
-        "default": 2500
+        "default": 2500,
+        "minimum": 200,
+        "maximum": 6000
       },
       "small_diameter_mm": {
         "type": "number",
         "title": "小端直径 (mm)",
-        "default": 1500
+        "default": 1500,
+        "minimum": 50,
+        "maximum": 5800
       },
       "nominal_thickness_mm": {
         "type": "number",
         "title": "名义壁厚 δn (mm)",
-        "default": 14
+        "default": 14,
+        "minimum": 2,
+        "maximum": 200
       },
       "half_apex_angle_deg": {
         "type": "number",
         "title": "锥体半顶角 α (°)",
         "description": "常用 30°；若填写总长则按总长反算",
-        "default": 30
+        "default": 30,
+        "minimum": 5,
+        "maximum": 60
       },
       "length_mm": {
         "type": "number",
         "title": "总长 (mm)",
-        "description": "留空按半顶角自动计算"
+        "description": "留空按半顶角自动计算",
+        "minimum": 50,
+        "maximum": 10000
       },
       "straight_flange_large_mm": {
         "type": "number",

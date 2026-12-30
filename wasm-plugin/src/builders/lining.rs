@@ -157,8 +157,12 @@ fn sample_vessel_surface(
                 let hi = ri - (ri - r_k) * theta.sin();
                 let xc_s = x_tan - (hi - ri);
                 let r_crown = (ri - offset).max(10.0);
-                let r_kn = (r_k - offset).max(2.0);
-                let yc_k = r_shell - r_k;
+                let r_kn = (r_k - offset).max(0.5);
+                let yc_k = if offset < r_k {
+                    r_shell - r_k
+                } else {
+                    (r_cyl - r_kn).max(0.0)
+                };
                 // 球冠段：从顶点 (-X 方向，角 π) 到切点 (π - (π/2 - theta) = π/2 + theta)
                 let crown_segs = 8usize;
                 for i in 0..=crown_segs {
@@ -231,8 +235,12 @@ fn sample_vessel_surface(
                 let hi = ri - (ri - r_k) * theta.sin();
                 let xc_s = x_tan + hi - ri;
                 let r_crown = (ri - offset).max(10.0);
-                let r_kn = (r_k - offset).max(2.0);
-                let yc_k = r_shell - r_k;
+                let r_kn = (r_k - offset).max(0.5);
+                let yc_k = if offset < r_k {
+                    r_shell - r_k
+                } else {
+                    (r_cyl - r_kn).max(0.0)
+                };
                 push_unique_pt(&mut pts, x_shell_end, r_cyl);
                 let kn_segs = 6usize;
                 for i in 0..=kn_segs {

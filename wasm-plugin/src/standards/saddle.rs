@@ -175,7 +175,7 @@ fn saddle_rib_dims(di_mm: f64, is_150: bool) -> (f64, f64) {
     let row = table
         .iter()
         .min_by(|a, b| (a.0 - di_mm).abs().total_cmp(&(b.0 - di_mm).abs()))
-        .unwrap();
+        .unwrap_or(&table[0]);
     (row.1, row.2)
 }
 
@@ -900,7 +900,7 @@ pub fn saddle_standard_dims(di_mm: f64, saddle_type: &str) -> SaddleStandardDims
     let row = table
         .iter()
         .min_by(|a, b| (a.0 - di_mm).abs().total_cmp(&(b.0 - di_mm).abs()))
-        .unwrap();
+        .unwrap_or(&table[0]);
     let (rib_len_mm, rib_bottom_width_mm) = if di_mm <= 975.0 || is_small_only {
         // 小直径表 5/6/7：row.6 即 b3（表 5/6 无 b2 列，b2 沿用 row.6）；l3 仅表 7 有列，表 5/6 记 0
         let (l3, _) = saddle_rib_dims(di_mm, is_bii);

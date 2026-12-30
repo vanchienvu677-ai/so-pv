@@ -630,12 +630,14 @@ where
         })
         .unwrap_or(false);
 
-    let (snap, mut reply) = run_in_place_edit(
-        &edit_id,
-        if_revision,
-        !shell_nozzles_will_rebuild,
-        || builder(&clean_params),
-    )?;
+    let (snap, mut reply) = cad_ops::try_with_rollback(|| {
+        run_in_place_edit(
+            &edit_id,
+            if_revision,
+            !shell_nozzles_will_rebuild,
+            || builder(&clean_params),
+        )
+    })??;
 
     let mut cascaded = Vec::new();
     let mut cascade_failures = Vec::new();

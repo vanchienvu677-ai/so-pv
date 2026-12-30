@@ -244,6 +244,16 @@
         "description": "PWHT 判定或 GB/T 985.1/985.2-2008 坡口查表用",
         "default": 20
       },
+      "design_temp_c": { "type": "number", "title": "设计温度 (°C)", "x-solidcraft-visible-when": { "field": "kind", "eq": "pwht" } },
+      "stress_corrosion": { "type": "boolean", "title": "存在应力腐蚀倾向", "x-solidcraft-visible-when": { "field": "kind", "eq": "pwht" } },
+      "extreme_hazard": { "type": "boolean", "title": "极度危害介质", "x-solidcraft-visible-when": { "field": "kind", "eq": "pwht" } },
+      "toxicity_hazard": { "type": "string", "title": "介质毒性等级", "x-solidcraft-visible-when": { "field": "kind", "eq": "pwht" } },
+      "preheated_100c": { "type": "boolean", "title": "已按 100°C 预热", "x-solidcraft-visible-when": { "field": "kind", "eq": "pwht" } },
+      "density_kg_m3": { "type": "number", "title": "材料密度覆写 (kg/m³)", "x-solidcraft-visible-when": { "field": "kind", "in": ["head", "repad"] } },
+      "h2_mm": { "type": "number", "title": "封头直边高 h2 (mm)", "x-solidcraft-visible-when": { "field": "kind", "eq": "head" } },
+      "head_type": { "type": "string", "title": "封头型式 (EHA/EHB/THA/SDH/HHA)", "x-solidcraft-visible-when": { "field": "kind", "eq": "head" } },
+      "pressure_mpa": { "type": "number", "title": "公称压力 (MPa)", "x-solidcraft-visible-when": { "field": "kind", "eq": "vessel_gasket" } },
+      "gasket_type": { "type": "string", "title": "垫片型式 (auto/metal_jacketed)", "x-solidcraft-visible-when": { "field": "kind", "eq": "vessel_gasket" } },
       "bolt_spec": {
         "type": "string",
         "title": "地脚螺栓规格 (M24~M90)",

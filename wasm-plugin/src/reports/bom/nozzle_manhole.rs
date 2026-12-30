@@ -408,12 +408,49 @@ pub(super) fn push_nozzle_rows(
 
                     if with_flange && flg_od > od && flg_t > 0.0 {
                         let is_bl_type = flg_type.eq_ignore_ascii_case("BL");
+                        let rating_up = rating.to_ascii_uppercase();
+                        let rf_od = att
+                            .params
+                            .get("rf_od_mm")
+                            .or_else(|| att.params.get("flange_rf_od_mm"))
+                            .and_then(|v| v.as_f64())
+                            .unwrap_or(0.0);
+                        let rf_h = if rf_od > od + 4.0 && !is_bl_type {
+                            if rating_up.contains("600")
+                                || rating_up.contains("900")
+                                || rating_up.contains("1500")
+                                || rating_up.contains("2500")
+                                || rating_up.contains("PN100")
+                                || rating_up.contains("PN160")
+                            {
+                                6.4
+                            } else {
+                                2.0
+                            }
+                        } else {
+                            0.0
+                        };
+                        let flg_base_t = (flg_t - rf_h).max(0.0);
                         let flg_area = if is_bl_type {
                             (flg_od * 0.5).powi(2)
                         } else {
                             ((flg_od * 0.5).powi(2) - r_i * r_i).max(0.0)
                         };
-                        let flg_kg = round2(PI * flg_area * flg_t * 1e-9 * rho);
+                        let rf_mm3 = if rf_h > 0.0 {
+                            PI * ((rf_od * 0.5).powi(2) - r_i * r_i).max(0.0) * rf_h
+                        } else {
+                            0.0
+                        };
+                        let hub_od = att.params.get("hub_od_mm").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                        let hub_len = att.params.get("hub_len_mm").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                        let hub_mm3 = if !is_bl_type && hub_od > od + 0.5 && hub_len > 0.0 {
+                            let r1 = od * 0.5;
+                            let r2 = hub_od * 0.5;
+                            (PI * hub_len / 3.0 * (r1 * r1 + r1 * r2 + r2 * r2) - PI * r_i * r_i * hub_len).max(0.0)
+                        } else {
+                            0.0
+                        };
+                        let flg_kg = round2((PI * flg_area * flg_base_t + rf_mm3 + hub_mm3) * 1e-9 * rho);
                         rows.push(BomRow {
                             item_no: next_no,
                             id: format!("{}_flange", att.id),

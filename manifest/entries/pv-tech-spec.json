@@ -78,15 +78,21 @@
       },
       "design_pressure_mpa": {
         "type": "number",
-        "title": "设计压力 p (MPa)"
+        "title": "设计压力 p (MPa)",
+        "minimum": -0.1,
+        "maximum": 100
       },
       "work_pressure_mpa": {
         "type": "number",
-        "title": "工作压力 (MPa)"
+        "title": "工作压力 (MPa)",
+        "minimum": -0.1,
+        "maximum": 100
       },
       "design_temp_c": {
         "type": "number",
-        "title": "设计温度 (°C)"
+        "title": "设计温度 (°C)",
+        "minimum": -196,
+        "maximum": 800
       },
       "medium": {
         "type": "string",
@@ -139,12 +145,16 @@
         "type": "number",
         "title": "腐蚀裕量 C2 (mm)",
         "default": 2.0,
-        "x-solidcraft-section": "焊接、检测与耐压试验"
+        "x-solidcraft-section": "焊接、检测与耐压试验",
+        "minimum": 0,
+        "maximum": 20
       },
       "weld_efficiency": {
         "type": "number",
         "title": "焊接接头系数 φ",
-        "default": 0.85
+        "default": 0.85,
+        "minimum": 0.5,
+        "maximum": 1.0
       },
       "ndt_method": {
         "type": "string",

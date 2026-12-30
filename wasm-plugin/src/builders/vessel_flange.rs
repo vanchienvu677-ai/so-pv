@@ -143,7 +143,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 let straight_h = (neck_total - cone_h).max(0.0);
                 let tip_r = dn / 2.0 + dims.neck_tip_thk_mm;
                 let root_r = dn / 2.0 + dims.neck_root_thk_mm;
-                let cone_base_x = if sign < 0.0 { x_abs } else { x_abs - cone_h };
+                let cone_base_x = if sign < 0.0 { x_abs - 1.0 } else { x_abs - cone_h };
                 let (cone_r, cone_top_r) = if sign < 0.0 {
                     (root_r, tip_r)
                 } else {
@@ -154,7 +154,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     json!({
                         "radius": cone_r,
                         "top_radius": cone_top_r,
-                        "height": cone_h,
+                        "height": cone_h + 1.0,
                         "base": [cone_base_x, 0.0, 0.0],
                         "axis": [1.0, 0.0, 0.0],
                         "operation": "new",
@@ -164,7 +164,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 if straight_h > 1.0 {
                     let tip_body = format!("{body}_颈端");
                     let tip_base_x = if sign < 0.0 {
-                        x_abs + cone_h
+                        x_abs + cone_h - 1.0
                     } else {
                         x_abs - neck_total
                     };
@@ -172,7 +172,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                         "solid.cylinder",
                         json!({
                             "radius": tip_r,
-                            "height": straight_h,
+                            "height": straight_h + 1.0,
                             "base": [tip_base_x, 0.0, 0.0],
                             "axis": [1.0, 0.0, 0.0],
                             "operation": "new",

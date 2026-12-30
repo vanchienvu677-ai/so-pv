@@ -804,37 +804,50 @@ fn push_receipts(
         ));
     }
 
-    // 3) TSG 21-2016 容器划类一致性（检测容积变化导致的凭证过期）
+    // 3) TSG 21-2016 容器划类一致性（多腔设备按各腔取最高类别，检测容积变化导致的凭证过期）
     let saved_cat = doc.tech_spec.vessel_category.trim();
-    let max_p = doc
+    let chamber_count = doc.tech_spec.chambers.len();
+    let cat_rank = |c: &str| match c {
+        "III" => 3,
+        "II" => 2,
+        "I" => 1,
+        _ => 0,
+    };
+    let live_worst = doc
         .tech_spec
         .chambers
         .iter()
-        .filter_map(|c| c.design_pressure_mpa)
-        .filter(|p| p.is_finite() && *p > 0.0)
-        .reduce(f64::max);
-    let mg = doc
-        .tech_spec
-        .chambers
-        .first()
-        .and_then(|c| c.medium_group.as_deref())
-        .unwrap_or("second");
-    if saved_cat.is_empty() || max_p.is_none() {
+        .filter_map(|c| {
+            let p = c.design_pressure_mpa.filter(|v| v.is_finite() && *v > 0.0)?;
+            let mg = c.medium_group.as_deref().unwrap_or("second");
+            let eff_mg = if matches!(c.toxicity_hazard.as_deref(), Some("extreme" | "high")) {
+                "first"
+            } else {
+                mg
+            };
+            Some((p, crate::tech_spec::classify_tsg21(eff_mg, p, metrics.volume_m3.max(0.001))))
+        })
+        .max_by_key(|(p, r)| (cat_rank(r.category), (*p * 1000.0) as i64));
+    if saved_cat.is_empty() || live_worst.is_none() {
         rows.push((
             "r_tsg21",
             "TSG 21-2016 划类",
             "⚠️ 待核定".into(),
             "尚未填写设计压力或生成容器类别".into(),
         ));
-    } else if let Some(p) = max_p {
-        let live_res = crate::tech_spec::classify_tsg21(mg, p, metrics.volume_m3.max(0.001));
+    } else if let Some((p, live_res)) = live_worst {
+        let ch_note = if chamber_count >= 2 {
+            format!(" · {chamber_count}腔就高")
+        } else {
+            String::new()
+        };
         if doc.tech_spec.vessel_category_source != "override" && live_res.category != saved_cat {
             rows.push((
                 "r_tsg21",
                 "TSG 21-2016 划类",
                 "⚠️ 已过期".into(),
                 format!(
-                    "容积已变为 {:.2}m³，当前应为{}（请重核特性表）",
+                    "容积已变为 {:.2}m³，当前应为{}{ch_note}（请重核特性表）",
                     metrics.volume_m3, live_res.label
                 ),
             ));
@@ -844,7 +857,7 @@ fn push_receipts(
                 "TSG 21-2016 划类",
                 "✅ 通过".into(),
                 format!(
-                    "{} · p={p:.2} MPa · V={:.2} m³",
+                    "{} · p={p:.2} MPa · V={:.2} m³{ch_note}",
                     crate::tech_spec::category_label(saved_cat),
                     metrics.volume_m3
                 ),

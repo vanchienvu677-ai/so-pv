@@ -480,7 +480,7 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
                         "solid.cylinder",
                         json!({
                             "radius": hub_r,
-                            "height": step_h,
+                            "height": step_h + 1.0,
                             "base": pt_from_start(neck_len - step_h),
                             "axis": d,
                             "operation": "join",

@@ -300,7 +300,7 @@ pub(super) fn build_skirt(
         }
 
         // 3) 检查孔 SM（DN500 + 焊制加强套管，NB/T 47041-2014）与顶部 2×Ø80 排气孔 SV
-        if with_hole && cyl_len >= 900.0 {
+        if with_hole && cyl_len >= 900.0 && r_out > 250.0 + sk_thk.max(12.0) + 15.0 {
             let hole_x = x0 + cyl_len * 0.5;
             let sm_r_in = 250.0;
             let sm_wall = sk_thk.max(12.0);

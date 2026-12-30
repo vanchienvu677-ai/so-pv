@@ -22,7 +22,9 @@
         "type": "number",
         "title": "公称直径 DN (mm)",
         "description": "支持 DN15 ~ DN800",
-        "default": 100
+        "default": 100,
+        "minimum": 15,
+        "maximum": 1200
       },
       "tag": {
         "type": "string",
@@ -33,7 +35,9 @@
         "type": "number",
         "title": "方位角 (°)",
         "description": "沿 +X 看，0° 为 +Y，顺时针",
-        "default": 0
+        "default": 0,
+        "minimum": 0,
+        "maximum": 360
       },
       "axial_pos_mm": {
         "type": "number",
@@ -72,7 +76,9 @@
       "pipe_thickness_mm": {
         "type": "number",
         "title": "接管壁厚 (mm)",
-        "default": 6.0
+        "default": 6.0,
+        "minimum": 1.5,
+        "maximum": 60
       },
       "projection_from": {
         "type": "string",
@@ -92,12 +98,16 @@
       "projection_mm": {
         "type": "number",
         "title": "外伸长度 (mm)",
-        "default": 200
+        "default": 200,
+        "minimum": 50,
+        "maximum": 3000
       },
       "inner_protrusion_mm": {
         "type": "number",
         "title": "内伸长度 (mm)",
-        "default": 0
+        "default": 0,
+        "minimum": 0,
+        "maximum": 2000
       },
       "forged_neck": {
         "type": "boolean",
@@ -173,6 +183,10 @@
             "const": "FORGED_NECK",
             "title": "整体锻件长高颈 (NB/T 47008-2017 · 04-1484)",
             "x-solidcraft-image": "images/flg-forged.png"
+          },
+          {
+            "const": "LWN",
+            "title": "长高颈对焊 (LWN)"
           }
         ],
         "x-solidcraft-visible-when": {

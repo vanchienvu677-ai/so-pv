@@ -344,6 +344,10 @@ pub fn update(params: &Value) -> Result<Value, PluginError> {
                     ));
                 }
                 ch.toxicity_hazard = Some(tox.to_string());
+                // TSG 21-2016 刚性规定：极度/高度危害介质一律归入第一组介质
+                if matches!(tox, "extreme" | "high") {
+                    ch.medium_group = Some("first".to_string());
+                }
             }
             if let Some(ca) = opt_f64(params, "corrosion_allowance_mm") {
                 if !ca.is_finite() || ca < 0.0 {

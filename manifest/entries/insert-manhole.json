@@ -141,7 +141,9 @@
             "const": 600,
             "title": "DN600"
           }
-        ]
+        ],
+        "minimum": 150,
+        "maximum": 800
       },
       "pressure_rating": {
         "type": "string",
@@ -222,7 +224,9 @@
       "angle_deg": {
         "type": "number",
         "title": "方位角 (°)",
-        "default": 0
+        "default": 0,
+        "minimum": 0,
+        "maximum": 360
       },
       "axial_pos_mm": {
         "type": "number",
@@ -241,13 +245,17 @@
         "type": "number",
         "title": "人孔高度 H1 (mm)",
         "description": "自壳体外表面至法兰密封面；0 或留空按标准表 H1",
-        "default": 0
+        "default": 0,
+        "minimum": 0,
+        "maximum": 1200
       },
       "neck_thickness_mm": {
         "type": "number",
         "title": "短节壁厚 s (mm)",
         "description": "0 或留空按标准表 dw×s",
-        "default": 0
+        "default": 0,
+        "minimum": 0,
+        "maximum": 40
       },
       "with_davit": {
         "type": "boolean",
