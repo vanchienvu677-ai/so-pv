@@ -1913,12 +1913,90 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                                 }
                             ),
                         ),
+                        "demister" => (
+                            "丝网除沫器".to_string(),
+                            format!(
+                                "Ø{:.0}×H{:.0}",
+                                att.params
+                                    .get("diameter_mm")
+                                    .and_then(|v| v.as_f64())
+                                    .unwrap_or(0.0),
+                                att.params
+                                    .get("height_mm")
+                                    .and_then(|v| v.as_f64())
+                                    .unwrap_or(150.0)
+                            ),
+                        ),
+                        "impingement_plate" => (
+                            "防冲板".to_string(),
+                            format!(
+                                "Ø{:.0}×δ{:.0}",
+                                att.params
+                                    .get("diameter_mm")
+                                    .and_then(|v| v.as_f64())
+                                    .unwrap_or(0.0),
+                                att.params
+                                    .get("thickness_mm")
+                                    .and_then(|v| v.as_f64())
+                                    .unwrap_or(6.0)
+                            ),
+                        ),
+                        "vortex_breaker" => (
+                            "防涡板".to_string(),
+                            format!(
+                                "Ø{:.0}×H{:.0}",
+                                att.params
+                                    .get("diameter_mm")
+                                    .and_then(|v| v.as_f64())
+                                    .unwrap_or(0.0),
+                                att.params
+                                    .get("height_mm")
+                                    .and_then(|v| v.as_f64())
+                                    .unwrap_or(100.0)
+                            ),
+                        ),
+                        "packing_support" => (
+                            "填料支撑格栅".to_string(),
+                            format!(
+                                "Ø{:.0}×H{:.0}",
+                                att.params
+                                    .get("diameter_mm")
+                                    .and_then(|v| v.as_f64())
+                                    .unwrap_or(0.0),
+                                att.params
+                                    .get("height_mm")
+                                    .and_then(|v| v.as_f64())
+                                    .unwrap_or(40.0)
+                            ),
+                        ),
+                        "insulation_ring" => (
+                            "保温支撑圈".to_string(),
+                            format!(
+                                "宽{:.0}×δ{:.0}",
+                                att.params
+                                    .get("ring_width_mm")
+                                    .and_then(|v| v.as_f64())
+                                    .unwrap_or(65.0),
+                                att.params
+                                    .get("thickness_mm")
+                                    .and_then(|v| v.as_f64())
+                                    .unwrap_or(6.0)
+                            ),
+                        ),
                         _ => (other.to_string(), "—".to_string()),
+                    };
+                    let category = if matches!(
+                        other,
+                        "demister" | "impingement_plate" | "vortex_breaker" | "packing_support"
+                    ) {
+                        "内件"
+                    } else {
+                        "附件"
                     };
                     rows.push(BomRow {
                         item_no: next_no,
                         id: att.id.clone(),
-                        category: "附件".into(),
+                        category: category.into(),
                         name: cn_name,
                         spec: spec_str,
                         standard: std_str.into(),
@@ -1990,4 +2068,61 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
         "csv": csv_lines.join("\n"),
         "markdown": md_lines.join("\n"),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schema::Attachment;
+
+    #[test]
+    fn internal_components_export_chinese_names_and_positive_mass() {
+        let mut doc = Document::default();
+        let a = doc.assembly_mut();
+        for (id, kind, params) in [
+            ("dem_1", "demister", json!({ "diameter_mm": 1390.0, "height_mm": 150.0 })),
+            ("imp_1", "impingement_plate", json!({ "diameter_mm": 300.0, "thickness_mm": 6.0 })),
+            ("vor_1", "vortex_breaker", json!({ "diameter_mm": 200.0, "height_mm": 100.0 })),
+            ("pkg_1", "packing_support", json!({ "diameter_mm": 1388.0, "height_mm": 40.0 })),
+            ("ins_1", "insulation_ring", json!({ "ring_width_mm": 65.0, "thickness_mm": 6.0, "mass_kg": 12.5 })),
+        ] {
+            a.attachments.push(Attachment {
+                id: id.into(),
+                kind: kind.into(),
+                parent_id: None,
+                component: None,
+                params: params.as_object().cloned().unwrap(),
+                extra: serde_json::Map::new(),
+            });
+        }
+
+        let bom = build_bom(&doc, false);
+        let rows = bom["rows"].as_array().unwrap();
+        let find = |id: &str| rows.iter().find(|r| r["id"] == id).unwrap();
+
+        assert_eq!(find("dem_1")["category"], "内件");
+        assert_eq!(find("dem_1")["name"], "丝网除沫器");
+        assert_eq!(find("dem_1")["spec"], "Ø1390×H150");
+        assert!(find("dem_1")["total_mass_kg"].as_f64().unwrap() > 0.0);
+
+        assert_eq!(find("imp_1")["category"], "内件");
+        assert_eq!(find("imp_1")["name"], "防冲板");
+        assert_eq!(find("imp_1")["spec"], "Ø300×δ6");
+        assert!(find("imp_1")["total_mass_kg"].as_f64().unwrap() > 0.0);
+
+        assert_eq!(find("vor_1")["category"], "内件");
+        assert_eq!(find("vor_1")["name"], "防涡板");
+        assert_eq!(find("vor_1")["spec"], "Ø200×H100");
+        assert!(find("vor_1")["total_mass_kg"].as_f64().unwrap() > 0.0);
+
+        assert_eq!(find("pkg_1")["category"], "内件");
+        assert_eq!(find("pkg_1")["name"], "填料支撑格栅");
+        assert_eq!(find("pkg_1")["spec"], "Ø1388×H40");
+        assert!(find("pkg_1")["total_mass_kg"].as_f64().unwrap() > 0.0);
+
+        assert_eq!(find("ins_1")["category"], "附件");
+        assert_eq!(find("ins_1")["name"], "保温支撑圈");
+        assert_eq!(find("ins_1")["spec"], "宽65×δ6");
+        assert_eq!(find("ins_1")["total_mass_kg"].as_f64().unwrap(), 12.5);
+    }
 }
