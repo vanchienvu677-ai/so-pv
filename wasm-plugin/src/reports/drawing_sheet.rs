@@ -45,6 +45,7 @@ pub(crate) fn build_drawing_sheet(doc: &Document, params: &Value) -> Value {
     let vol_m3 = round3(panel::vessel_volume_m3(doc));
 
     let ch = doc.tech_spec.chambers.first();
+    let chamber_count = doc.tech_spec.chambers.len();
     let p_des = ch
         .and_then(|c| c.design_pressure_mpa)
         .map(|v| format!("{v:.2} MPa"))
@@ -60,7 +61,7 @@ pub(crate) fn build_drawing_sheet(doc: &Document, params: &Value) -> Value {
         .map(|v| format!("{v:.2} MPa"))
         .unwrap_or_else(|| "—".into());
 
-    let tech_md = format!(
+    let mut tech_md = format!(
         "### 一、设计技术特性表\n| 项目 | 数值 |\n| :--- | :--- |\n| 设备位号 / 名称 | {} · {} |\n| 设计规范 | {} |\n| 容器类别 | {} |\n| 设计压力 / 温度 | {} / {} |\n| 介质 / 全容积 | {} / {:.3} m³ |\n| 设备净重 / 充水总重 | {:.1} kg / {:.1} kg |\n| 最小耐压试验压力 | {} |\n",
         if doc.tech_spec.vessel_tag.is_empty() { "—" } else { doc.tech_spec.vessel_tag.as_str() },
         doc.tech_spec.vessel_name,
@@ -74,6 +75,20 @@ pub(crate) fn build_drawing_sheet(doc: &Document, params: &Value) -> Value {
         bom["hydro_total_kg"].as_f64().unwrap_or(0.0),
         pt_min,
     );
+    if chamber_count >= 2 {
+        tech_md.push_str("\n#### 各压力腔参数明细\n| 腔体 | 类别 | 设计压力 (MPa) | 设计温度 (°C) | 介质 | 腐蚀裕量 (mm) |\n| :--- | :--- | ---: | ---: | :--- | ---: |\n");
+        for c in &doc.tech_spec.chambers {
+            tech_md.push_str(&format!(
+                "| {} | {} | {} | {} | {} | {} |\n",
+                c.name,
+                c.vessel_category,
+                c.design_pressure_mpa.map(|v| format!("{v:.2}")).unwrap_or_else(|| "—".into()),
+                c.design_temp_c.map(|v| format!("{v:.0}")).unwrap_or_else(|| "—".into()),
+                c.medium.as_deref().unwrap_or("—"),
+                c.corrosion_allowance_mm.map(|v| format!("{v:.1}")).unwrap_or_else(|| "—".into()),
+            ));
+        }
+    }
 
     let full_markdown = format!(
         "# 压力容器 2D 工程图三表合一数据包\n\n{}\n### 二、管口表\n{}\n\n### 三、设备零部件明细表（BOM）\n{}\n",

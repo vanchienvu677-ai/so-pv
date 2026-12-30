@@ -44,14 +44,9 @@
             "icon": "icons/pv-refresh.svg"
           },
           {
-            "label": "校验",
-            "entry": "pv-selfcheck",
+            "label": "校核",
+            "entry": "pv-check",
             "icon": "icons/pv-selfcheck.svg"
-          },
-          {
-            "label": "干涉",
-            "entry": "pv-check-interference",
-            "icon": "icons/pv-interference.svg"
           },
           {
             "label": "导出",

@@ -1,5 +1,5 @@
 {
-  "entry": "insert-vertical-support",
+  "entry": "insert-support",
   "description": "在夹具筒节 shell_1 上插入 A 型支承式支座（斜切梯形双筋板 + 垫板通气孔）",
   "design": "base_shell.sc",
   "params": {

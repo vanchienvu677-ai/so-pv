@@ -35,16 +35,19 @@ pub fn form_target_for_row(
         return Some(("pv-tech-spec", prefill));
     }
     if let Some(c) = a.main_components.iter().find(|c| c.id == row_id) {
-        let entry = match c.kind.as_str() {
-            "shell" => "insert-shell",
-            "elliptical_head" => "insert-head",
-            "cone" => "insert-cone",
-            "spherical_head" => "insert-spherical-head",
-            "flat_head" => "insert-flat-head",
-            "dished_head" => "insert-dished-head",
+        let (entry, head_type) = match c.kind.as_str() {
+            "shell" => ("insert-shell", None),
+            "elliptical_head" => ("insert-head", Some("elliptical")),
+            "cone" => ("insert-cone", None),
+            "spherical_head" => ("insert-head", Some("spherical")),
+            "flat_head" => ("insert-head", Some("flat")),
+            "dished_head" => ("insert-head", Some("dished")),
             _ => return None,
         };
         let mut p = c.params.clone();
+        if let Some(ht) = head_type {
+            p.insert("head_type".to_string(), json!(ht));
+        }
         p.insert("edit_id".to_string(), json!(c.id));
         p.insert("if_revision".to_string(), json!(doc.data_revision));
         return Some((entry, serde_json::Value::Object(p)));
@@ -60,8 +63,7 @@ pub fn form_target_for_row(
             "nozzle_manhole" => "insert-nozzle",
             "repad" => "insert-repad",
             "stiffener_ring" => "insert-stiffener",
-            "saddle" => "insert-support",
-            "vertical_support" => "insert-vertical-support",
+            "saddle" | "vertical_support" => "insert-support",
             "heating_coil" => "insert-coil",
             "agitator" => "insert-agitator",
             "tube_bundle" => "insert-tube-bundle",
@@ -76,6 +78,10 @@ pub fn form_target_for_row(
             _ => return None,
         };
         let mut p = t.params.clone();
+        if t.kind == "saddle" {
+            p.entry("support_type".to_string())
+                .or_insert_with(|| json!("saddle"));
+        }
         p.insert("edit_id".to_string(), json!(t.id));
         p.insert("if_revision".to_string(), json!(doc.data_revision));
         if t.kind == "nozzle_manhole" {
@@ -105,8 +111,8 @@ fn form_target_for_receipt(doc: &Document, row_id: &str) -> Option<(&'static str
         ));
     }
     match row_id {
-        "r_topo" => Some(("pv-selfcheck", json!({}))),
-        "r_interf" => Some(("pv-check-interference", json!({}))),
+        "r_topo" => Some(("pv-check", json!({ "kind": "selfcheck" }))),
+        "r_interf" => Some(("pv-check", json!({ "kind": "interference" }))),
         "r_tsg21" | "r_strength" => doc
             .assembly()
             .and_then(|a| form_target_for_row(doc, &a.id))

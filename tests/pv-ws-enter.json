@@ -1,0 +1,13 @@
+{
+  "entry": "pv-ws-enter",
+  "params": {
+    "workspace": "vessel"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true
+      }
+    }
+  }
+}

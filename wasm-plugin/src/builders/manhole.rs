@@ -98,7 +98,7 @@ fn ortho_basis_for(axis: [f64; 3], is_vertical: bool) -> ([f64; 3], [f64; 3]) {
 
 #[inline]
 fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    crate::core::geom::dot3(a, b)
 }
 
 /// 在 (u, axis) 平面内加一块带外端圆弧头的耳板/支承板，厚度沿 v 方向。
@@ -227,12 +227,7 @@ fn circular_rim_chord_x(radius_mm: f64, v_max_mm: f64) -> f64 {
 }
 
 fn normalize3(v: [f64; 3]) -> [f64; 3] {
-    let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-    if n > 1e-12 {
-        [v[0] / n, v[1] / n, v[2] / n]
-    } else {
-        [1.0, 0.0, 0.0]
-    }
+    crate::core::geom::normalize3(v)
 }
 
 /// 将本地右手正交基 `(X, Y, Z)` 旋转到目标基 `(bx, by, bx×by)` 所需的单次轴角变换 `(axis, angle_deg)`。
@@ -286,26 +281,7 @@ fn frame_rotation_axis_angle(bx: [f64; 3], by: [f64; 3]) -> Option<([f64; 3], f6
 }
 
 fn sketch_circle_xz(sk_name: &str, cx: f64, r: f64) -> Result<(), PluginError> {
-    cmd("sketch.create", json!({ "plane": "XZ", "name": sk_name }))?;
-    cmd(
-        "sketch.arc.center_point",
-        json!({
-            "center": [cx, 0.0],
-            "start": [cx - r, 0.0],
-            "end": [cx + r, 0.0],
-            "clockwise": true,
-        }),
-    )?;
-    cmd(
-        "sketch.arc.center_point",
-        json!({
-            "center": [cx, 0.0],
-            "start": [cx + r, 0.0],
-            "end": [cx - r, 0.0],
-            "clockwise": true,
-        }),
-    )?;
-    Ok(())
+    crate::core::geom::sketch_circle_xz(sk_name, cx, r)
 }
 
 /// 生成带 90° 冷弯圆弧过渡的圆钢 U 形把手（HG/T 21515~21527 标准结构）：

@@ -300,16 +300,40 @@ pub fn analyze(doc: &Document, opts: &CheckOptions) -> CheckReport {
         for j in (i + 1)..nozzles.len() {
             let n1 = &nozzles[i];
             let n2 = &nozzles[j];
-            if n1.parent_id != n2.parent_id {
-                continue;
-            }
             let Some(&(ro, _, _, kind)) = main_info.get(n1.parent_id.as_str()) else {
                 continue;
             };
             if ro <= 0.0 {
                 continue;
             }
-            let center_dist = if kind == "shell" {
+            let center_dist = if n1.parent_id != n2.parent_id {
+                // 跨主构件相邻管口筛查（如筒节端部管口 vs 紧邻封头/锥段管口）：
+                // 按筒体世界轴向位置与圆周展开距做保守包络检查
+                let dx = n1.axial_mm - n2.axial_mm;
+                let a1 = n1.angle_deg * PI / 180.0;
+                let a2 = n2.angle_deg * PI / 180.0;
+                let r1 = if n1.radial_offset_mm > 1.0 {
+                    n1.radial_offset_mm
+                } else {
+                    ro
+                };
+                let r2 = if let Some(&(ro2, _, _, _)) = main_info.get(n2.parent_id.as_str()) {
+                    if n2.radial_offset_mm > 1.0 {
+                        n2.radial_offset_mm
+                    } else {
+                        ro2
+                    }
+                } else {
+                    ro
+                };
+                let dy = r1 * a1.cos() - r2 * a2.cos();
+                let dz = r1 * a1.sin() - r2 * a2.sin();
+                let d3 = (dx * dx + dy * dy + dz * dz).sqrt();
+                if d3 > n1.outer_radius_mm() + n2.outer_radius_mm() + opts.min_nozzle_clearance_mm {
+                    continue;
+                }
+                d3
+            } else if kind == "shell" {
                 let dx = n1.axial_mm - n2.axial_mm;
                 let d_arc = ro * (angle_diff_deg(n1.angle_deg, n2.angle_deg) * PI / 180.0);
                 (dx * dx + d_arc * d_arc).sqrt()

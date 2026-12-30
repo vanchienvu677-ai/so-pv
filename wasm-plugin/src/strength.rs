@@ -387,7 +387,21 @@ pub fn evaluate(doc: &Document) -> StrengthReport {
             }
         };
         let delta_calc = match c.kind.as_str() {
-            "shell" => safe_div(p * di, 2.0 * st * phi - p),
+            "shell" => {
+                if p > 0.4 * st * phi {
+                    rep.findings.push(StrengthFinding {
+                        severity: "warning",
+                        kind: "thin_wall_limit_exceeded",
+                        item: c.id.clone(),
+                        message: format!(
+                            "{}（{mat}）设计压力 {p:.2} MPa 超过 GB/T 150.3-2024 圆筒薄壁公式上限 0.4[σ]^t·φ = {:.2} MPa，请改用厚壁圆筒公式校核",
+                            c.id,
+                            0.4 * st * phi
+                        ),
+                    });
+                }
+                safe_div(p * di, 2.0 * st * phi - p)
+            }
             "elliptical_head" => safe_div(p * di, 2.0 * st * phi - 0.5 * p),
             "spherical_head" => safe_div(p * di, 4.0 * st * phi - p),
             "dished_head" => safe_div(1.54 * p * di, 2.0 * st * phi - p),

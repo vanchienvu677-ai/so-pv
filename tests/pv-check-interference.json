@@ -1,8 +1,10 @@
 {
-  "entry": "pv-check-interference",
+  "entry": "pv-check",
   "description": "对夹具筒节执行解析包络法干涉与焊缝净距筛查",
   "design": "base_shell.sc",
-  "params": {},
+  "params": {
+    "kind": "interference"
+  },
   "expect": {
     "reply": {
       "result": {

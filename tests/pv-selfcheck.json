@@ -1,6 +1,8 @@
 {
-  "entry": "pv-selfcheck",
-  "params": {},
+  "entry": "pv-check",
+  "params": {
+    "kind": "selfcheck"
+  },
   "expect": {
     "reply": {
       "result": {

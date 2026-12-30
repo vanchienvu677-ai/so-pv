@@ -1,0 +1,52 @@
+{
+  "name": "pv-check",
+  "effect": "read",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "kind": {
+        "type": "string",
+        "title": "校核类别",
+        "default": "selfcheck",
+        "oneOf": [
+          { "const": "selfcheck", "title": "模型自检与 B-Rep 质量核对" },
+          { "const": "interference", "title": "干涉与规范筛查" }
+        ]
+      },
+      "min_nozzle_clearance_mm": {
+        "type": "number",
+        "title": "管口间最小净距阈值 (mm)",
+        "default": 50,
+        "minimum": 0,
+        "maximum": 2000,
+        "x-solidcraft-visible-when": { "field": "kind", "eq": "interference" }
+      },
+      "min_weld_clearance_mm": {
+        "type": "number",
+        "title": "管口距焊缝筛查阈值 (mm)",
+        "minimum": 0,
+        "maximum": 1000,
+        "x-solidcraft-visible-when": { "field": "kind", "eq": "interference" }
+      },
+      "min_saddle_clearance_mm": {
+        "type": "number",
+        "title": "管口距鞍座垫板最小净距 (mm)",
+        "default": 50,
+        "minimum": 0,
+        "maximum": 2000,
+        "x-solidcraft-visible-when": { "field": "kind", "eq": "interference" }
+      },
+      "insulation_thickness_mm": {
+        "type": "number",
+        "title": "保温层厚度覆写 (mm)",
+        "minimum": 0,
+        "maximum": 500,
+        "x-solidcraft-visible-when": { "field": "kind", "eq": "interference" }
+      }
+    },
+    "x-solidcraft-icon": "icons/pv-selfcheck.svg",
+    "title": "模型校核",
+    "x-solidcraft-preview": false,
+    "x-solidcraft-submit-label": "执行校核"
+  }
+}

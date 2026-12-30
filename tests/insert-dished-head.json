@@ -1,5 +1,5 @@
 {
-  "entry": "insert-dished-head",
+  "entry": "insert-head",
   "description": "创建 GB/T 25198-2023 THA 碟形封头（DN2000 × δ12，朝向 +X）",
   "params": {
     "diameter_basis": "ID",
@@ -8,7 +8,8 @@
     "straight_flange_mm": 25,
     "direction": "+X",
     "material": "Q345R",
-    "if_revision": 0
+    "if_revision": 0,
+    "head_type": "dished"
   },
   "expect": {
     "reply": {

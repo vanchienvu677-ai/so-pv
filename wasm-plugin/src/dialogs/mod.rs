@@ -28,18 +28,30 @@ use support_equip::{
 pub fn patch_fields(entry: &str, values: &Value, doc: Option<&Document>) -> Value {
     let map = match entry {
         "insert-shell" => patch_shell(values, doc),
-        "insert-head" | "insert-dished-head" | "insert-spherical-head" => {
-            patch_head_common(values, doc, false)
+        "insert-head" => {
+            let ht = values
+                .get("head_type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("elliptical");
+            patch_head_common(values, doc, ht.eq_ignore_ascii_case("flat"))
         }
-        "insert-flat-head" => patch_head_common(values, doc, true),
         "insert-cone" => patch_cone(values, doc),
         "insert-nozzle" => patch_nozzle(values, doc),
         "insert-manhole" => patch_manhole(values, doc),
         "insert-vessel-flange" => patch_vessel_flange(values, doc),
         "insert-repad" => patch_repad(values, doc),
-        "insert-support" => patch_support(values, doc),
+        "insert-support" => {
+            let st = values
+                .get("support_type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("saddle");
+            if st.eq_ignore_ascii_case("saddle") {
+                patch_support(values, doc)
+            } else {
+                patch_vertical_support(values, doc)
+            }
+        }
         "insert-tube-bundle" => patch_tube_bundle(values, doc),
-        "insert-vertical-support" => patch_vertical_support(values, doc),
         "insert-accessory" => patch_accessory(values, doc),
         "insert-internal" => patch_internal(values, doc),
         "insert-stiffener" => patch_stiffener(values, doc),
@@ -297,7 +309,7 @@ mod tests {
             .contains("最小折流板厚"));
 
         let vs = patch_fields(
-            "insert-vertical-support",
+            "insert-support",
             &json!({ "support_type": "rigid_ring", "ring_series": "A" }),
             Some(&doc),
         );

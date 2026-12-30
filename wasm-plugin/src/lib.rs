@@ -197,16 +197,12 @@ impl Guest for SoPv {
                     | "insert-shell"
                     | "insert-head"
                     | "insert-cone"
-                    | "insert-spherical-head"
-                    | "insert-flat-head"
-                    | "insert-dished-head"
                     | "insert-vessel-flange"
                     | "insert-nozzle"
                     | "insert-manhole"
                     | "insert-repad"
                     | "insert-stiffener"
                     | "insert-support"
-                    | "insert-vertical-support"
                     | "insert-coil"
                     | "insert-agitator"
                     | "insert-tube-bundle"
@@ -223,7 +219,16 @@ impl Guest for SoPv {
             "pv-tech-spec" => tech_spec::update(&p)?,
             "pv-wizard-horizontal-tank" => wizard::horizontal_tank(&p)?,
             "pv-batch-nozzle" => batch_nozzle::run(&p)?,
-            "pv-check-interference" => interference::run(&p)?,
+            "pv-check" => match p
+                .get("kind")
+                .and_then(|v| v.as_str())
+                .unwrap_or("selfcheck")
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                "interference" => interference::run(&p)?,
+                _ => selfcheck()?,
+            },
             // 原 pv-export-bom / pv-export-nozzle-table 合并（受 32 个入口上限约束），新增 2D 工程图三表合一输出。
             "pv-export" => match p.get("kind").and_then(|v| v.as_str()).unwrap_or("bom") {
                 k if k.eq_ignore_ascii_case("nozzle_table") => reports::run_nozzle_table(&p)?,
@@ -234,7 +239,6 @@ impl Guest for SoPv {
                 _ => reports::run_bom(&p)?,
             },
             "pv-catalog-lookup" => catalog::lookup(&p)?,
-            "pv-selfcheck" => selfcheck()?,
             "pv-refresh" => {
                 // 监听器与手动点击共用这个入口：监听器只有 1,000,000 fuel，
                 // 不能读整份文档重建树，只写一行提示；点工具栏「刷新」才做全量重建。
@@ -305,24 +309,49 @@ impl Guest for SoPv {
                 reconcile::execute_insert("insert-shell", &p, builders::shell_head::insert_shell)?
             }
             "insert-head" => {
-                reconcile::execute_insert("insert-head", &p, builders::shell_head::insert_head)?
+                let mut hp = p.clone();
+                let ht = hp
+                    .get("head_type")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("elliptical")
+                    .to_ascii_lowercase();
+                if let Some(obj) = hp.as_object_mut() {
+                    if ht == "flat" {
+                        if !obj.contains_key("thickness_mm") {
+                            if let Some(v) = obj.get("nominal_thickness_mm").cloned() {
+                                obj.insert("thickness_mm".into(), v);
+                            }
+                        }
+                    } else if !obj.contains_key("nominal_thickness_mm") {
+                        if let Some(v) = obj.get("thickness_mm").cloned() {
+                            obj.insert("nominal_thickness_mm".into(), v);
+                        }
+                    }
+                }
+                match ht.as_str() {
+                    "spherical" => reconcile::execute_insert(
+                        "insert-head",
+                        &hp,
+                        builders::shell_head::insert_spherical_head,
+                    )?,
+                    "dished" => reconcile::execute_insert(
+                        "insert-head",
+                        &hp,
+                        builders::shell_head::insert_dished_head,
+                    )?,
+                    "flat" => reconcile::execute_insert(
+                        "insert-head",
+                        &hp,
+                        builders::shell_head::insert_flat_head,
+                    )?,
+                    _ => reconcile::execute_insert(
+                        "insert-head",
+                        &hp,
+                        builders::shell_head::insert_head,
+                    )?,
+                }
             }
             "insert-cone" => reconcile::execute_insert("insert-cone", &p, builders::cone::insert)?,
-            "insert-spherical-head" => reconcile::execute_insert(
-                "insert-spherical-head",
-                &p,
-                builders::shell_head::insert_spherical_head,
-            )?,
-            "insert-flat-head" => reconcile::execute_insert(
-                "insert-flat-head",
-                &p,
-                builders::shell_head::insert_flat_head,
-            )?,
-            "insert-dished-head" => reconcile::execute_insert(
-                "insert-dished-head",
-                &p,
-                builders::shell_head::insert_dished_head,
-            )?,
             "insert-vessel-flange" => reconcile::execute_insert(
                 "insert-vessel-flange",
                 &p,
@@ -341,13 +370,21 @@ impl Guest for SoPv {
                 reconcile::execute_insert("insert-stiffener", &p, builders::stiffener::insert)?
             }
             "insert-support" => {
-                reconcile::execute_insert("insert-support", &p, builders::saddle::insert)?
+                let st = p
+                    .get("support_type")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("saddle")
+                    .to_ascii_lowercase();
+                if st == "saddle" {
+                    reconcile::execute_insert("insert-support", &p, builders::saddle::insert)?
+                } else {
+                    reconcile::execute_insert(
+                        "insert-support",
+                        &p,
+                        builders::vertical_support::insert,
+                    )?
+                }
             }
-            "insert-vertical-support" => reconcile::execute_insert(
-                "insert-vertical-support",
-                &p,
-                builders::vertical_support::insert,
-            )?,
             "insert-coil" => reconcile::execute_insert("insert-coil", &p, builders::coil::insert)?,
             "insert-agitator" => reconcile::execute_insert("insert-agitator", &p, builders::agitator::insert)?,
             "insert-tube-bundle" => {
@@ -457,16 +494,12 @@ impl Guest for SoPv {
                     | "insert-shell"
                     | "insert-head"
                     | "insert-cone"
-                    | "insert-spherical-head"
-                    | "insert-flat-head"
-                    | "insert-dished-head"
                     | "insert-vessel-flange"
                     | "insert-nozzle"
                     | "insert-manhole"
                     | "insert-repad"
                     | "insert-stiffener"
                     | "insert-support"
-                    | "insert-vertical-support"
                     | "insert-coil"
                     | "insert-agitator"
                     | "insert-tube-bundle"

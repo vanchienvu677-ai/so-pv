@@ -100,7 +100,8 @@ fn build_vertical_elbow_stub(
         valve_axis[0] * valve_u[1] - valve_axis[1] * valve_u[0],
     ];
 
-    // 1) 水平容器侧厚壁加强管座（外径 pipe_r + 3.0，消除与同径 90° 弯头入口 360° 零角相切退化）
+    let bore_r = (pipe_r - (pipe_r * 0.14).clamp(3.0, 8.0)).max(6.0);
+    // 1) 水平容器侧厚壁加强管座（外径 pipe_r + 3.0，消除与同径 90° 弯头入口 360° 零角相切退化），并切出通流内孔
     let stub_pipe = format!("{bname}_接管短节");
     cmd(
         "solid.cylinder",
@@ -117,30 +118,26 @@ fn build_vertical_elbow_stub(
             "body_name": stub_pipe,
         }),
     )?;
+    cmd(
+        "solid.cylinder",
+        json!({
+            "radius": bore_r,
+            "height": reach + 20.0,
+            "base": [
+                mount_base[0] - d[0] * 12.0,
+                mount_base[1] - d[1] * 12.0,
+                mount_base[2] - d[2] * 12.0,
+            ],
+            "axis": d,
+            "operation": "cut",
+            "targets": [stub_pipe],
+        }),
+    )?;
 
-    // 2) 90° 解析圆环回转弯头：本地 (bend_r,0,0) 切向 +Y → (0,bend_r,0) 切向 -X；
-    //    平移至起点原点后旋转 (-X -> +X, +Y -> d)，使入口接水平短管末端，出口严格朝 +X 向上。
+    // 2) 90° 解析圆环回转弯头（3 段 120° 弧防劣弧 + 92° 内孔全贯通切除消除实心弯头）
     let sk_bend = format!("草图_转竖弯头_{bname}");
     let elbow_b = format!("{bname}_转竖弯头");
-    cmd("sketch.create", json!({ "plane": "XZ", "name": sk_bend }))?;
-    cmd(
-        "sketch.arc.center_point",
-        json!({
-            "center": [bend_r, 0.0],
-            "start": [bend_r - pipe_r, 0.0],
-            "end": [bend_r + pipe_r, 0.0],
-            "clockwise": true,
-        }),
-    )?;
-    cmd(
-        "sketch.arc.center_point",
-        json!({
-            "center": [bend_r, 0.0],
-            "start": [bend_r + pipe_r, 0.0],
-            "end": [bend_r - pipe_r, 0.0],
-            "clockwise": true,
-        }),
-    )?;
+    crate::core::geom::sketch_circle_xz(&sk_bend, bend_r, pipe_r)?;
     cmd(
         "solid.revolve",
         json!({
@@ -150,6 +147,38 @@ fn build_vertical_elbow_stub(
             "profiles": "all",
             "operation": "new",
             "body_name": elbow_b,
+        }),
+    )?;
+    let sk_bore = format!("草图_转竖弯头内孔_{bname}");
+    let bore_b = format!("{bname}_转竖弯头内孔");
+    crate::core::geom::sketch_circle_xz(&sk_bore, bend_r, bore_r)?;
+    cmd(
+        "solid.revolve",
+        json!({
+            "sketch": sk_bore,
+            "axis": { "type": "world", "axis": "Z" },
+            "angle": 92.0,
+            "profiles": "all",
+            "operation": "new",
+            "body_name": bore_b,
+        }),
+    )?;
+    cmd(
+        "solid.move",
+        json!({
+            "bodies": [bore_b],
+            "origin": [0.0, 0.0, 0.0],
+            "axis": [0.0, 0.0, 1.0],
+            "angle": -1.0,
+        }),
+    )?;
+    cmd(
+        "solid.combine",
+        json!({
+            "target": elbow_b,
+            "tools": [bore_b],
+            "operation": "cut",
+            "keep_tools": false,
         }),
     )?;
     cmd(
@@ -203,6 +232,21 @@ fn build_vertical_elbow_stub(
             "axis": valve_axis,
             "operation": "new",
             "body_name": stub_flg,
+        }),
+    )?;
+    cmd(
+        "solid.cylinder",
+        json!({
+            "radius": bore_r,
+            "height": flg_t + 10.0,
+            "base": [
+                elbow_out[0] - valve_axis[0] * 5.0,
+                elbow_out[1] - valve_axis[1] * 5.0,
+                elbow_out[2] - valve_axis[2] * 5.0,
+            ],
+            "axis": valve_axis,
+            "operation": "cut",
+            "targets": [stub_flg],
         }),
     )?;
     let stub_gsk = format!("{bname}_密封垫片");

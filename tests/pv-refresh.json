@@ -1,0 +1,11 @@
+{
+  "entry": "pv-refresh",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true
+      }
+    }
+  }
+}

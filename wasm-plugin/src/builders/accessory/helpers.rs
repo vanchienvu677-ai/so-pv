@@ -13,7 +13,7 @@ use serde_json::json;
 pub(super) fn arc_chord_r(radius_mm: f64, s_max_mm: f64) -> f64 {
     let r = radius_mm.max(0.0);
     let s = s_max_mm.abs().min((r - 1.0).max(0.0));
-    (r * r - s * s).max(0.0).sqrt()
+    crate::core::geom::arc_chord_r(r, s)
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -4,34 +4,199 @@
   "input_schema": {
     "type": "object",
     "required": [
-      "diameter_mm",
-      "nominal_thickness_mm"
+      "diameter_mm"
     ],
     "properties": {
+      "head_type": {
+        "type": "string",
+        "title": "封头型式",
+        "default": "elliptical",
+        "oneOf": [
+          {
+            "const": "elliptical",
+            "title": "椭圆封头 (EHA 2:1 · GB/T 25198-2023)"
+          },
+          {
+            "const": "dished",
+            "title": "碟形封头 (THA · GB/T 25198-2023)"
+          },
+          {
+            "const": "spherical",
+            "title": "半球形封头 (EHS · GB/T 25198-2023)"
+          },
+          {
+            "const": "flat",
+            "title": "平盖封头 (GB/T 150.3-2024)"
+          }
+        ]
+      },
       "diameter_basis": {
         "$ref": "#/$defs/diameter_basis"
       },
       "diameter_mm": {
         "type": "number",
         "title": "直径 (mm)",
-        "description": "GB/T 25198-2023 EHA 2:1，内径 200~5000 mm",
-        "default": 2400
+        "default": 2400,
+        "minimum": 200,
+        "maximum": 5000
       },
       "nominal_thickness_mm": {
         "type": "number",
         "title": "名义壁厚 δn (mm)",
-        "default": 14
+        "default": 14,
+        "minimum": 2,
+        "maximum": 200,
+        "x-solidcraft-visible-when": {
+          "field": "head_type",
+          "in": ["elliptical", "dished", "spherical"]
+        }
+      },
+      "thickness_mm": {
+        "type": "number",
+        "title": "平盖厚度 δ (mm)",
+        "default": 20,
+        "minimum": 4,
+        "maximum": 300,
+        "x-solidcraft-visible-when": {
+          "field": "head_type",
+          "eq": "flat"
+        }
       },
       "min_formed_thickness_mm": {
         "type": "number",
         "title": "最小成形厚度 (mm)",
-        "description": "成形减薄后的最小厚度，不得大于 δn",
-        "default": 12.2
+        "default": 12.2,
+        "minimum": 2,
+        "maximum": 200,
+        "x-solidcraft-visible-when": {
+          "field": "head_type",
+          "eq": "elliptical"
+        }
+      },
+      "crown_radius_mm": {
+        "type": "number",
+        "title": "球面内半径 Ri (mm)",
+        "description": "留空取 Di",
+        "x-solidcraft-visible-when": {
+          "field": "head_type",
+          "eq": "dished"
+        }
+      },
+      "knuckle_radius_mm": {
+        "type": "number",
+        "title": "过渡转角半径 r (mm)",
+        "description": "留空取 0.10·Di",
+        "x-solidcraft-visible-when": {
+          "field": "head_type",
+          "eq": "dished"
+        }
       },
       "straight_flange_mm": {
         "type": "number",
         "title": "直边高度 h2 (mm)",
-        "default": 40
+        "default": 40,
+        "minimum": 0,
+        "maximum": 200,
+        "x-solidcraft-visible-when": {
+          "field": "head_type",
+          "in": ["elliptical", "dished", "spherical"]
+        }
+      },
+      "flat_head_type": {
+        "type": "string",
+        "title": "平盖型式 (GB/T 150.3-2024)",
+        "default": "welded",
+        "oneOf": [
+          {
+            "const": "welded",
+            "title": "焊接平盖 (K=0.40)",
+            "x-solidcraft-image": "images/fhead-welded.png"
+          },
+          {
+            "const": "flanged",
+            "title": "翻边平盖 (K=0.33)",
+            "x-solidcraft-image": "images/fhead-flanged.png"
+          },
+          {
+            "const": "bolted_blind",
+            "title": "螺栓盲板平盖 (K=0.30)",
+            "x-solidcraft-image": "images/fhead-blind.png"
+          }
+        ],
+        "x-solidcraft-visible-when": {
+          "field": "head_type",
+          "eq": "flat"
+        }
+      },
+      "shell_thickness_mm": {
+        "type": "number",
+        "title": "翻边直边段壁厚 (mm)",
+        "x-solidcraft-visible-when": {
+          "field": "flat_head_type",
+          "eq": "flanged"
+        }
+      },
+      "facing": {
+        "type": "string",
+        "title": "盲板密封面型式",
+        "default": "RF",
+        "oneOf": [
+          { "const": "RF", "title": "RF 突面", "x-solidcraft-image": "images/facing-rf.png" },
+          { "const": "MFM", "title": "MFM 凹凸面", "x-solidcraft-image": "images/facing-m.png" },
+          { "const": "TG", "title": "TG 榫槽面", "x-solidcraft-image": "images/facing-tg.png" }
+        ],
+        "x-solidcraft-visible-when": {
+          "field": "flat_head_type",
+          "eq": "bolted_blind"
+        }
+      },
+      "flange_od_mm": {
+        "type": "number",
+        "title": "盲板外径 D (mm)",
+        "x-solidcraft-visible-when": {
+          "field": "flat_head_type",
+          "eq": "bolted_blind"
+        }
+      },
+      "bolt_circle_mm": {
+        "type": "number",
+        "title": "螺栓中心圆直径 K (mm)",
+        "x-solidcraft-visible-when": {
+          "field": "flat_head_type",
+          "eq": "bolted_blind"
+        }
+      },
+      "bolt_hole_mm": {
+        "type": "number",
+        "title": "螺栓孔径 d (mm)",
+        "x-solidcraft-visible-when": {
+          "field": "flat_head_type",
+          "eq": "bolted_blind"
+        }
+      },
+      "bolt_count": {
+        "type": "integer",
+        "title": "螺栓数量 n",
+        "x-solidcraft-visible-when": {
+          "field": "flat_head_type",
+          "eq": "bolted_blind"
+        }
+      },
+      "flange_standard": {
+        "type": "string",
+        "title": "配对法兰标准（盲板平盖）",
+        "x-solidcraft-visible-when": {
+          "field": "flat_head_type",
+          "eq": "bolted_blind"
+        }
+      },
+      "pressure_mpa": {
+        "type": "number",
+        "title": "公称压力 (MPa，盲板平盖)",
+        "x-solidcraft-visible-when": {
+          "field": "flat_head_type",
+          "eq": "bolted_blind"
+        }
       },
       "direction": {
         "$ref": "#/$defs/direction"
@@ -48,7 +213,7 @@
     },
     "x-solidcraft-icon": "icons/insert-head.svg",
     "x-solidcraft-field-order": "declared",
-    "title": "椭圆封头",
+    "title": "容器封头",
     "x-solidcraft-submit-label": "生成 / 更新封头",
     "x-solidcraft-sections": "collapsible"
   },

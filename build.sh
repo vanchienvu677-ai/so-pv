@@ -13,6 +13,7 @@ export PATH="$HOME/.cargo/bin:$PATH"
 
 echo "=== 1/5 组装并校验清单（manifest/ → plugin.json）"
 python3 "$ROOT/scripts/manifest.py" build
+python3 "$ROOT/tests/manifest_rust_sync.py"
 
 echo "=== 2/5 编译（wasm32-unknown-unknown）"
 (cd "$CRATE" && cargo build --target wasm32-unknown-unknown --release)

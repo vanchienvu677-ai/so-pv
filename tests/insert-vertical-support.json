@@ -1,5 +1,5 @@
 {
-  "entry": "insert-vertical-support",
+  "entry": "insert-support",
   "description": "在夹具筒节 shell_1 上插入 4×B6 耳式支座",
   "design": "base_shell.sc",
   "params": {

@@ -6,4 +6,5 @@
 
 pub mod cad_ops;
 pub mod context;
+pub mod geom;
 pub mod pipeline;

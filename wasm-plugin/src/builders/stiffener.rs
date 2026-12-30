@@ -83,6 +83,12 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     if has_flange && (!(20.0..=400.0).contains(&flg_w) || !(4.0..=60.0).contains(&flg_t)) {
         return Err(invalid("flange_width_mm", "型钢翼缘宽/厚超出合理范围"));
     }
+    if has_flange && profile.eq_ignore_ascii_case("i_beam") && web_h <= 2.0 * flg_t {
+        return Err(invalid(
+            "web_height_mm",
+            format!("工字钢腹板高度 ({web_h:.0} mm) 必须大于两倍翼缘厚度 ({:.0} mm)", 2.0 * flg_t),
+        ));
+    }
 
     let mut doc = store::open(input.if_revision)?;
     let (parent, _) = resolve_parent(

@@ -4,8 +4,7 @@
   "input_schema": {
     "type": "object",
     "required": [
-      "parent_id",
-      "a_mm"
+      "parent_id"
     ],
     "properties": {
       "target_body": {
@@ -16,168 +15,138 @@
         "title": "父筒节 ID",
         "x-solidcraft-choices": "hook"
       },
-      "saddle_type": {
+      "support_type": {
         "type": "string",
         "title": "支座型式",
-        "description": "按 NB/T 47065.1-2018 选型（A 轻型 / BI·BII 带垫板重型 / BIII 无垫板重型 / BIV 带垫板弯制 / BV 无垫板弯制）",
+        "default": "saddle",
         "oneOf": [
-          {
-            "const": "A",
-            "title": "A 型（轻型 120° 带垫板）",
-            "x-solidcraft-image": "images/saddle-a.png"
-          },
-          {
-            "const": "BI",
-            "title": "BI 型（重型 120° 带垫板）",
-            "x-solidcraft-image": "images/saddle-bi.png"
-          },
-          {
-            "const": "BII",
-            "title": "BII 型（重型 150° 带垫板）",
-            "x-solidcraft-image": "images/saddle-bii.png"
-          },
-          {
-            "const": "BIII",
-            "title": "BIII 型（重型 120° 无垫板）",
-            "x-solidcraft-image": "images/saddle-bi.png"
-          },
-          {
-            "const": "BIV",
-            "title": "BIV 型（弯制 120° 带垫板）",
-            "x-solidcraft-image": "images/saddle-bii.png"
-          },
-          {
-            "const": "BV",
-            "title": "BV 型（弯制 120° 无垫板）",
-            "x-solidcraft-image": "images/saddle-a.png"
-          }
+          { "const": "saddle", "title": "鞍式支座 (NB/T 47065.1-2018)", "x-solidcraft-image": "images/saddle-bi.png" },
+          { "const": "ear_lug", "title": "耳式支座 (NB/T 47065.3-2018)", "x-solidcraft-image": "images/vsup-ear.png" },
+          { "const": "skirt", "title": "裙式支座 (NB/T 47041-2014)", "x-solidcraft-image": "images/vsup-skirt.png" },
+          { "const": "leg", "title": "腿式支座 (NB/T 47065.2-2018)", "x-solidcraft-image": "images/vsup-leg.png" },
+          { "const": "bracket", "title": "支承式支座 (NB/T 47065.4-2018)", "x-solidcraft-image": "images/vsup-bracket.png" },
+          { "const": "rigid_ring", "title": "刚性环支座 (NB/T 47065.5-2018)", "x-solidcraft-image": "images/vsup-ring.png" }
+        ]
+      },
+      "saddle_type": {
+        "type": "string",
+        "title": "鞍座型号",
+        "default": "BI",
+        "oneOf": [
+          { "const": "A", "title": "A 型（轻型 120° 带垫板）", "x-solidcraft-image": "images/saddle-a.png" },
+          { "const": "BI", "title": "BI 型（重型 120° 带垫板）", "x-solidcraft-image": "images/saddle-bi.png" },
+          { "const": "BII", "title": "BII 型（重型 150° 带垫板）", "x-solidcraft-image": "images/saddle-bii.png" },
+          { "const": "BIII", "title": "BIII 型（重型 120° 无垫板）", "x-solidcraft-image": "images/saddle-bi.png" },
+          { "const": "BIV", "title": "BIV 型（弯制 120° 带垫板）", "x-solidcraft-image": "images/saddle-bii.png" },
+          { "const": "BV", "title": "BV 型（弯制 120° 无垫板）", "x-solidcraft-image": "images/saddle-a.png" }
         ],
-        "default": "BI"
+        "x-solidcraft-visible-when": { "field": "support_type", "eq": "saddle" }
       },
       "pair_symmetric": {
         "type": "boolean",
         "title": "成对双鞍座（左固定 + 右滑动）",
-        "default": true
+        "default": true,
+        "x-solidcraft-visible-when": { "field": "support_type", "eq": "saddle" }
       },
       "end_kind": {
         "type": "string",
         "title": "端部型式",
         "default": "fixed",
         "oneOf": [
-          {
-            "const": "fixed",
-            "title": "固定端 (F)"
-          },
-          {
-            "const": "sliding",
-            "title": "滑动端 (S)"
-          }
-        ]
+          { "const": "fixed", "title": "固定端 (F)" },
+          { "const": "sliding", "title": "滑动端 (S)" }
+        ],
+        "x-solidcraft-visible-when": { "field": "support_type", "eq": "saddle" }
       },
       "ref_end": {
         "type": "string",
-        "title": "轴向基准",
+        "title": "鞍座轴向基准",
         "default": "left_tl",
         "oneOf": [
-          {
-            "const": "left_tl",
-            "title": "左切线 (left_tl)"
-          },
-          {
-            "const": "right_tl",
-            "title": "右切线 (right_tl)"
-          }
-        ]
+          { "const": "left_tl", "title": "左切线 (left_tl)" },
+          { "const": "right_tl", "title": "右切线 (right_tl)" }
+        ],
+        "x-solidcraft-visible-when": { "field": "support_type", "eq": "saddle" }
       },
       "a_mm": {
         "type": "number",
         "title": "A：切线至支座中心线 (mm)",
-        "description": "需满足 A ≤ 0.2·L 且 A ≤ 0.5·Ri"
+        "minimum": 0,
+        "maximum": 3000,
+        "x-solidcraft-visible-when": { "field": "support_type", "eq": "saddle" }
       },
       "wrap_angle_deg": {
         "type": "number",
         "title": "弧板包角 (°)",
         "oneOf": [
-          {
-            "const": 120,
-            "title": "120° 包角",
-            "x-solidcraft-image": "images/wrap-120.png"
-          },
-          {
-            "const": 150,
-            "title": "150° 包角",
-            "x-solidcraft-image": "images/wrap-150.png"
-          }
-        ]
-      },
-      "material": {
-        "$ref": "#/$defs/material_default_q235b"
+          { "const": 120, "title": "120° 包角", "x-solidcraft-image": "images/wrap-120.png" },
+          { "const": 150, "title": "150° 包角", "x-solidcraft-image": "images/wrap-150.png" }
+        ],
+        "x-solidcraft-visible-when": { "field": "support_type", "eq": "saddle" }
       },
       "use_standard_table": {
         "type": "boolean",
         "title": "按 NB/T 47065.1-2018 查表取值",
         "default": true,
-        "x-solidcraft-section": "几何覆写"
+        "x-solidcraft-visible-when": { "field": "support_type", "eq": "saddle" }
       },
-      "center_height_mm": {
-        "type": "number",
-        "title": "H：底板底面至筒体中心线 (mm)",
-        "description": "底板底面到筒体中心线；不是到底部切线",
-        "default": 1500,
-        "x-solidcraft-visible-when": {
-          "field": "use_standard_table",
-          "eq": false
-        }
+      "center_height_mm": { "type": "number", "title": "H：底板底面至筒体中心线 (mm)", "default": 1500, "x-solidcraft-visible-when": { "field": "use_standard_table", "eq": false } },
+      "saddle_width_mm": { "type": "number", "title": "支座轴向宽度 (mm)", "default": 300, "x-solidcraft-visible-when": { "field": "use_standard_table", "eq": false } },
+      "web_thickness_mm": { "type": "number", "title": "腹板厚度 (mm)", "default": 12, "x-solidcraft-visible-when": { "field": "use_standard_table", "eq": false } },
+      "base_plate_thickness_mm": { "type": "number", "title": "底板厚度 (mm)", "default": 20, "x-solidcraft-visible-when": { "field": "use_standard_table", "eq": false } },
+      "base_width_mm": { "type": "number", "title": "底板宽度 (mm)", "default": 2000, "x-solidcraft-visible-when": { "field": "use_standard_table", "eq": false } },
+      "with_wear_plate": { "type": "boolean", "title": "带耐磨板", "x-solidcraft-visible-when": { "field": "support_type", "eq": "saddle" } },
+      "wear_plate_thickness_mm": { "type": "number", "title": "耐磨板厚度 (mm)", "x-solidcraft-visible-when": { "field": "with_wear_plate", "eq": true } },
+      "ear_model": { "type": "string", "title": "耳座型号 (NB/T 47065.3)", "default": "B6", "x-solidcraft-visible-when": { "field": "support_type", "eq": "ear_lug" } },
+      "count": { "type": "integer", "title": "支座/支腿数量", "default": 4, "minimum": 2, "maximum": 12, "x-solidcraft-visible-when": { "field": "support_type", "in": ["ear_lug", "leg", "bracket", "rigid_ring"] } },
+      "start_angle_deg": { "type": "number", "title": "起始方位角 (°)", "default": 45, "x-solidcraft-visible-when": { "field": "support_type", "in": ["ear_lug", "leg", "bracket", "rigid_ring"] } },
+      "axial_pos_mm": { "type": "number", "title": "轴向位置 (mm)", "x-solidcraft-visible-when": { "field": "support_type", "in": ["ear_lug", "skirt", "leg", "bracket", "rigid_ring"] } },
+      "axial_ref": { "$ref": "#/$defs/axial_ref" },
+      "skirt_length_mm": { "type": "number", "title": "裙座高度 (mm)", "default": 2000, "minimum": 200, "maximum": 12000, "x-solidcraft-visible-when": { "field": "support_type", "eq": "skirt" } },
+      "skirt_thickness_mm": { "type": "number", "title": "裙座壁厚 (mm)", "default": 12, "minimum": 4, "maximum": 80, "x-solidcraft-visible-when": { "field": "support_type", "eq": "skirt" } },
+      "base_ring_width_mm": { "type": "number", "title": "裙座底环宽 (mm)", "default": 180, "x-solidcraft-visible-when": { "field": "support_type", "eq": "skirt" } },
+      "base_ring_thickness_mm": { "type": "number", "title": "裙座底环厚 (mm)", "default": 28, "x-solidcraft-visible-when": { "field": "support_type", "eq": "skirt" } },
+      "direction": {
+        "type": "string",
+        "title": "裙座/支腿延伸方向",
+        "default": "-X",
+        "oneOf": [
+          { "const": "-X", "title": "-X 向下/左延伸" },
+          { "const": "+X", "title": "+X 向上/右延伸" }
+        ],
+        "x-solidcraft-visible-when": { "field": "support_type", "in": ["skirt", "leg", "bracket"] }
       },
-      "saddle_width_mm": {
-        "type": "number",
-        "title": "支座轴向宽度 (mm)",
-        "default": 300,
-        "x-solidcraft-visible-when": {
-          "field": "use_standard_table",
-          "eq": false
-        }
+      "with_access_hole": { "type": "boolean", "title": "裙座带检查孔 SM", "default": true, "x-solidcraft-visible-when": { "field": "support_type", "eq": "skirt" } },
+      "anchor_bolt_count": { "type": "integer", "title": "裙座地脚螺栓数量", "default": 12, "minimum": 4, "maximum": 48, "x-solidcraft-visible-when": { "field": "support_type", "eq": "skirt" } },
+      "leg_od_mm": { "type": "number", "title": "支腿钢管外径 (mm)", "default": 114.3, "x-solidcraft-visible-when": { "field": "support_type", "eq": "leg" } },
+      "leg_length_mm": { "type": "number", "title": "支腿长度 (mm)", "default": 1200, "x-solidcraft-visible-when": { "field": "support_type", "eq": "leg" } },
+      "leg_type": {
+        "type": "string",
+        "title": "支腿型式 (NB/T 47065.2)",
+        "default": "BN",
+        "oneOf": [
+          { "const": "AN", "title": "AN 角钢不带垫板", "x-solidcraft-image": "images/leg-an.png" },
+          { "const": "A", "title": "A 角钢带垫板", "x-solidcraft-image": "images/leg-a.png" },
+          { "const": "BN", "title": "BN 钢管不带垫板", "x-solidcraft-image": "images/leg-bn.png" },
+          { "const": "B", "title": "B 钢管带垫板", "x-solidcraft-image": "images/leg-b.png" },
+          { "const": "CN", "title": "CN H型钢不带垫板", "x-solidcraft-image": "images/leg-cn.png" },
+          { "const": "C", "title": "C H型钢带垫板", "x-solidcraft-image": "images/leg-c.png" }
+        ],
+        "x-solidcraft-visible-when": { "field": "support_type", "eq": "leg" }
       },
-      "web_thickness_mm": {
-        "type": "number",
-        "title": "腹板厚度 (mm)",
-        "default": 12,
-        "x-solidcraft-visible-when": {
-          "field": "use_standard_table",
-          "eq": false
-        }
+      "bracket_model": { "type": "string", "title": "支承式支座型号 (A/B)", "default": "A", "x-solidcraft-visible-when": { "field": "support_type", "eq": "bracket" } },
+      "ring_series": {
+        "type": "string",
+        "title": "刚性环型式 (NB/T 47065.5)",
+        "default": "A",
+        "oneOf": [
+          { "const": "A", "title": "A 型（轻型）" },
+          { "const": "B", "title": "B 型（重型）" }
+        ],
+        "x-solidcraft-visible-when": { "field": "support_type", "eq": "rigid_ring" }
       },
-      "base_plate_thickness_mm": {
-        "type": "number",
-        "title": "底板厚度 (mm)",
-        "default": 20,
-        "x-solidcraft-visible-when": {
-          "field": "use_standard_table",
-          "eq": false
-        }
-      },
-      "base_width_mm": {
-        "type": "number",
-        "title": "底板宽度 (mm)",
-        "description": "横向（垂直于筒体轴）宽度，默认 2000",
-        "default": 2000,
-        "x-solidcraft-visible-when": {
-          "field": "use_standard_table",
-          "eq": false
-        }
-      },
-      "with_wear_plate": {
-        "type": "boolean",
-        "title": "带耐磨板"
-      },
-      "wear_plate_thickness_mm": {
-        "type": "number",
-        "title": "耐磨板厚度 (mm)",
-        "description": "留空取筒体名义壁厚 δn",
-        "x-solidcraft-visible-when": {
-          "field": "with_wear_plate",
-          "eq": true
-        }
+      "material": {
+        "$ref": "#/$defs/material_default_q235b"
       },
       "if_revision": {
         "$ref": "#/$defs/if_revision"
@@ -188,9 +157,9 @@
     },
     "x-solidcraft-icon": "icons/insert-support.svg",
     "x-solidcraft-field-order": "declared",
-    "title": "鞍式支座",
+    "title": "设备支座",
     "x-solidcraft-sections": "collapsible",
-    "x-solidcraft-submit-label": "生成 / 更新鞍座"
+    "x-solidcraft-submit-label": "生成 / 更新支座"
   },
   "dialog_hook": true
 }
