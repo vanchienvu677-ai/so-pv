@@ -103,16 +103,22 @@ fn rank_to_code(rank: u8) -> &'static str {
 /// 按 TSG 21-2016 附件 A 图 A-1 / 图 A-2 推导单腔容器类别（含 A1.3.5(1) 压线就高）。
 pub fn classify_tsg21(medium_group: &str, design_pressure_mpa: f64, volume_m3: f64) -> Tsg21Result {
     const EPS: f64 = 1e-9;
-    if !design_pressure_mpa.is_finite()
-        || !volume_m3.is_finite()
-        || design_pressure_mpa < 0.0
-        || volume_m3 < 0.0
-    {
+    if !design_pressure_mpa.is_finite() || !volume_m3.is_finite() || volume_m3 < 0.0 {
         return Tsg21Result {
             category: "non_regulated",
             label: "非监检容器",
             regulated: false,
-            note: "设计压力或容积参数无效（非有限值或负值），按非监检占位并请核对输入".into(),
+            note: "设计压力或容积参数无效（非有限值或负容积），按非监检占位并请核对输入".into(),
+        };
+    }
+    if design_pressure_mpa < 0.0 {
+        return Tsg21Result {
+            category: "non_regulated",
+            label: "真空/外压待核",
+            regulated: false,
+            note: format!(
+                "设计压力 {design_pressure_mpa:.2} MPa 为负压（真空/外压），不适用 TSG 21 图 A-1/A-2 内压划类，请按外压容器规范核定"
+            ),
         };
     }
     let is_first = medium_group.trim().eq_ignore_ascii_case("first");
@@ -316,8 +322,11 @@ pub fn update(params: &Value) -> Result<Value, PluginError> {
                 ch.design_pressure_mpa = Some(p);
             }
             if let Some(p) = opt_f64(params, "work_pressure_mpa") {
-                if !p.is_finite() {
-                    return Err(invalid("work_pressure_mpa", "工作压力必须为有限数"));
+                if !p.is_finite() || !(-0.1..=100.0).contains(&p) {
+                    return Err(invalid(
+                        "work_pressure_mpa",
+                        "工作压力须在 -0.1 ~ 100 MPa 范围内",
+                    ));
                 }
                 ch.work_pressure_mpa = Some(p);
             }
@@ -347,10 +356,10 @@ pub fn update(params: &Value) -> Result<Value, PluginError> {
                     ));
                 }
                 ch.toxicity_hazard = Some(tox.to_string());
-                // TSG 21-2016 刚性规定：极度/高度危害介质一律归入第一组介质
-                if matches!(tox, "extreme" | "high") {
-                    ch.medium_group = Some("first".to_string());
-                }
+            }
+            // TSG 21-2016 刚性规定：无论字段更新顺序如何，极度/高度危害介质一律锁定为第一组介质
+            if matches!(ch.toxicity_hazard.as_deref(), Some("extreme" | "high")) {
+                ch.medium_group = Some("first".to_string());
             }
             if let Some(ca) = opt_f64(params, "corrosion_allowance_mm") {
                 if !ca.is_finite() || ca < 0.0 {
@@ -412,7 +421,11 @@ pub fn update(params: &Value) -> Result<Value, PluginError> {
 
             let (ch_cat, note) = match ch.design_pressure_mpa {
                 Some(p) if eff_v > 0.0 => {
-                    let mg = ch.medium_group.as_deref().unwrap_or("second");
+                    let mg = if matches!(ch.toxicity_hazard.as_deref(), Some("extreme" | "high")) {
+                        "first"
+                    } else {
+                        ch.medium_group.as_deref().unwrap_or("second")
+                    };
                     let res = classify_tsg21(mg, p, eff_v);
                     ch.vessel_category = res.category.to_string();
                     (res.category.to_string(), res.note)
@@ -569,5 +582,13 @@ mod tests {
         );
         assert_eq!(overall_category(&[mk("ch_1", "I"), mk("ch_2", "II")]), "II");
         assert_eq!(overall_category(&[mk("ch_1", "non_regulated")]), "");
+    }
+
+    #[test]
+    fn negative_pressure_returns_vacuum_note_not_invalid() {
+        let vac = classify_tsg21("second", -0.05, 1.5);
+        assert!(!vac.regulated);
+        assert_eq!(vac.label, "真空/外压待核");
+        assert!(vac.note.contains("负压"));
     }
 }

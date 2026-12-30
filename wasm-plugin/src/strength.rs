@@ -232,13 +232,25 @@ pub fn evaluate(doc: &Document) -> StrengthReport {
         .tech_spec
         .chambers
         .iter()
-        .any(|c| c.design_pressure_mpa.is_some_and(|v| v.is_finite() && v <= 0.0));
+        .any(|c| c.design_pressure_mpa.is_some_and(|v| v.is_finite() && v < 0.0));
+    let has_atm_only_chamber = doc
+        .tech_spec
+        .chambers
+        .iter()
+        .any(|c| c.design_pressure_mpa.is_some_and(|v| v.is_finite() && v == 0.0));
     if has_vacuum_chamber {
         rep.findings.push(StrengthFinding {
             severity: "warning",
             kind: "external_pressure_unverified",
             item: "design_pressure".into(),
-            message: "检测到设计压力 ≤ 0（纯真空或负压）腔体，当前初筛仅覆盖内压薄壁公式，请按 GB/T 150.3-2024 第 4 章另行完成外压失稳校核".into(),
+            message: "检测到设计压力 < 0（真空或负压）腔体，当前初筛仅覆盖内压薄壁公式，请按 GB/T 150.3-2024 第 4 章另行完成外压失稳校核".into(),
+        });
+    } else if has_atm_only_chamber && positive_chambers.is_empty() {
+        rep.findings.push(StrengthFinding {
+            severity: "info",
+            kind: "atmospheric_vessel",
+            item: "design_pressure".into(),
+            message: "当前设计压力为 0 MPa（常压容器），仅适用静液柱与结构刚度要求，不涉及内压薄壁强度红线".into(),
         });
     }
     if positive_chambers.len() >= 2 {
@@ -253,12 +265,6 @@ pub fn evaluate(doc: &Document) -> StrengthReport {
         });
     }
 
-    let ch = positive_chambers.iter().copied().max_by(|x, y| {
-        x.design_pressure_mpa
-            .unwrap_or(0.0)
-            .partial_cmp(&y.design_pressure_mpa.unwrap_or(0.0))
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
     let p_opt = positive_chambers
         .iter()
         .filter_map(|c| c.design_pressure_mpa)
@@ -279,7 +285,7 @@ pub fn evaluate(doc: &Document) -> StrengthReport {
     let phi = positive_chambers
         .iter()
         .filter_map(|c| c.weld_efficiency)
-        .filter(|&v| v.is_finite() && v > 0.5 && v <= 1.0)
+        .filter(|&v| v.is_finite() && (0.1..=1.0).contains(&v))
         .reduce(f64::min)
         .unwrap_or(0.85);
     let c2_default = positive_chambers
@@ -409,7 +415,7 @@ pub fn evaluate(doc: &Document) -> StrengthReport {
                 let ri = c.params.get("crown_radius_mm").and_then(|v| v.as_f64()).filter(|&v| v > 0.0).unwrap_or(di);
                 let r_k = c.params.get("knuckle_radius_mm").and_then(|v| v.as_f64()).filter(|&v| v > 0.0).unwrap_or(0.10 * di);
                 let m_factor = (3.0 + (ri / r_k).sqrt()) * 0.25;
-                safe_div(m_factor * p * di, 2.0 * st * phi - p)
+                safe_div(m_factor * p * ri, 2.0 * st * phi - 0.5 * p)
             }
             "cone" => {
                 let alpha_deg = c
@@ -543,18 +549,27 @@ pub fn evaluate(doc: &Document) -> StrengthReport {
                 .get("forged_neck")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
+            let has_repad = repad_tags.contains(&tag.trim().to_ascii_uppercase());
+            let parent_mat = att
+                .parent_id
+                .as_deref()
+                .and_then(|pid| a.main_components.iter().find(|c| c.id == pid))
+                .and_then(|c| c.params.get("material").and_then(|v| v.as_str()))
+                .unwrap_or("");
+            let is_crmo = crate::standards::data::materials_data::is_crmo_steel(parent_mat);
+            if has_repad && is_crmo {
+                rep.findings.push(StrengthFinding {
+                    severity: "error",
+                    kind: "crmo_forbid_repad",
+                    item: tag.to_string(),
+                    message: format!(
+                        "管口/人孔 {} 位于铬钼钢（{parent_mat}）壳体上但已配置补强圈，违反 NB/T 11025-2022 §1.3，请改用整体补强（厚壁/锻件接管）",
+                        tag
+                    ),
+                });
+            }
             let needs_repad = dn > 89.0 || (p > 2.5 && dn > 32.0);
-            if needs_repad
-                && !repad_tags.contains(&tag.trim().to_ascii_uppercase())
-                && !is_forged_neck
-            {
-                let parent_mat = att
-                    .parent_id
-                    .as_deref()
-                    .and_then(|pid| a.main_components.iter().find(|c| c.id == pid))
-                    .and_then(|c| c.params.get("material").and_then(|v| v.as_str()))
-                    .unwrap_or("");
-                let is_crmo = crate::standards::data::materials_data::is_crmo_steel(parent_mat);
+            if needs_repad && !has_repad && !is_forged_neck {
                 let reason = if dn > 89.0 {
                     format!("DN{dn:.0} > 89 mm")
                 } else {
@@ -567,7 +582,11 @@ pub fn evaluate(doc: &Document) -> StrengthReport {
                 };
                 rep.findings.push(StrengthFinding {
                     severity: "warning",
-                    kind: if is_crmo { "crmo_forbid_repad" } else { "nozzle_needs_repad" },
+                    kind: if is_crmo {
+                        "crmo_forbid_repad"
+                    } else {
+                        "nozzle_needs_repad"
+                    },
                     item: tag.to_string(),
                     message: format!(
                         "管口/人孔 {}（{reason}）超出 GB/T 150.3-2024 常规免补强条件，尚未配置补强{advice}",
@@ -655,29 +674,37 @@ pub fn evaluate(doc: &Document) -> StrengthReport {
         }
     }
 
-    // 3) TSG 21-2016 耐压试验压力校核（仅正压设计压力适用）
+    // 3) TSG 21-2016 耐压试验压力校核（逐正压腔检查）
     if let Some(p) = p_opt {
-        let test_med = ch.and_then(|c| c.test_medium.as_deref()).unwrap_or("water");
-        let coeff = if test_med.eq_ignore_ascii_case("air") || test_med.eq_ignore_ascii_case("nitrogen")
-        {
-            1.10
-        } else {
-            1.25
-        };
-        let pt_min = ((coeff * p * max_stress_ratio) * 100.0).ceil() / 100.0;
-        rep.min_required_test_pressure_mpa = Some(pt_min);
-        if let Some(pt_set) = ch.and_then(|c| c.test_pressure_mpa).filter(|&v| v > 0.0) {
-            if pt_set + 0.01 < pt_min {
-                rep.findings.push(StrengthFinding {
-                    severity: "error",
-                    kind: "test_pressure_low",
-                    item: "tech_spec".into(),
-                    message: format!(
-                        "设定试验压力 {pt_set:.2} MPa 低于 TSG 21-2016 最小要求 {pt_min:.2} MPa（{coeff:.2}×{p:.2}×[σ]/[σ]^t）"
-                    ),
-                });
+        let mut worst_pt_min = 0.0_f64;
+        for pc in &positive_chambers {
+            let pc_p = pc.design_pressure_mpa.unwrap_or(p);
+            let test_med = pc.test_medium.as_deref().unwrap_or("water");
+            let coeff = if test_med.eq_ignore_ascii_case("air") || test_med.eq_ignore_ascii_case("nitrogen")
+            {
+                1.10
+            } else {
+                1.25
+            };
+            let pt_min = ((coeff * pc_p * max_stress_ratio) * 100.0).ceil() / 100.0;
+            if pt_min > worst_pt_min {
+                worst_pt_min = pt_min;
+            }
+            if let Some(pt_set) = pc.test_pressure_mpa.filter(|&v| v > 0.0) {
+                if pt_set + 0.01 < pt_min {
+                    rep.findings.push(StrengthFinding {
+                        severity: "error",
+                        kind: "test_pressure_low",
+                        item: pc.id.clone(),
+                        message: format!(
+                            "腔体 {} 设定试验压力 {pt_set:.2} MPa 低于 TSG 21-2016 最小要求 {pt_min:.2} MPa（{coeff:.2}×{pc_p:.2}×[σ]/[σ]^t）",
+                            pc.name
+                        ),
+                    });
+                }
             }
         }
+        rep.min_required_test_pressure_mpa = Some(worst_pt_min);
     }
 
     rep.error_count = rep
@@ -1057,5 +1084,114 @@ mod tests {
         });
         let r = evaluate(&doc);
         assert!(r.findings.iter().any(|f| f.kind == "crmo_forbid_repad" && f.item == "N1"));
+    }
+
+    #[test]
+    fn v099_crmo_with_actual_repad_is_error_and_low_phi_and_atm_checked() {
+        let mut doc = Document::default();
+        doc.tech_spec.chambers.push(Chamber {
+            id: "ch_1".into(),
+            name: "主腔".into(),
+            vessel_category: "II".into(),
+            design_pressure_mpa: Some(1.6),
+            work_pressure_mpa: Some(1.4),
+            design_temp_c: Some(200.0),
+            medium: Some("油品".into()),
+            medium_group: Some("second".into()),
+            toxicity_hazard: Some("mild".into()),
+            corrosion_allowance_mm: Some(2.0),
+            weld_efficiency: Some(0.45),
+            ndt_method: None,
+            ndt_ratio_pct: None,
+            ndt_grade: None,
+            pwht: Some(true),
+            test_medium: Some("water".into()),
+            test_position: None,
+            test_pressure_mpa: None,
+            extra: Map::new(),
+        });
+        let a = doc.assembly_mut();
+        a.main_components.push(MainComponent {
+            id: "sh_1".into(),
+            kind: "shell".into(),
+            component: "筒节".into(),
+            params: json!({
+                "diameter_mm": 1000.0,
+                "nominal_thickness_mm": 12.0,
+                "material": "15CrMoR"
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: Map::new(),
+        });
+        a.attachments.push(Attachment {
+            id: "noz_1".into(),
+            kind: "nozzle_manhole".into(),
+            parent_id: Some("sh_1".into()),
+            component: Some("N1".into()),
+            params: json!({ "tag": "N1", "dn": 150.0, "pressure_rating": "PN25" })
+                .as_object()
+                .cloned()
+                .unwrap(),
+            extra: Map::new(),
+        });
+        a.attachments.push(Attachment {
+            id: "rep_1".into(),
+            kind: "repad".into(),
+            parent_id: Some("sh_1".into()),
+            component: Some("R1".into()),
+            params: json!({ "nozzle_tag": "N1" })
+                .as_object()
+                .cloned()
+                .unwrap(),
+            extra: Map::new(),
+        });
+        let r = evaluate(&doc);
+        // 1) 铬钼钢真装补强圈必须报 error 级 crmo_forbid_repad
+        assert!(
+            r.findings
+                .iter()
+                .any(|f| f.kind == "crmo_forbid_repad" && f.severity == "error" && f.item == "N1"),
+            "实际安装补强圈未报 error: {:?}",
+            r.findings
+        );
+        // 2) 低焊缝系数 phi=0.45 不得被静默抬成 0.85：1.6*1000/(2*169*0.45-1.6)+2.3 ≈ 12.9 > 12.0，必报 under_thick
+        assert!(
+            r.findings.iter().any(|f| f.kind == "thickness_insufficient"),
+            "低焊缝系数 0.45 未生效: {:?}",
+            r.findings
+        );
+
+        // 3) 纯常压 0.0 MPa 不应误报真空/负压外压告警
+        let mut atm = Document::default();
+        atm.tech_spec.chambers.push(Chamber {
+            id: "ch_atm".into(),
+            name: "常压腔".into(),
+            vessel_category: "non_regulated".into(),
+            design_pressure_mpa: Some(0.0),
+            work_pressure_mpa: None,
+            design_temp_c: Some(50.0),
+            medium: None,
+            medium_group: None,
+            toxicity_hazard: None,
+            corrosion_allowance_mm: None,
+            weld_efficiency: None,
+            ndt_method: None,
+            ndt_ratio_pct: None,
+            ndt_grade: None,
+            pwht: None,
+            test_medium: None,
+            test_position: None,
+            test_pressure_mpa: None,
+            extra: Map::new(),
+        });
+        let ra = evaluate(&atm);
+        assert!(
+            !ra.findings.iter().any(|f| f.kind == "external_pressure_unverified"),
+            "常压 0 MPa 不应误报负压: {:?}",
+            ra.findings
+        );
+        assert!(ra.findings.iter().any(|f| f.kind == "atmospheric_vessel"));
     }
 }

@@ -340,12 +340,68 @@ pub(super) fn push_nozzle_rows(
                         .and_then(|v| v.as_str())
                         .unwrap_or("flange_face");
                     let len = proj + inner;
+                    let flg_std = att
+                        .params
+                        .get("flange_standard")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("HG/T 20592-2009");
+                    let rating = att
+                        .params
+                        .get("pressure_rating")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("PN16");
+                    let flg_type = att
+                        .params
+                        .get("flange_type")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("WN");
+                    let facing = att
+                        .params
+                        .get("facing")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("RF");
+                    let facing_up = facing.trim().to_ascii_uppercase();
+                    let is_bl_type = flg_type.eq_ignore_ascii_case("BL");
+                    let flg_dims = if with_flange && flg_od > od && flg_t > 0.0 {
+                        Some(crate::catalog::flange_dims_by_type(
+                            flg_std, flg_type, rating, dn, od,
+                        ))
+                    } else {
+                        None
+                    };
+                    let rf_od = att
+                        .params
+                        .get("rf_od_mm")
+                        .or_else(|| att.params.get("flange_rf_od_mm"))
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or_else(|| flg_dims.as_ref().map(|d| d.rf_od_mm).unwrap_or(0.0));
+                    let rf_h = if facing_up == "FF" || is_bl_type || rf_od <= od + 4.0 {
+                        0.0
+                    } else {
+                        let std_h = flg_dims.as_ref().map(|d| d.rf_height_mm).unwrap_or(0.0);
+                        if std_h > 0.0 {
+                            std_h
+                        } else {
+                            let rating_up = rating.to_ascii_uppercase();
+                            if rating_up.contains("600")
+                                || rating_up.contains("900")
+                                || rating_up.contains("1500")
+                                || rating_up.contains("2500")
+                                || rating_up.contains("PN100")
+                                || rating_up.contains("PN160")
+                            {
+                                6.4
+                            } else {
+                                2.0
+                            }
+                        }
+                    };
                     let pipe_net_len = if with_flange
                         && flg_od > od
                         && flg_t > 0.0
                         && proj_from == "flange_face"
                     {
-                        (proj - flg_t).max(0.0) + inner
+                        (proj - (flg_t + rf_h)).max(0.0) + inner
                     } else {
                         len
                     };
@@ -385,51 +441,7 @@ pub(super) fn push_nozzle_rows(
                     });
                     next_no += 1;
 
-                    let flg_std = att
-                        .params
-                        .get("flange_standard")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("HG/T 20592-2009");
-                    let rating = att
-                        .params
-                        .get("pressure_rating")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("PN16");
-                    let flg_type = att
-                        .params
-                        .get("flange_type")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("WN");
-                    let facing = att
-                        .params
-                        .get("facing")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("RF");
-
                     if with_flange && flg_od > od && flg_t > 0.0 {
-                        let is_bl_type = flg_type.eq_ignore_ascii_case("BL");
-                        let rating_up = rating.to_ascii_uppercase();
-                        let rf_od = att
-                            .params
-                            .get("rf_od_mm")
-                            .or_else(|| att.params.get("flange_rf_od_mm"))
-                            .and_then(|v| v.as_f64())
-                            .unwrap_or(0.0);
-                        let rf_h = if rf_od > od + 4.0 && !is_bl_type {
-                            if rating_up.contains("600")
-                                || rating_up.contains("900")
-                                || rating_up.contains("1500")
-                                || rating_up.contains("2500")
-                                || rating_up.contains("PN100")
-                                || rating_up.contains("PN160")
-                            {
-                                6.4
-                            } else {
-                                2.0
-                            }
-                        } else {
-                            0.0
-                        };
                         let flg_base_t = (flg_t - rf_h).max(0.0);
                         let flg_area = if is_bl_type {
                             (flg_od * 0.5).powi(2)
@@ -441,12 +453,33 @@ pub(super) fn push_nozzle_rows(
                         } else {
                             0.0
                         };
-                        let hub_od = att.params.get("hub_od_mm").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                        let hub_len = att.params.get("hub_len_mm").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                        let hub_mm3 = if !is_bl_type && hub_od > od + 0.5 && hub_len > 0.0 {
+                        let hub_od = att
+                            .params
+                            .get("hub_od_mm")
+                            .and_then(|v| v.as_f64())
+                            .filter(|&v| v > 0.0)
+                            .unwrap_or_else(|| flg_dims.as_ref().map(|d| d.hub_od_mm).unwrap_or(0.0));
+                        let hub_len = att
+                            .params
+                            .get("hub_len_mm")
+                            .and_then(|v| v.as_f64())
+                            .filter(|&v| v > 0.0)
+                            .unwrap_or_else(|| {
+                                flg_dims.as_ref().map(|d| d.hub_height_mm).unwrap_or(0.0)
+                            });
+                        let hub_mm3 = if !is_bl_type
+                            && matches!(
+                                flg_type.to_ascii_uppercase().as_str(),
+                                "WN" | "SO" | "SW" | "LWN"
+                            )
+                            && hub_od > od + 0.5
+                            && hub_len > 0.0
+                        {
                             let r1 = od * 0.5;
                             let r2 = hub_od * 0.5;
-                            (PI * hub_len / 3.0 * (r1 * r1 + r1 * r2 + r2 * r2) - PI * r_i * r_i * hub_len).max(0.0)
+                            (PI * hub_len / 3.0 * (r1 * r1 + r1 * r2 + r2 * r2)
+                                - PI * r_i * r_i * hub_len)
+                                .max(0.0)
                         } else {
                             0.0
                         };

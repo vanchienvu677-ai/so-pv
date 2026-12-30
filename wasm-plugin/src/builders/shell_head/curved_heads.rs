@@ -62,6 +62,12 @@ pub fn insert_head(raw: &Value) -> Result<Value, PluginError> {
         return Err(invalid("nominal_thickness_mm", "壁厚需在 2 ~ 200 mm 之间"));
     }
     if let Some(min_t) = input.min_formed_thickness_mm {
+        if !min_t.is_finite() || min_t < 2.0 {
+            return Err(invalid(
+                "min_formed_thickness_mm",
+                "最小成形厚度须为不小于 2 mm 的有限值",
+            ));
+        }
         if min_t > t {
             return Err(invalid(
                 "min_formed_thickness_mm",

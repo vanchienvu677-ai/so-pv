@@ -312,14 +312,24 @@ pub fn analyze(doc: &Document, opts: &CheckOptions) -> CheckReport {
                 let dx = n1.axial_mm - n2.axial_mm;
                 let a1 = n1.angle_deg * PI / 180.0;
                 let a2 = n2.angle_deg * PI / 180.0;
+                let is_head_kind = |k: &str| {
+                    matches!(
+                        k,
+                        "elliptical_head" | "dished_head" | "spherical_head" | "flat_head" | "head"
+                    )
+                };
                 let r1 = if n1.radial_offset_mm > 1.0 {
                     n1.radial_offset_mm
+                } else if is_head_kind(kind) {
+                    0.0
                 } else {
                     ro
                 };
-                let r2 = if let Some(&(ro2, _, _, _)) = main_info.get(n2.parent_id.as_str()) {
-                    if n2.radial_offset_mm > 1.0 {
-                        n2.radial_offset_mm
+                let r2 = if n2.radial_offset_mm > 1.0 {
+                    n2.radial_offset_mm
+                } else if let Some(&(ro2, _, _, kind2)) = main_info.get(n2.parent_id.as_str()) {
+                    if is_head_kind(kind2) {
+                        0.0
                     } else {
                         ro2
                     }

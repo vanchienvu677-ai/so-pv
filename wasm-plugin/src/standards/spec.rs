@@ -191,7 +191,7 @@ pub fn validate_sight_glass_dn(dn: f64) -> Result<(), PluginError> {
 
 pub fn validate_ear_lug_model(model: &str) -> Result<(), PluginError> {
     let m = model.trim().to_ascii_uppercase();
-    let ok = matches!(m.chars().next(), Some('A' | 'B' | 'C'))
+    let ok = matches!(m.chars().next(), Some('A'..='C'))
         && m[1..].parse::<u32>().ok().is_some_and(|n| (1..=8).contains(&n));
     if !ok {
         return Err(invalid(

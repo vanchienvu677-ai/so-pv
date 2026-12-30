@@ -312,7 +312,7 @@ pub(super) fn build_skirt(
             cmd(
                 "solid.cylinder",
                 json!({
-                    "radius": sm_r_in + sm_wall,
+                    "radius": sm_r_out,
                     "height": sm_in + sm_len * 0.5,
                     "base": [hole_x, r_out - sm_in, 0.0],
                     "axis": [0.0, 1.0, 0.0],

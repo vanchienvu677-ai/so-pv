@@ -39,7 +39,7 @@ pub(in crate::builders::accessory) fn build_safety_valve(
     let flg_out_std = catalog::flange_dims_by_type("HG/T 20592-2009", "WN", "PN16", out_dn, out_pipe_od);
     let in_r = in_pipe_od * 0.5;
     let out_r = out_pipe_od * 0.5;
-    let in_bore_r = (in_r - 4.0).max(in_dn * 0.42).max(6.0);
+    let in_bore_r = safety_inlet_bore_r(in_r, in_dn, 6.0);
     let out_bore_r = (out_r - 4.0).max(out_dn * 0.42).max(8.0);
     let gsk_in = catalog::pn_gasket_dims(&pn_str, in_dn);
     let gsk_in_out = gsk_in.map(|g| g.d4_mm * 0.5).unwrap_or(flg_in_std.rf_od_mm * 0.5);
@@ -62,6 +62,7 @@ pub(in crate::builders::accessory) fn build_safety_valve(
             mount_base,
             d,
             in_r,
+            in_bore_r,
             &flg_in_std,
             gsk_in_out,
             gsk_in_in,
@@ -424,9 +425,9 @@ pub(in crate::builders::accessory) fn build_safety_valve(
                     "radius": in_bore_r,
                     "height": sv.inlet_to_center_mm + 16.0,
                     "base": [
-                        valve_base[0] - d[0] * 0.5,
-                        valve_base[1] - d[1] * 0.5,
-                        valve_base[2] - d[2] * 0.5,
+                        valve_base[0] - d[0] * 0.7,
+                        valve_base[1] - d[1] * 0.7,
+                        valve_base[2] - d[2] * 0.7,
                     ],
                     "axis": d,
                     "operation": "cut",

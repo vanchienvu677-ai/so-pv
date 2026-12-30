@@ -117,7 +117,7 @@ fn form_target_for_receipt(doc: &Document, row_id: &str) -> Option<(&'static str
             .assembly()
             .and_then(|a| form_target_for_row(doc, &a.id))
             .or_else(|| Some(("pv-tech-spec", json!({})))),
-        "r_mass" => Some(("pv-refresh", json!({}))),
+        "r_mass" => None,
         _ => None,
     }
 }

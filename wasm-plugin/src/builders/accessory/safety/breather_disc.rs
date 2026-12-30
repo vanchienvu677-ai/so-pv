@@ -31,7 +31,7 @@ pub(in crate::builders::accessory) fn build_breather_or_arrestor(
     let flg_r = flg_std.od_mm * 0.5;
     let flg_t = flg_std.thickness_mm.max(14.0);
     let pipe_r = pipe_od * 0.5;
-    let bore_r = (pipe_r - 4.0).max(rec_dn * 0.42).max(8.0);
+    let bore_r = safety_inlet_bore_r(pipe_r, rec_dn, 8.0);
     let gsk = catalog::pn_gasket_dims("PN10", rec_dn);
     let g_out = gsk.map(|g| g.d4_mm * 0.5).unwrap_or(flg_std.rf_od_mm * 0.5);
     let g_in = gsk.map(|g| g.d1_mm * 0.5).unwrap_or(bore_r);
@@ -48,7 +48,7 @@ pub(in crate::builders::accessory) fn build_breather_or_arrestor(
             tools: Vec::new(),
         }
     } else if ctx.is_vertical && !ctx.is_head {
-        build_vertical_elbow_stub(&bname, mount_base, d, pipe_r, &flg_std, g_out, g_in)?
+        build_vertical_elbow_stub(&bname, mount_base, d, pipe_r, bore_r, &flg_std, g_out, g_in)?
     } else {
         build_mount_nozzle_stub(&bname, mount_base, d, u, v, pipe_r, &flg_std, g_out, g_in)?
     };
@@ -304,9 +304,9 @@ pub(in crate::builders::accessory) fn build_breather_or_arrestor(
                     "radius": bore_r,
                     "height": vert_cut_h,
                     "base": [
-                        valve_base[0] - d[0] * 0.5,
-                        valve_base[1] - d[1] * 0.5,
-                        valve_base[2] - d[2] * 0.5,
+                        valve_base[0] - d[0] * 0.7,
+                        valve_base[1] - d[1] * 0.7,
+                        valve_base[2] - d[2] * 0.7,
                     ],
                     "axis": d,
                     "operation": "cut",

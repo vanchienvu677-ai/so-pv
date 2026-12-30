@@ -1,4 +1,4 @@
-//! so-pv（湖阳 PV 压力容器）—— SolidCraft Wasm 插件入口（v0.9.4）。
+//! so-pv（湖阳 PV 压力容器）—— SolidCraft Wasm 插件入口（v0.9.9）。
 //!
 //! 已打通的全套压力容器参数化建模链路：
 //! - `storage@0.1` Schema v2 的读写、乐观锁校验与失败回滚；
@@ -303,7 +303,6 @@ impl Guest for SoPv {
                 json!({ "ok": true })
             }
             "pv-adopt" => adopt::dispatch(&p)?,
-            "pv-adopt-confirm" => adopt::confirm(&p)?,
             "pv-delete" => reconcile::delete_component(&p)?,
             "insert-shell" => {
                 reconcile::execute_insert("insert-shell", &p, builders::shell_head::insert_shell)?
@@ -489,7 +488,6 @@ impl Guest for SoPv {
                     | "pv-wizard-horizontal-tank"
                     | "pv-batch-nozzle"
                     | "pv-adopt"
-                    | "pv-adopt-confirm"
                     | "pv-delete"
                     | "insert-shell"
                     | "insert-head"

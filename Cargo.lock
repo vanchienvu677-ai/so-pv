@@ -181,7 +181,7 @@ dependencies = [
 
 [[package]]
 name = "so-pv-wasm"
-version = "0.9.8"
+version = "0.9.9"
 dependencies = [
  "pv-schema",
  "serde",

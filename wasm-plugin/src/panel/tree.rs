@@ -807,12 +807,16 @@ fn push_receipts(
     // 3) TSG 21-2016 容器划类一致性（多腔设备按各腔取最高类别，检测容积变化导致的凭证过期）
     let saved_cat = doc.tech_spec.vessel_category.trim();
     let chamber_count = doc.tech_spec.chambers.len();
-    let cat_rank = |c: &str| match c {
-        "III" => 3,
-        "II" => 2,
-        "I" => 1,
-        _ => 0,
-    };
+    let has_vac_only = doc
+        .tech_spec
+        .chambers
+        .iter()
+        .any(|c| c.design_pressure_mpa.is_some_and(|v| v.is_finite() && v < 0.0))
+        && !doc
+            .tech_spec
+            .chambers
+            .iter()
+            .any(|c| c.design_pressure_mpa.is_some_and(|v| v.is_finite() && v > 0.0));
     let live_worst = doc
         .tech_spec
         .chambers
@@ -825,17 +829,30 @@ fn push_receipts(
             } else {
                 mg
             };
-            Some((p, crate::tech_spec::classify_tsg21(eff_mg, p, metrics.volume_m3.max(0.001))))
+            let ch_vol = c
+                .extra
+                .get("volume_m3")
+                .and_then(|v| v.as_f64())
+                .filter(|&v| v.is_finite() && v > 0.0)
+                .unwrap_or_else(|| metrics.volume_m3.max(0.001));
+            Some((p, ch_vol, crate::tech_spec::classify_tsg21(eff_mg, p, ch_vol)))
         })
-        .max_by_key(|(p, r)| (cat_rank(r.category), (*p * 1000.0) as i64));
-    if saved_cat.is_empty() || live_worst.is_none() {
+        .max_by_key(|(p, _, r)| (crate::tech_spec::category_rank(r.category), (*p * 1000.0) as i64));
+    if has_vac_only {
+        rows.push((
+            "r_tsg21",
+            "TSG 21-2016 划类",
+            "⚠️ 外压待核".into(),
+            "负压/真空容器不适用内压图 A-1/A-2 划类，请按外压容器核定".into(),
+        ));
+    } else if saved_cat.is_empty() || live_worst.is_none() {
         rows.push((
             "r_tsg21",
             "TSG 21-2016 划类",
             "⚠️ 待核定".into(),
             "尚未填写设计压力或生成容器类别".into(),
         ));
-    } else if let Some((p, live_res)) = live_worst {
+    } else if let Some((p, ch_vol, live_res)) = live_worst {
         let ch_note = if chamber_count >= 2 {
             format!(" · {chamber_count}腔就高")
         } else {
@@ -847,8 +864,8 @@ fn push_receipts(
                 "TSG 21-2016 划类",
                 "⚠️ 已过期".into(),
                 format!(
-                    "容积已变为 {:.2}m³，当前应为{}{ch_note}（请重核特性表）",
-                    metrics.volume_m3, live_res.label
+                    "容积已变为 {ch_vol:.2}m³，当前应为{}{ch_note}（请重核特性表）",
+                    live_res.label
                 ),
             ));
         } else {
@@ -857,9 +874,8 @@ fn push_receipts(
                 "TSG 21-2016 划类",
                 "✅ 通过".into(),
                 format!(
-                    "{} · p={p:.2} MPa · V={:.2} m³{ch_note}",
-                    crate::tech_spec::category_label(saved_cat),
-                    metrics.volume_m3
+                    "{} · p={p:.2} MPa · V={ch_vol:.2} m³{ch_note}",
+                    crate::tech_spec::category_label(saved_cat)
                 ),
             ));
         }
@@ -905,13 +921,26 @@ fn push_receipts(
 
     // 5) GB/T 150.3-2024 内压壁厚与法兰超压红线校核
     let str_rep = crate::strength::evaluate(doc);
+    let has_ext_warn = str_rep
+        .findings
+        .iter()
+        .any(|f| f.kind == "external_pressure_unverified");
     if !str_rep.has_design_pressure {
-        rows.push((
-            "r_strength",
-            "GB/T 150.3-2024 强度",
-            "⚠️ 待核定".into(),
-            "尚未填写设计压力（请完善技术特性表）".into(),
-        ));
+        if has_ext_warn {
+            rows.push((
+                "r_strength",
+                "GB/T 150.3-2024 强度",
+                "⚠️ 外压待核".into(),
+                "负压/真空容器须按 GB/T 150.3 第 4 章另行完成外压失稳校核".into(),
+            ));
+        } else {
+            rows.push((
+                "r_strength",
+                "GB/T 150.3-2024 强度",
+                "⚠️ 待核定".into(),
+                "尚未填写设计压力（请完善技术特性表）".into(),
+            ));
+        }
     } else {
         let hard_errs = str_rep
             .findings
@@ -921,7 +950,7 @@ fn push_receipts(
         let repad_warns = str_rep
             .findings
             .iter()
-            .filter(|f| f.kind == "nozzle_needs_repad")
+            .filter(|f| matches!(f.kind, "nozzle_needs_repad" | "crmo_forbid_repad"))
             .count();
         if hard_errs > 0 {
             let first_msg = str_rep

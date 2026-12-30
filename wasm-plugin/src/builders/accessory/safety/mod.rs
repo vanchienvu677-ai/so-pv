@@ -89,6 +89,10 @@ fn rot_axis_angle(bx: [f64; 3], by: [f64; 3]) -> Option<([f64; 3], f64)> {
 }
 
 
+pub(super) fn safety_inlet_bore_r(pipe_r: f64, dn: f64, min_r: f64) -> f64 {
+    (pipe_r - 4.0).max(dn * 0.42).max(min_r)
+}
+
 /// 立式容器筒壁侧壁安装安全阀/呼吸阀/阻火器时，用水平短接管 + 90° 解析圆环弯头将其转为严格竖直向上（+X，旋 -90° 后为 +Z）。
 #[allow(clippy::too_many_arguments)]
 fn build_vertical_elbow_stub(
@@ -96,6 +100,7 @@ fn build_vertical_elbow_stub(
     mount_base: [f64; 3],
     d: [f64; 3],
     pipe_r: f64,
+    bore_r: f64,
     flg_std: &catalog::FlangeDims,
     gsk_r_out: f64,
     gsk_r_in: f64,
@@ -104,7 +109,8 @@ fn build_vertical_elbow_stub(
     let flg_t = flg_std.thickness_mm.max(14.0);
     let gsk_t = 4.5;
     let reach = (flg_r + 65.0).max(105.0);
-    let bend_r = (pipe_r * 3.0).clamp(45.0, 140.0);
+    // 取消 140 mm 硬上限：保证 DN250 等大口径呼吸阀内弧半径仍 ≥ 0.5 * pipe_r + 15 mm，杜绝自交畸变
+    let bend_r = (pipe_r * 3.0).max(45.0).max(pipe_r * 1.5 + 15.0);
     let valve_axis = [1.0, 0.0, 0.0];
     let valve_u = d; // 排放口背离塔体朝径向外侧
     let valve_v = [
@@ -113,7 +119,6 @@ fn build_vertical_elbow_stub(
         valve_axis[0] * valve_u[1] - valve_axis[1] * valve_u[0],
     ];
 
-    let bore_r = (pipe_r - (pipe_r * 0.14).clamp(3.0, 8.0)).max(6.0);
     // 1) 先实心构建水平加强管座（外径 pipe_r + 3.0，消除与弯头入口 360° 零角相切退化）、90° 圆环弯头与配对法兰
     let stub_pipe = format!("{bname}_接管短节");
     cmd(
