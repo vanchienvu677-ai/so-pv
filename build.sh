@@ -42,10 +42,20 @@ manifest = json.loads((stage / "plugin.json").read_text(encoding="utf-8"))
 version = manifest["version"]
 out = root / "dist" / f"so-pv-{version}.zip"
 files = [stage / "plugin.json", stage / "plugin.wasm"]
-for d in ("layouts", "tests", "icons", "images"):
+# 发布 zip 不打包 tests/（测试已在上一步暂存目录运行），并排除缓存/系统垃圾文件，避开宿主 256 条目上限
+for d in ("layouts", "icons", "images"):
     base = stage / d
     if base.exists():
-        files.extend(sorted(p for p in base.rglob("*") if p.is_file()))
+        files.extend(
+            sorted(
+                p
+                for p in base.rglob("*")
+                if p.is_file()
+                and "__pycache__" not in p.parts
+                and p.suffix != ".pyc"
+                and p.name != ".DS_Store"
+            )
+        )
 with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as z:
     for p in files:
         z.write(p, p.relative_to(stage).as_posix())

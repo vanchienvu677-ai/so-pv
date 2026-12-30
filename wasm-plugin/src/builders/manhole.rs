@@ -1230,8 +1230,10 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         ]
     };
 
-    // 壳体内侧嵌入余量：消除大口径圆筒短节边缘的月牙形悬空缝。
-    let neck_embed = if parent.kind == "shell" {
+    // 壳体内侧嵌入余量：消除大口径圆筒短节或封头偏心斜坡处的月牙形悬空缝。
+    let neck_embed = if parent.kind == "flat_head" {
+        t_parent
+    } else {
         let r_out = di / 2.0 + t_parent;
         let r_pipe = od / 2.0;
         let sagitta = if r_out > r_pipe {
@@ -1239,9 +1241,11 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         } else {
             0.0
         };
-        sagitta + t_parent
-    } else {
-        t_parent
+        if parent.kind == "shell" {
+            sagitta + t_parent
+        } else {
+            (sagitta + t_parent * 2.0).min(di * 0.18)
+        }
     };
 
     let is_vertical = doc

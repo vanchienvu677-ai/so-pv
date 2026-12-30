@@ -357,16 +357,29 @@
     },
     {
       "widget": {
-        "chart": {
-          "kind": "bar",
-          "series": [
+        "table": {
+          "bind": "/chart/mass_rows",
+          "row_id": "id",
+          "columns": [
             {
-              "label": "各部质量 (kg)",
-              "role": "accent",
-              "x": "/chart/mass/x",
-              "y": "/chart/mass/y"
+              "key": "part",
+              "label": "部位分类",
+              "unit": null
+            },
+            {
+              "key": "mass_kg",
+              "label": "质量",
+              "unit": "kg"
+            },
+            {
+              "key": "ratio",
+              "label": "占比",
+              "unit": "%"
             }
-          ]
+          ],
+          "select": "none",
+          "on_select": null,
+          "on_edit": null
         }
       }
     },
@@ -383,7 +396,7 @@
     },
     {
       "widget": {
-        "text": "质量分布柱状图横轴：1 筒节 · 2 封头/锥段 · 3 管口/人孔/法兰 · 4 支座/加强圈 · 5 管束/盘管 · 6 内件/附件"
+        "text": "各部质量汇总（当前宿主版本暂未绘制柱状图，先以表格呈现）"
       }
     },
     {

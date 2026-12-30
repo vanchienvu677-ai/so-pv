@@ -147,6 +147,31 @@
           "eq": "lifting_lug"
         }
       },
+      "lug_series": {
+        "type": "integer",
+        "title": "吊耳系列号（如 15t 区分系列 1/2）",
+        "x-solidcraft-visible-when": {
+          "field": "accessory_type",
+          "eq": "lifting_lug"
+        }
+      },
+      "pressure_rating": {
+        "type": "string",
+        "title": "压力等级（如 PN16 / PN40）",
+        "x-solidcraft-visible-when": {
+          "field": "accessory_type",
+          "in": ["sight_glass", "level_gauge", "safety_valve", "rupture_disc", "spectacle_blind"]
+        }
+      },
+      "cut_opening": {
+        "type": "boolean",
+        "title": "在父筒节同步开孔",
+        "default": false,
+        "x-solidcraft-visible-when": {
+          "field": "accessory_type",
+          "eq": "sight_glass"
+        }
+      },
       "is_tailing": {
         "type": "boolean",
         "title": "溜尾吊耳 (HG/T 21574-2018)",

@@ -9,7 +9,8 @@ use crate::craft::plugin::types::PluginError;
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VesselOrientation {
-    /// 卧式：主轴 `+X`，沿 `+X` 看 0° 为 `+Y`，顺时针（90° 为 `-Z`）。
+    /// 卧式：主轴 `+X`，`radial_dir(a) = [0, cos a, -sin a]`；
+    /// 水平侧面 `0°=+Y`、`180°=-Y`，**罐顶为 `270° (+Z)`、罐底为 `90° (-Z)`**（与鞍座/向导/人孔一致）。
     Horizontal,
     /// 立式：主轴 `+Z`，沿 `-Z` 俯视 0° 为 `+Y`，顺时针（90° 为 `+X`）。
     Vertical,
@@ -40,8 +41,8 @@ impl VesselOrientation {
     }
 }
 
-/// 方位角 → 径向单位向量。卧式：沿 +X 看，0° 为 +Y，顺时针。
-/// 该约定与 Schema `angle_convention.horizontal` 一致，PoC 目视确认后冻结。
+/// 方位角 → 径向单位向量。卧式：`0°=+Y`、`90°=-Z`（罐底）、`180°=-Y`、`270°=+Z`（罐顶）。
+/// 保持与 `saddle`/`wizard`/`manhole` 现有几何方位一致，避免破坏已保存模型。
 pub fn radial_dir(angle_deg: f64) -> [f64; 3] {
     let a = angle_deg.to_radians();
     [0.0, a.cos(), -a.sin()]

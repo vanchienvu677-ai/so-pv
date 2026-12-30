@@ -68,7 +68,32 @@ fn pricing(params: &Value) -> Pricing {
 }
 
 fn is_purchased(category: &str) -> bool {
-    matches!(category, "法兰" | "垫片" | "紧固件" | "外购传动件")
+    matches!(
+        category,
+        "法兰" | "盲板法兰" | "设备法兰" | "垫片" | "紧固件" | "外购传动件"
+    )
+}
+
+fn is_purchased_row(r: &BomRow) -> bool {
+    if is_purchased(&r.category) {
+        return true;
+    }
+    // 附件类中属于标准外购的安全附件/仪表/对焊管件按外购件计价，避免错按自制材料+制作计价
+    if r.category == "附件" {
+        let n = r.name.as_str();
+        return n.contains("安全阀")
+            || n.contains("爆破片")
+            || n.contains("呼吸阀")
+            || n.contains("阻火器")
+            || n.contains("视镜")
+            || n.contains("液位计")
+            || n.contains("弯头")
+            || n.contains("三通")
+            || n.contains("异径管")
+            || n.contains("管帽")
+            || n.contains("盲板");
+    }
+    false
 }
 
 fn esc(s: &str) -> String {
@@ -99,7 +124,7 @@ fn quote_from_bom(doc: &Document, bom: &Value, params: &Value) -> Value {
 
     for r in &rows {
         let mass = r.total_mass_kg.max(0.0);
-        let purchased = is_purchased(&r.category);
+        let purchased = is_purchased_row(r);
         let (basis, unit_price, material_cost, purchased_cost, fabrication_cost) = if purchased {
             (
                 "外购件",
@@ -773,5 +798,28 @@ mod tests {
             assert!(html.contains(needle), "打印资料包缺少内容：{needle}");
         }
         assert!(pack["markdown"].as_str().unwrap().contains("含税总价"));
+    }
+
+    #[test]
+    fn purchased_classification_covers_blind_vessel_flange_and_safety_accessories() {
+        let mk = |category: &str, name: &str| BomRow {
+            item_no: 1,
+            id: "x".into(),
+            category: category.into(),
+            name: name.into(),
+            spec: String::new(),
+            standard: String::new(),
+            material: String::new(),
+            qty: 1,
+            unit_mass_kg: 1.0,
+            total_mass_kg: 1.0,
+            blank_note: String::new(),
+        };
+        assert!(is_purchased_row(&mk("盲板法兰", "N1 盲板法兰")));
+        assert!(is_purchased_row(&mk("设备法兰", "容器设备法兰")));
+        assert!(is_purchased_row(&mk("附件", "弹簧安全阀")));
+        assert!(is_purchased_row(&mk("附件", "带颈视镜")));
+        assert!(!is_purchased_row(&mk("附件", "操作平台")));
+        assert!(!is_purchased_row(&mk("主构件", "筒节")));
     }
 }

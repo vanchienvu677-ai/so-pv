@@ -476,12 +476,12 @@ mod tests {
         use std::collections::HashMap;
 
         let decl = declarations();
-        let has_chart = decl.panels[0]
+        let has_mass_table = decl.panels[0]
             .layout
             .nodes
             .iter()
-            .any(|n| matches!(n.widget, Widget::Chart(_)));
-        assert!(has_chart, "vessel_panel.json 应包含质量分布柱状图节点");
+            .any(|n| matches!(&n.widget, Widget::Table(t) if t.bind == "/chart/mass_rows"));
+        assert!(has_mass_table, "vessel_panel.json 应包含 /chart/mass_rows 各部质量汇总表节点");
 
         let mut doc = Document::default();
         doc.assembly_mut().main_components.push(MainComponent {

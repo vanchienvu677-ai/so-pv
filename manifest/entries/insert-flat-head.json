@@ -113,6 +113,22 @@
           "eq": "bolted_blind"
         }
       },
+      "flange_standard": {
+        "type": "string",
+        "title": "配对法兰标准（盲板平盖查表）",
+        "x-solidcraft-visible-when": {
+          "field": "flat_head_type",
+          "eq": "bolted_blind"
+        }
+      },
+      "pressure_mpa": {
+        "type": "number",
+        "title": "公称压力 (MPa，盲板平盖查表)",
+        "x-solidcraft-visible-when": {
+          "field": "flat_head_type",
+          "eq": "bolted_blind"
+        }
+      },
       "direction": {
         "$ref": "#/$defs/direction"
       },

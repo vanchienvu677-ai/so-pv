@@ -207,6 +207,7 @@ pub(super) fn extrude_curved_pad(
     body: &str,
 ) -> Result<(), PluginError> {
     let half_ang = (half_tangential / r_out.max(1e-6))
+        .clamp(-1.0, 1.0)
         .asin()
         .clamp(0.001, 1.45);
     let a0 = angle_deg.to_radians() - half_ang;

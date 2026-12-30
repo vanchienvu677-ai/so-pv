@@ -303,7 +303,28 @@ pub fn attachment_mass_kg(att: &Attachment) -> f64 {
             } else {
                 0.0
             };
-            let rf_h = if rf_od > od + 4.0 { 2.0 } else { 0.0 };
+            let rating_str = att
+                .params
+                .get("pressure_rating")
+                .or_else(|| att.params.get("rating"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let rating_up = rating_str.to_ascii_uppercase();
+            let rf_h = if rf_od > od + 4.0 {
+                if rating_up.contains("600")
+                    || rating_up.contains("900")
+                    || rating_up.contains("1500")
+                    || rating_up.contains("2500")
+                    || rating_up.contains("PN100")
+                    || rating_up.contains("PN160")
+                {
+                    6.4
+                } else {
+                    2.0
+                }
+            } else {
+                0.0
+            };
             let flg_base_t = (flg_t - rf_h).max(0.0);
             let flg_mm3 = if flg_od > od && flg_base_t > 0.0 {
                 let r_f = flg_od * 0.5;
@@ -596,8 +617,15 @@ pub fn attachment_mass_kg(att: &Attachment) -> f64 {
                 .get("turns")
                 .and_then(|v| v.as_f64())
                 .unwrap_or(0.0);
+            let tube_wall = att
+                .params
+                .get("pipe_thickness_mm")
+                .or_else(|| att.params.get("wall_thickness_mm"))
+                .and_then(|v| v.as_f64())
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .unwrap_or(3.5);
             let r_o = tube_od * 0.5;
-            let r_i = (r_o - 3.5).max(0.0);
+            let r_i = (r_o - tube_wall).max(0.0);
             PI * (r_o * r_o - r_i * r_i) * PI * d_coil * turns * 1e-9 * rho
         }
         "tube_bundle" | "agitator" => att

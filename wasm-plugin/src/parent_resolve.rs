@@ -142,7 +142,7 @@ pub fn resolve_axial_x(
     if axial_ref != "left_tl" && axial_ref != "right_tl" {
         return Err(invalid("axial_ref", "轴向基准只能是 left_tl 或 right_tl"));
     }
-    if axial_pos_mm < 0.0 || axial_pos_mm > slot.length_mm {
+    if !axial_pos_mm.is_finite() || axial_pos_mm < 0.0 || axial_pos_mm > slot.length_mm {
         return Err(invalid(
             "axial_pos_mm",
             format!(
@@ -199,7 +199,12 @@ pub fn head_outer_surface_x(parent: &ResolvedParent, offset_mm: f64) -> f64 {
         "dished_head" => {
             let ri = parent.crown_radius_mm.unwrap_or(di);
             let r_k = parent.knuckle_radius_mm.unwrap_or(0.10 * di);
-            let cos_t = ((di / 2.0 - r_k) / (ri - r_k)).clamp(-1.0, 1.0);
+            let denom = ri - r_k;
+            let cos_t = if denom.abs() > 1e-6 {
+                ((di / 2.0 - r_k) / denom).clamp(-1.0, 1.0)
+            } else {
+                0.0
+            };
             let theta = cos_t.acos();
             let hi = ri - (ri - r_k) * theta.sin();
             let h2 = parent
@@ -219,7 +224,7 @@ pub fn head_outer_surface_x(parent: &ResolvedParent, offset_mm: f64) -> f64 {
             tangent_x + sign * dx
         }
         _ => {
-            let a = di / 2.0 + t;
+            let a = (di / 2.0 + t).max(1e-6);
             let b = di / 4.0 + t;
             let h2 = parent
                 .straight_flange_mm

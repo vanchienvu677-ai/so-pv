@@ -490,7 +490,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     }
 
     if !wetted_tools.is_empty() {
-        let _ = cmd(
+        cmd(
             "solid.combine",
             json!({
                 "target": body,
@@ -499,7 +499,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 "touching": "one_body",
                 "keep_tools": false,
             }),
-        );
+        )?;
     }
 
     // 2. 顶部传动总成（安装接管 + 安装底盖 + 机械密封 + 联轴器 + 灯笼机架 + 减速机 + 电机）合并为独立传动实体
@@ -700,7 +700,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     }
 
     if !drive_tools.is_empty() {
-        let _ = cmd(
+        cmd(
             "solid.combine",
             json!({
                 "target": drive_body,
@@ -709,7 +709,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 "touching": "one_body",
                 "keep_tools": false,
             }),
-        );
+        )?;
     }
 
     if !preview {

@@ -87,6 +87,20 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         ));
     }
     let coil_len = turns * pitch;
+    if let Some(explicit_start) = input.axial_start_mm {
+        if !explicit_start.is_finite()
+            || explicit_start < 0.0
+            || explicit_start + coil_len > slot.length_mm
+        {
+            return Err(invalid(
+                "axial_start_mm",
+                format!(
+                    "盘管轴向范围需落在父筒节 0 ~ {:.1} mm 内（当前盘管长 {coil_len:.1} mm）",
+                    slot.length_mm
+                ),
+            ));
+        }
+    }
     let x_offset = input
         .axial_start_mm
         .unwrap_or_else(|| ((slot.length_mm - coil_len) * 0.5).max(100.0));
@@ -156,19 +170,19 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 "radius": tube_od * 0.5,
                 "height": stub_len,
                 "base": [x_abs + coil_len, r_coil - tube_od * 0.3, 0.0],
-                "axis": [0.0, 1.0, 0.0],
+                "axis": [0.0, -1.0, 0.0],
                 "operation": "new",
                 "body_name": outlet_b,
             }),
         )?;
         tools.push(outlet_b);
 
-        // 4 排轴向支撑扁钢（沿筒体轴向贯穿盘管高度，用 1 块种子 + solid.pattern.circular 均布 4 排）
+        // 4 排轴向支撑扁钢（径向嵌入盘管外缘 2 mm 消除零厚相切，用 1 块种子 + 圆形阵列均布 4 排）
         let bar_h = coil_len + pitch * 0.6;
         let bar_r = if placement == "external" {
-            r_coil - tube_od * 0.5 - 6.0
+            r_coil - tube_od * 0.5 - 4.0
         } else {
-            r_coil + tube_od * 0.5 + 6.0
+            r_coil + tube_od * 0.5 + 4.0
         };
         let bar_seed = format!("{body}_支架0");
         cmd(
@@ -183,7 +197,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             }),
         )?;
         tools.push(bar_seed.clone());
-        if let Ok(pat) = cmd(
+        let pat = cmd(
             "solid.pattern.circular",
             json!({
                 "bodies": [bar_seed],
@@ -193,17 +207,16 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 "body_name_template": format!("{body}_支架{{i}}"),
                 "body_name_start": 1,
             }),
-        ) {
-            if let Some(arr) = pat.get("created_bodies").and_then(|v| v.as_array()) {
-                for v in arr {
-                    if let Some(s) = v.as_str() {
-                        tools.push(s.to_string());
-                    }
+        )?;
+        if let Some(arr) = pat.get("created_bodies").and_then(|v| v.as_array()) {
+            for v in arr {
+                if let Some(s) = v.as_str() {
+                    tools.push(s.to_string());
                 }
             }
         }
 
-        let _ = cmd(
+        cmd(
             "solid.combine",
             json!({
                 "target": body,
@@ -212,7 +225,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 "touching": "one_body",
                 "keep_tools": false,
             }),
-        );
+        )?;
         cmd(
             "material.assign",
             json!({ "bodies": [body], "material": host_material }),

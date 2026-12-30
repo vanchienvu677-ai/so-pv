@@ -476,9 +476,33 @@ pub(super) fn push_mass_chart(
             buckets[mass_bucket_index(&att.kind)] += kg;
         }
     }
+    let labels = [
+        "1 筒节",
+        "2 封头/锥段",
+        "3 管口/人孔/法兰",
+        "4 支座/加强圈",
+        "5 管束/盘管",
+        "6 内件/附件",
+    ];
+    let total_kg: f64 = buckets.iter().sum();
     for (idx, kg) in buckets.iter().enumerate() {
+        let ratio = if total_kg > 1e-6 {
+            round2(*kg / total_kg * 100.0)
+        } else {
+            0.0
+        };
         data.push(num(format!("/chart/mass/x/{idx}"), (idx + 1) as f64));
         data.push(num(format!("/chart/mass/y/{idx}"), round2(*kg)));
+        data.push(super::text(
+            format!("/chart/mass_rows/{idx}/id"),
+            format!("mb_{idx}"),
+        ));
+        data.push(super::text(
+            format!("/chart/mass_rows/{idx}/part"),
+            labels[idx],
+        ));
+        data.push(num(format!("/chart/mass_rows/{idx}/mass_kg"), round2(*kg)));
+        data.push(num(format!("/chart/mass_rows/{idx}/ratio"), ratio));
     }
 }
 

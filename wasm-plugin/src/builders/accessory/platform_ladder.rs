@@ -236,9 +236,10 @@ pub(super) fn build_platform(
         let mut tools: Vec<String> = Vec::new();
         let post_r = r_ext - 20.0;
         let post_count = if full_ring { n_spans } else { n_spans + 1 };
+        let post_arc_deg = if full_ring { 360.0 } else { arc_deg };
         let mut post_angles = Vec::with_capacity(post_count);
         for i in 0..post_count {
-            post_angles.push(a_start + arc_deg * (i as f64) / (n_spans as f64));
+            post_angles.push(a_start + post_arc_deg * (i as f64) / (n_spans as f64));
         }
         // 立杆：1 根种子 + 环形阵列（绕筒体轴线，正向），管径取 SEI D-CV510901C φ38×2.5
         let p0b = format!("{bname}_栏杆立柱0");
@@ -261,7 +262,7 @@ pub(super) fn build_platform(
                     "bodies": [p0b],
                     "axis": { "origin": [0.0, 0.0, 0.0], "dir": [1.0, 0.0, 0.0] },
                     "count": post_count,
-                    "angle": format!("{:.6} deg", arc_deg),
+                    "angle": format!("{:.6} deg", post_arc_deg),
                     "reversed": true,
                     "body_name_template": format!("{bname}_栏杆立柱{{i}}"),
                     "body_name_start": 1,

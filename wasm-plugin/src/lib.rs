@@ -173,7 +173,6 @@ impl Guest for SoPv {
         let is_job_entry = matches!(
             entry.as_str(),
             "pv-adopt"
-                | "pv-adopt-confirm"
                 | "insert-agitator"
                 | "pv-sync"
                 | "pv-wizard-horizontal-tank"
@@ -194,7 +193,6 @@ impl Guest for SoPv {
                     | "pv-tech-spec"
                     | "pv-wizard-horizontal-tank"
                     | "pv-adopt"
-                    | "pv-adopt-confirm"
                     | "pv-delete"
                     | "insert-shell"
                     | "insert-head"
@@ -276,12 +274,20 @@ impl Guest for SoPv {
                         };
                         (r.to_string(), open_form)
                     }
-                    None => (
-                        store::pref_get_str("last_selected_row")
-                            .or_else(|| store::pref_get_str("panel_edit_row"))
-                            .unwrap_or_default(),
-                        !is_panel_event && requested_open_form.unwrap_or(false),
-                    ),
+                    None => {
+                        let is_button_press = !event_kind.eq_ignore_ascii_case("select");
+                        (
+                            store::pref_get_str("last_selected_row")
+                                .or_else(|| store::pref_get_str("panel_edit_row"))
+                                .unwrap_or_default(),
+                            if is_panel_event {
+                                // 面板「编辑当前选中构件参数」按钮点击无 row，允许打开编辑表单
+                                is_button_press
+                            } else {
+                                requested_open_form.unwrap_or(false)
+                            },
+                        )
+                    }
                 };
                 let (found, form_opened) = panel::inspect_with_options(&target_row, open_form)?;
                 json!({ "ok": true, "found": found, "form_opened": form_opened })

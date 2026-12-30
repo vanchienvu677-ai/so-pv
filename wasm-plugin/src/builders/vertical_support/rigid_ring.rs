@@ -195,7 +195,7 @@ pub(super) fn build_rigid_ring(
             }
             let mut rr_tools = vec![ear_seed.clone()];
             if dims.ear_count > 1 {
-                if let Ok(rep) = cmd(
+                let rep = cmd(
                     "solid.pattern.circular",
                     json!({
                         "bodies": [ear_seed],
@@ -206,17 +206,16 @@ pub(super) fn build_rigid_ring(
                         "body_name_template": format!("{bname}_支耳{{i}}"),
                         "body_name_start": 1,
                     }),
-                ) {
-                    if let Some(arr) = rep.get("created_bodies").and_then(|v| v.as_array()) {
-                        for v in arr {
-                            if let Some(n) = v.as_str() {
-                                rr_tools.push(n.to_string());
-                            }
+                )?;
+                if let Some(arr) = rep.get("created_bodies").and_then(|v| v.as_array()) {
+                    for v in arr {
+                        if let Some(n) = v.as_str() {
+                            rr_tools.push(n.to_string());
                         }
                     }
                 }
             }
-            let _ = cmd(
+            cmd(
                 "solid.combine",
                 json!({
                     "target": bname,
@@ -225,7 +224,7 @@ pub(super) fn build_rigid_ring(
                     "touching": "one_body",
                     "keep_tools": false,
                 }),
-            );
+            )?;
         }
     }
 

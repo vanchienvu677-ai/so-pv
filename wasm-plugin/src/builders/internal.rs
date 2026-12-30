@@ -658,16 +658,60 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                         "targets": [bname],
                     }),
                 )?;
-                // 6 根周向升气管 + 顶部遮液帽（1 根种子 + solid.pattern.circular 环形阵列，仅 5 次调用）
+                // 6 根周向升气管 + 顶部遮液帽（1 根种子 + solid.pattern.circular 环形阵列）
                 let r_riser = (d_col * 0.085).clamp(28.0, 110.0);
                 let r_ring = (d_col * 0.27).clamp(r_riser + 25.0, d_col * 0.36);
+                let riser_hole_r = (r_riser - thk).max(15.0);
+                // 先在集液盘底板上切出 6 处与升气管同心的气体通孔，确保气相通道真实贯通
+                let hole0 = format!("{bname}_升气通孔0");
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": riser_hole_r,
+                        "height": thk * 3.0 + 20.0,
+                        "base": [x_abs - h / 2.0 - 10.0, r_ring, 0.0],
+                        "axis": [1.0, 0.0, 0.0],
+                        "operation": "new",
+                        "body_name": hole0,
+                    }),
+                )?;
+                let mut hole_tools = vec![hole0.clone()];
+                let hole_rep = cmd(
+                    "solid.pattern.circular",
+                    json!({
+                        "bodies": [hole0],
+                        "axis": { "origin": [0.0, 0.0, 0.0], "dir": [1.0, 0.0, 0.0] },
+                        "count": 6,
+                        "angle": "360 deg",
+                        "body_name_template": format!("{bname}_升气通孔{{i}}"),
+                        "body_name_start": 1,
+                    }),
+                )?;
+                if let Some(arr) = hole_rep.get("created_bodies").and_then(|v| v.as_array()) {
+                    for v in arr {
+                        if let Some(s) = v.as_str() {
+                            hole_tools.push(s.to_string());
+                        }
+                    }
+                }
+                cmd(
+                    "solid.combine",
+                    json!({
+                        "target": bname,
+                        "tools": hole_tools,
+                        "operation": "cut",
+                        "keep_tools": false,
+                    }),
+                )?;
+
+                // 升气管底部嵌入盘底 0.5 mm 打破零厚共面，内孔全贯通至盘底下方
                 let riser0 = format!("{bname}_升气管0");
                 cmd(
                     "solid.cylinder",
                     json!({
                         "radius": r_riser,
                         "height": h * 0.85,
-                        "base": [x_abs - h / 2.0, r_ring, 0.0],
+                        "base": [x_abs - h / 2.0 + 0.5, r_ring, 0.0],
                         "axis": [1.0, 0.0, 0.0],
                         "operation": "new",
                         "body_name": riser0,
@@ -676,8 +720,8 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 cmd(
                     "solid.cylinder",
                     json!({
-                        "radius": (r_riser - thk).max(15.0),
-                        "height": h,
+                        "radius": riser_hole_r,
+                        "height": h + 10.0,
                         "base": [x_abs - h / 2.0 - 10.0, r_ring, 0.0],
                         "axis": [1.0, 0.0, 0.0],
                         "operation": "cut",
@@ -716,7 +760,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     }),
                 )?;
                 r0_parts.push(cap0);
-                let _ = cmd(
+                cmd(
                     "solid.combine",
                     json!({
                         "target": riser0,
@@ -724,9 +768,9 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                         "operation": "join",
                         "keep_tools": false,
                     }),
-                );
+                )?;
                 let mut tools = vec![riser0.clone()];
-                if let Ok(rep) = cmd(
+                let rep = cmd(
                     "solid.pattern.circular",
                     json!({
                         "bodies": [riser0],
@@ -736,16 +780,15 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                         "body_name_template": format!("{bname}_升气管组件{{i}}"),
                         "body_name_start": 1,
                     }),
-                ) {
-                    if let Some(arr) = rep.get("created_bodies").and_then(|v| v.as_array()) {
-                        for v in arr {
-                            if let Some(s) = v.as_str() {
-                                tools.push(s.to_string());
-                            }
+                )?;
+                if let Some(arr) = rep.get("created_bodies").and_then(|v| v.as_array()) {
+                    for v in arr {
+                        if let Some(s) = v.as_str() {
+                            tools.push(s.to_string());
                         }
                     }
                 }
-                let _ = cmd(
+                cmd(
                     "solid.combine",
                     json!({
                         "target": bname,
@@ -753,7 +796,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                         "operation": "join",
                         "keep_tools": false,
                     }),
-                );
+                )?;
             }
             params.insert("standard".into(), json!("HG/T 21513-2014"));
             params.insert("diameter_mm".into(), json!(d_col));

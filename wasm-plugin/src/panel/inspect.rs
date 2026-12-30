@@ -224,8 +224,10 @@ fn inspect_with_doc(row_id: &str, document: Option<&Document>) -> Result<bool, P
         }
     }
 
-    // 注意：inspect 仅由 read 入口 pv-inspect 调用，宿主禁止 read 入口写 user-storage，
-    // 因此这里不能记录 last_selected_row 偏好（该偏好的写入只能在 edit 入口进行）。
+    // pv-inspect 在清单中已声明为 effect: "edit"，可安全记忆当前选中构件，供「编辑当前选中构件参数」按钮复用。
+    if found && !row_id.trim().is_empty() {
+        store::pref_set_str("last_selected_row", row_id);
+    }
     if !found {
         push_detail(
             &mut data,

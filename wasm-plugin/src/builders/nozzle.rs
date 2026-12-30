@@ -313,8 +313,10 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
         ]
     };
 
-    // 挂在筒节/锥段上且内伸不足壳体曲率矢高时，向壳体内侧自动延入 sagitta + t，避免大口径接管根部出现月牙形悬空缝
-    let shell_embed = if parent.kind == "shell" || parent.kind == "cone" {
+    // 挂在筒节/锥段/封头上时，按曲率矢高自动延入壳体内侧，避免大口径或偏心管口根部悬空脱焊
+    let shell_embed = if parent.kind == "flat_head" {
+        0.0
+    } else {
         let r_out = di / 2.0 + t;
         let r_pipe = od / 2.0;
         let sagitta = if r_out > r_pipe {
@@ -322,9 +324,13 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
         } else {
             0.0
         };
-        (sagitta + t - inner).max(0.0)
-    } else {
-        0.0
+        let extra = if parent.kind == "shell" || parent.kind == "cone" {
+            sagitta + t
+        } else {
+            // 封头偏心斜坡处额外预留曲率余量（不超过内径 15% 避免穿透对侧）
+            (sagitta + t * 2.0).min(di * 0.15)
+        };
+        (extra - inner).max(0.0)
     };
 
     let forged_spec = if is_forged_neck {
@@ -887,16 +893,20 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
                 .as_ref()
                 .map(|fs| fs.large_end_od_mm * 0.5)
                 .unwrap_or(od / 2.0);
-            let cut_embed = if parent.kind == "shell" || parent.kind == "cone" {
+            let cut_embed = if parent.kind == "flat_head" {
+                t
+            } else {
                 let r_out = di / 2.0 + t;
                 let sagitta = if r_out > cut_r {
                     r_out - (r_out * r_out - cut_r * cut_r).sqrt()
                 } else {
                     0.0
                 };
-                sagitta + t
-            } else {
-                t
+                if parent.kind == "shell" || parent.kind == "cone" {
+                    sagitta + t
+                } else {
+                    (sagitta + t * 2.0).min(di * 0.2)
+                }
             };
             let inward = (cut_embed + 40.0).min(di * 0.45);
             let outward = 60.0;

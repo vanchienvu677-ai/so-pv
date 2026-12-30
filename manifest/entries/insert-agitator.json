@@ -198,6 +198,11 @@
         "maximum": 600.0,
         "x-solidcraft-section": "高级尺寸与材质"
       },
+      "axial_pos_mm": {
+        "type": "number",
+        "title": "筒节安装轴向位置 (mm)",
+        "x-solidcraft-section": "安装位置"
+      },
       "if_revision": {
         "$ref": "#/$defs/if_revision"
       },

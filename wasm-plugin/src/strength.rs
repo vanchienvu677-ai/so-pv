@@ -95,10 +95,34 @@ pub fn allowable_stress_mpa_for_thickness(
         [153.0, 114.0, 96.0, 85.0, 79.0]
     } else if m.starts_with("S22053") {
         [207.0, 207.0, 186.0, 172.0, 160.0]
+    } else if m.starts_with("Q370R") {
+        // GB/T 150.2-2024 Q370R（正火）常用中板保守档
+        if t <= 16.0 {
+            [200.0, 200.0, 189.0, 168.0, 148.0]
+        } else {
+            [193.0, 193.0, 182.0, 162.0, 142.0]
+        }
+    } else if m.starts_with("Q420R") {
+        [217.0, 217.0, 204.0, 183.0, 160.0]
+    } else if m.starts_with("09MNNIDR") {
+        [163.0, 163.0, 152.0, 134.0, 118.0]
+    } else if m.starts_with("08NI3DR") {
+        [170.0, 170.0, 158.0, 142.0, 125.0]
+    } else if m.starts_with("12CR2MO1R") {
+        [185.0, 185.0, 176.0, 167.0, 158.0]
+    } else if m.starts_with("S25073") {
+        [250.0, 250.0, 224.0, 207.0, 192.0]
+    } else if m.starts_with("5083") {
+        [75.0, 72.0, 62.0, 50.0, 40.0]
+    } else if m.starts_with("3003") {
+        [34.0, 32.0, 28.0, 22.0, 18.0]
+    } else if m == "T2" {
+        [41.0, 38.0, 32.0, 25.0, 20.0]
     } else if m.starts_with("TA2") {
         [115.0, 102.0, 82.0, 68.0, 55.0]
     } else {
-        [140.0, 140.0, 125.0, 110.0, 95.0]
+        // 未收录牌号：返回 0 标记为未知（由调用方发 warning 并跳过静默估算，杜绝 140 MPa 偏不安全回退）
+        return (0.0, 0.0);
     };
     let s20 = curve[0];
     let t_eff = if temp_c.is_finite() { temp_c } else { 20.0 };
@@ -198,27 +222,71 @@ pub fn evaluate(doc: &Document) -> StrengthReport {
         return rep;
     };
 
-    let ch = doc.tech_spec.chambers.iter().max_by(|x, y| {
+    let positive_chambers: Vec<_> = doc
+        .tech_spec
+        .chambers
+        .iter()
+        .filter(|c| c.design_pressure_mpa.is_some_and(|v| v.is_finite() && v > 0.0))
+        .collect();
+    let has_vacuum_chamber = doc
+        .tech_spec
+        .chambers
+        .iter()
+        .any(|c| c.design_pressure_mpa.is_some_and(|v| v.is_finite() && v <= 0.0));
+    if has_vacuum_chamber {
+        rep.findings.push(StrengthFinding {
+            severity: "warning",
+            kind: "external_pressure_unverified",
+            item: "design_pressure".into(),
+            message: "检测到设计压力 ≤ 0（纯真空或负压）腔体，当前初筛仅覆盖内压薄壁公式，请按 GB/T 150.3-2024 第 4 章另行完成外压失稳校核".into(),
+        });
+    }
+    if positive_chambers.len() >= 2 {
+        rep.findings.push(StrengthFinding {
+            severity: "info",
+            kind: "multi_chamber_envelope",
+            item: "chambers".into(),
+            message: format!(
+                "共检测到 {} 个正压腔体，本初筛采用最苛刻包络参数（最大设计压力、最高设计温度、最小焊缝系数、最大腐蚀裕量）校核",
+                positive_chambers.len()
+            ),
+        });
+    }
+
+    let ch = positive_chambers.iter().copied().max_by(|x, y| {
         x.design_pressure_mpa
             .unwrap_or(0.0)
             .partial_cmp(&y.design_pressure_mpa.unwrap_or(0.0))
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    let p_opt = ch
-        .and_then(|c| c.design_pressure_mpa)
-        .filter(|&v| v.is_finite() && v > 0.0);
-
-    let temp_c = ch
-        .and_then(|c| c.design_temp_c)
+    let p_opt = positive_chambers
+        .iter()
+        .filter_map(|c| c.design_pressure_mpa)
+        .reduce(f64::max);
+    let temp_c = positive_chambers
+        .iter()
+        .filter_map(|c| c.design_temp_c)
         .filter(|v| v.is_finite())
+        .reduce(f64::max)
+        .or_else(|| {
+            doc.tech_spec
+                .chambers
+                .iter()
+                .filter_map(|c| c.design_temp_c)
+                .find(|v| v.is_finite())
+        })
         .unwrap_or(100.0);
-    let phi = ch
-        .and_then(|c| c.weld_efficiency)
+    let phi = positive_chambers
+        .iter()
+        .filter_map(|c| c.weld_efficiency)
         .filter(|&v| v.is_finite() && v > 0.5 && v <= 1.0)
+        .reduce(f64::min)
         .unwrap_or(0.85);
-    let c2_default = ch
-        .and_then(|c| c.corrosion_allowance_mm)
+    let c2_default = positive_chambers
+        .iter()
+        .filter_map(|c| c.corrosion_allowance_mm)
         .filter(|v| v.is_finite() && *v >= 0.0)
+        .reduce(f64::max)
         .unwrap_or(2.0);
     let c1_default = 0.3;
 
@@ -261,17 +329,37 @@ pub fn evaluate(doc: &Document) -> StrengthReport {
             .and_then(|v| v.as_str())
             .unwrap_or("Q345R");
         let (s20, st) = allowable_stress_mpa_for_thickness(mat, temp_c, tn);
+        if s20 <= 0.0 || st <= 0.0 {
+            rep.findings.push(StrengthFinding {
+                severity: "warning",
+                kind: "unknown_material",
+                item: c.id.clone(),
+                message: format!(
+                    "{} 材质 {mat} 暂未收录 GB/T 150.2-2024 许用应力曲线，已跳过自动壁厚判定（禁止按默认 140 MPa 估算），请人工核算",
+                    c.id
+                ),
+            });
+            continue;
+        }
         let is_16mndr = mat.to_ascii_uppercase().contains("16MNDR");
-        if temp_c > 400.0 || (is_16mndr && temp_c > 350.0) {
+        if temp_c < -20.0 || temp_c > 400.0 || (is_16mndr && temp_c > 350.0) {
             let limit = if is_16mndr { 350.0 } else { 400.0 };
+            let msg = if temp_c < -20.0 {
+                format!(
+                    "{}（{mat}）设计温度 {temp_c:.0}°C 低于 -20°C 低温边界，请按 GB/T 150.2-2024 核对低温用钢与冲击试验要求",
+                    c.id
+                )
+            } else {
+                format!(
+                    "{}（{mat}）设计温度 {temp_c:.0}°C 超过常用许用应力曲线上限 {limit:.0}°C，请按 GB/T 150.2-2024 核对高温许用应力",
+                    c.id
+                )
+            };
             rep.findings.push(StrengthFinding {
                 severity: "warning",
                 kind: "temp_out_of_range",
                 item: c.id.clone(),
-                message: format!(
-                    "{}（{mat}）设计温度 {temp_c:.0}°C 超过常用许用应力曲线上限 {limit:.0}°C，请按 GB/T 150.2-2024 核对高温许用应力",
-                    c.id
-                ),
+                message: msg,
             });
         }
         max_stress_ratio = max_stress_ratio.max(s20 / st);
@@ -813,5 +901,55 @@ mod tests {
         doc.tech_spec.chambers[0].design_pressure_mpa = Some(500.0);
         let r2 = evaluate(&doc);
         assert!(r2.findings.iter().any(|f| f.kind == "formula_out_of_range"));
+    }
+
+    #[test]
+    fn unknown_material_and_vacuum_chamber_are_not_silently_assumed_safe() {
+        let mut doc = Document::default();
+        let mk_ch = |id: &str, name: &str, p: f64, t: f64| Chamber {
+            id: id.into(),
+            name: name.into(),
+            vessel_category: "II".into(),
+            design_pressure_mpa: Some(p),
+            work_pressure_mpa: None,
+            design_temp_c: Some(t),
+            medium: None,
+            medium_group: Some("second".into()),
+            toxicity_hazard: None,
+            corrosion_allowance_mm: Some(2.0),
+            weld_efficiency: Some(0.85),
+            ndt_method: None,
+            ndt_ratio_pct: None,
+            ndt_grade: None,
+            pwht: None,
+            test_medium: Some("water".into()),
+            test_position: None,
+            test_pressure_mpa: None,
+            extra: Map::new(),
+        };
+        doc.tech_spec.chambers.push(mk_ch("ch_vac", "真空腔", -0.1, -40.0));
+        doc.tech_spec.chambers.push(mk_ch("ch_pos", "正压腔", 1.6, -30.0));
+        let a = doc.assembly_mut();
+        a.main_components.push(MainComponent {
+            id: "sh_unk".into(),
+            kind: "shell".into(),
+            component: "筒节".into(),
+            params: json!({
+                "diameter_mm": 1200.0,
+                "nominal_thickness_mm": 10.0,
+                "material": "MYSTERY_ALLOY_999"
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: Map::new(),
+        });
+        let r = evaluate(&doc);
+        assert!(r.findings.iter().any(|f| f.kind == "external_pressure_unverified"));
+        assert!(r.findings.iter().any(|f| f.kind == "unknown_material" && f.item == "sh_unk"));
+        // 铝/铜等有色金属不得回退到 140 MPa
+        assert!(allowable_stress_mpa_for_thickness("5083", 20.0, 12.0).0 < 100.0);
+        assert!(allowable_stress_mpa_for_thickness("T2", 20.0, 12.0).0 < 60.0);
+        assert_eq!(allowable_stress_mpa_for_thickness("MYSTERY_ALLOY_999", 20.0, 12.0), (0.0, 0.0));
     }
 }

@@ -56,6 +56,54 @@
           {
             "const": "groove",
             "title": "GB/T 985.1-2008/985.2-2008 焊接坡口推荐尺寸"
+          },
+          {
+            "const": "flange",
+            "title": "HG/T 20592/20615 管法兰尺寸与重量"
+          },
+          {
+            "const": "vessel_gasket",
+            "title": "NB/T 47024/47026 容器法兰垫片"
+          },
+          {
+            "const": "head",
+            "title": "GB/T 25198-2023 封头展开与重量"
+          },
+          {
+            "const": "repad",
+            "title": "NB/T 47025 / JB/T 4736 补强圈"
+          },
+          {
+            "const": "sight_glass",
+            "title": "NB/T 47017-2011 带颈视镜"
+          },
+          {
+            "const": "structural_steel",
+            "title": "GB/T 706 / 11263 热轧型钢"
+          },
+          {
+            "const": "tee",
+            "title": "GB/T 12459-2025 等径三通"
+          },
+          {
+            "const": "reducer",
+            "title": "GB/T 12459-2025 同心异径管"
+          },
+          {
+            "const": "pipe_cap",
+            "title": "GB/T 12459-2025 对焊管帽"
+          },
+          {
+            "const": "spectacle_blind",
+            "title": "HG/T 21547-2016 8字盲板"
+          },
+          {
+            "const": "pipe_gasket",
+            "title": "HG/T 20610~20612 管法兰垫片"
+          },
+          {
+            "const": "support_pad",
+            "title": "立式支座弧形垫板尺寸"
           }
         ]
       },

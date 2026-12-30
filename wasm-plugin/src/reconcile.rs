@@ -1578,21 +1578,28 @@ pub fn delete_component(params: &Value) -> Result<Value, PluginError> {
         for cname in &deleted_comps {
             delete_old_component_best_effort(cname)?;
         }
+        let mut warnings: Vec<String> = Vec::new();
         if has_remaining_main {
-            let _ = shell_head::sync_layout(&json!({}));
+            if let Err(err) = shell_head::sync_layout(&json!({})) {
+                warnings.push(format!("删除主构件后自动重排失败，请手动执行「同步布局」：{err:?}"));
+            }
             if let Ok(reloaded) = store::open(None) {
                 rev = reloaded.data_revision;
             }
         }
         sync_host_parameters_best_effort();
-        return Ok(json!({
+        let mut resp = json!({
             "ok": true,
             "deleted_id": id,
             "deleted_kind": "main",
             "cascaded_attachments": cascaded_atts,
             "deleted_components": deleted_comps,
             "data_revision": rev,
-        }));
+        });
+        if !warnings.is_empty() {
+            resp["warnings"] = json!(warnings);
+        }
+        return Ok(resp);
     }
 
     if let Some(pos) = a.attachments.iter().position(|t| t.id == id) {

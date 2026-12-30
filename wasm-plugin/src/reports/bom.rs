@@ -64,11 +64,47 @@ fn push_weighted_subparts(
     }
 }
 
+/// 按标准螺栓孔径精确映射公制双头螺柱公称直径（避免 `hole - 2` 反推出 M31/M37/M43/M49 等非标规格）。
+fn hole_to_metric_bolt_d(hole_mm: f64) -> f64 {
+    const TABLE: &[(f64, f64)] = &[
+        (14.0, 12.0),
+        (16.0, 14.0),
+        (18.0, 16.0),
+        (22.0, 20.0),
+        (24.0, 22.0),
+        (26.0, 24.0),
+        (30.0, 27.0),
+        (33.0, 30.0),
+        (36.0, 33.0),
+        (39.0, 36.0),
+        (42.0, 39.0),
+        (45.0, 42.0),
+        (48.0, 45.0),
+        (51.0, 48.0),
+        (56.0, 52.0),
+        (60.0, 56.0),
+        (68.0, 64.0),
+    ];
+    TABLE
+        .iter()
+        .min_by(|a, b| (a.0 - hole_mm).abs().total_cmp(&(b.0 - hole_mm).abs()))
+        .map(|x| x.1)
+        .unwrap_or(16.0)
+}
+
 /// 纯函数生成 BOM 明细表（含配对垫片/紧固件与筒节中性层理论净下料列）。
 pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
     let mut rows: Vec<BomRow> = Vec::new();
     let mut next_no = 1usize;
     let q = AssemblyQuery::from_doc(doc);
+
+    // 记录已有显式 lining 附件的父构件 ID，防止与钢衬牌号自动推导重复计重
+    let explicit_lining_parents: std::collections::HashSet<&str> = q
+        .attachments()
+        .iter()
+        .filter(|att| att.kind == "lining")
+        .filter_map(|att| att.parent_id.as_deref())
+        .collect();
 
     if q.assembly().is_some() {
         for c in q.main_components() {
@@ -183,7 +219,7 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                 blank_note,
             });
             next_no += 1;
-            if let Some(lin) = lining_opt {
+            if let Some(lin) = lining_opt.filter(|_| !explicit_lining_parents.contains(c.id.as_str())) {
                 let area_m2 = match c.kind.as_str() {
                     "shell" => {
                         let len = c
@@ -200,6 +236,42 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                             .and_then(|v| v.as_f64())
                             .unwrap_or(40.0);
                         (PI * (di * 0.5).powi(2) * 1.380_172_998 + PI * di * h2) * 1e-6
+                    }
+                    "spherical_head" => {
+                        let h2 = c
+                            .params
+                            .get("straight_flange_mm")
+                            .and_then(|v| v.as_f64())
+                            .unwrap_or(0.0);
+                        (2.0 * PI * (di * 0.5).powi(2) + PI * di * h2) * 1e-6
+                    }
+                    "dished_head" => {
+                        let h2 = c
+                            .params
+                            .get("straight_flange_mm")
+                            .and_then(|v| v.as_f64())
+                            .unwrap_or(25.0);
+                        (PI * (di * 0.5).powi(2) * 1.15 + PI * di * h2) * 1e-6
+                    }
+                    "cone" => {
+                        let d_l = c
+                            .params
+                            .get("large_diameter_mm")
+                            .and_then(|v| v.as_f64())
+                            .unwrap_or(di);
+                        let d_s = c
+                            .params
+                            .get("small_diameter_mm")
+                            .and_then(|v| v.as_f64())
+                            .unwrap_or(d_l * 0.5);
+                        let h = c
+                            .params
+                            .get("length_mm")
+                            .and_then(|v| v.as_f64())
+                            .unwrap_or(d_l * 0.5);
+                        let dr = (d_l - d_s) * 0.5;
+                        let slant = (dr * dr + h * h).sqrt();
+                        PI * (d_l + d_s) * 0.5 * slant * 1e-6
                     }
                     _ => PI * (di * 0.5).powi(2) * 1e-6,
                 };
@@ -830,7 +902,7 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
 
                             let bolt_qty = fdims.bolt_count;
                             if bolt_qty > 0 {
-                                let bolt_d = (fdims.bolt_hole_mm - 2.0).max(12.0);
+                                let bolt_d = hole_to_metric_bolt_d(fdims.bolt_hole_mm);
                                 let bolt_l = (2.0 * flg_t
                                     + if is_lined {
                                         catalog::lining_flange_bolt_extra_mm(dn)
@@ -843,12 +915,17 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                                 let stud_kg =
                                     PI * (bolt_d * 0.5e-3).powi(2) * (bolt_l * 1e-3) * 7850.0;
                                 let per_set_kg = round2(stud_kg + 2.0 * hex_nut_mass_kg(bolt_d));
+                                let full_bolt_spec = if is_class {
+                                    format!("{bolt_spec} ≈ M{bolt_d:.0}×{bolt_l:.0}")
+                                } else {
+                                    format!("M{bolt_d:.0}×{bolt_l:.0} 双头螺柱配螺母")
+                                };
                                 rows.push(BomRow {
                                     item_no: next_no,
                                     id: format!("{}_bolts", att.id),
                                     category: "紧固件".into(),
                                     name: format!("{tag} 紧固件"),
-                                    spec: bolt_spec,
+                                    spec: full_bolt_spec,
                                     standard: bolt_std.into(),
                                     material: bolt_mat.into(),
                                     qty: bolt_qty,
@@ -1105,7 +1182,9 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                             .or_else(|| catalog::nbt47027_stud(pn_mpa, dn));
                         if let Some(st) = stud_opt {
                             let u_kg = round2(
-                                st.bolt_dia_mm * st.bolt_dia_mm * st.length_mm * 6.2e-6
+                                PI * (st.bolt_dia_mm * 0.5e-3).powi(2)
+                                    * (st.length_mm * 1e-3)
+                                    * 7850.0
                                     + 2.0 * hex_nut_mass_kg(st.bolt_dia_mm),
                             );
                             rows.push(BomRow {
@@ -3029,5 +3108,13 @@ mod tests {
         check("lug_ax", 3);
         check("plat_1", 3);
         check("lad_1", 3);
+    }
+
+    #[test]
+    fn bolt_hole_maps_to_standard_metric_stud_diameter() {
+        assert_eq!(hole_to_metric_bolt_d(33.0), 30.0);
+        assert_eq!(hole_to_metric_bolt_d(39.0), 36.0);
+        assert_eq!(hole_to_metric_bolt_d(45.0), 42.0);
+        assert_eq!(hole_to_metric_bolt_d(51.0), 48.0);
     }
 }

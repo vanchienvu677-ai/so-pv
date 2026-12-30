@@ -515,8 +515,8 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         50.0
     };
 
-    // API 省略时保持单座默认（兼容既有单座端到端测试）；对话框默认勾选成对双鞍座并显式传参。
-    let pair_mode = input.pair_symmetric.unwrap_or(false);
+    // 与 Manifest 及对话框保持一致：默认成对双鞍座（左固定 + 右滑动）。
+    let pair_mode = input.pair_symmetric.unwrap_or(true);
     let specs: Vec<(&str, &str)> = if pair_mode {
         vec![("left_tl", "fixed"), ("right_tl", "sliding")]
     } else {
@@ -746,7 +746,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             if needs_rib_trim && r_contact > r_trim + 1.0 {
                 let x_trim0 = xb0.min(xt0) - 2.0;
                 let x_trim_len = (xb1.max(xt1) + 2.0 - x_trim0).max(10.0);
-                let _ = cmd(
+                cmd(
                     "solid.cylinder",
                     json!({
                         "radius": r_trim,
@@ -756,7 +756,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                         "operation": "cut",
                         "targets": [body],
                     }),
-                );
+                )?;
             }
 
             // 5) 底板地脚螺栓孔（2 孔或 4 孔，滑动端长圆孔）：
