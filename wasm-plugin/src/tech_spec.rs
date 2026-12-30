@@ -407,7 +407,7 @@ pub fn update(params: &Value) -> Result<Value, PluginError> {
                 ch.test_pressure_mpa = Some(pt);
             }
             if let Some(v_override) = opt_f64(params, "chamber_volume_m3") {
-                if v_override > 0.0 {
+                if v_override.is_finite() && v_override > 0.0 {
                     ch.extra.insert("volume_m3".into(), json!(v_override));
                 }
             }

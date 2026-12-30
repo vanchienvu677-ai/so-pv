@@ -375,33 +375,75 @@ pub(super) fn push_nozzle_rows(
                         .or_else(|| att.params.get("flange_rf_od_mm"))
                         .and_then(|v| v.as_f64())
                         .unwrap_or_else(|| flg_dims.as_ref().map(|d| d.rf_od_mm).unwrap_or(0.0));
-                    let rf_h = if facing_up == "FF" || is_bl_type || rf_od <= od + 4.0 {
+                    // 密封面凸台伸出高度严格对齐 builders/nozzle.rs:265-282（FF/FM/TG/BL 为 0）
+                    let rf_h = if !with_flange
+                        || is_bl_type
+                        || matches!(facing_up.as_str(), "FF" | "FM" | "TG")
+                    {
                         0.0
-                    } else {
+                    } else if facing_up == "RF" {
                         let std_h = flg_dims.as_ref().map(|d| d.rf_height_mm).unwrap_or(0.0);
                         if std_h > 0.0 {
                             std_h
+                        } else if rf_od > od + 4.0 {
+                            2.0
                         } else {
-                            let rating_up = rating.to_ascii_uppercase();
-                            if rating_up.contains("600")
-                                || rating_up.contains("900")
-                                || rating_up.contains("1500")
-                                || rating_up.contains("2500")
-                                || rating_up.contains("PN100")
-                                || rating_up.contains("PN160")
-                            {
-                                6.4
-                            } else {
-                                2.0
-                            }
+                            0.0
                         }
+                    } else if facing_up == "RJ" {
+                        crate::catalog::rj_facing_dims(rating, dn)
+                            .map(|(_, h)| h)
+                            .unwrap_or(6.35)
+                    } else if facing_up == "M" || facing_up == "T" {
+                        crate::catalog::facing_dims(rating, dn)
+                            .map(|(_, f2, _)| f2)
+                            .unwrap_or(0.0)
+                    } else {
+                        0.0
                     };
-                    let pipe_net_len = if with_flange
+                    let ft_u = flg_type.to_ascii_uppercase();
+                    let has_hub = with_flange
                         && flg_od > od
                         && flg_t > 0.0
-                        && proj_from == "flange_face"
-                    {
-                        (proj - (flg_t + rf_h)).max(0.0) + inner
+                        && !is_bl_type
+                        && matches!(ft_u.as_str(), "WN" | "SO" | "SW" | "LWN");
+                    let hub_od = if has_hub {
+                        att.params
+                            .get("hub_od_mm")
+                            .and_then(|v| v.as_f64())
+                            .filter(|&v| v > 0.0)
+                            .unwrap_or_else(|| flg_dims.as_ref().map(|d| d.hub_od_mm).unwrap_or(0.0))
+                    } else {
+                        0.0
+                    };
+                    let raw_hub_len = if has_hub {
+                        att.params
+                            .get("hub_len_mm")
+                            .and_then(|v| v.as_f64())
+                            .filter(|&v| v > 0.0)
+                            .unwrap_or_else(|| {
+                                flg_dims.as_ref().map(|d| d.hub_height_mm).unwrap_or(0.0)
+                            })
+                    } else {
+                        0.0
+                    };
+                    let hub_len_eff = if has_hub && hub_od > od + 0.5 && raw_hub_len > 0.0 {
+                        if ft_u == "SW" {
+                            (raw_hub_len * 0.85).max(10.0)
+                        } else {
+                            raw_hub_len
+                        }
+                    } else {
+                        0.0
+                    };
+                    // 接管净长扣除法兰盘厚、突面高及锥颈/台阶重叠加高度，避免与法兰行重复计重
+                    let pipe_net_len = if with_flange && flg_od > od && flg_t > 0.0 {
+                        let base_proj = if proj_from == "flange_face" {
+                            (proj - (flg_t + rf_h)).max(0.0)
+                        } else {
+                            proj
+                        };
+                        (base_proj - hub_len_eff).max(0.0) + inner
                     } else {
                         len
                     };
@@ -442,48 +484,33 @@ pub(super) fn push_nozzle_rows(
                     next_no += 1;
 
                     if with_flange && flg_od > od && flg_t > 0.0 {
-                        let flg_base_t = (flg_t - rf_h).max(0.0);
+                        // FlangeDims.thickness_mm 不含密封面凸台高 rf_h，此处直接按 flg_t 计盘厚并另加 rf_mm3
                         let flg_area = if is_bl_type {
                             (flg_od * 0.5).powi(2)
                         } else {
                             ((flg_od * 0.5).powi(2) - r_i * r_i).max(0.0)
                         };
-                        let rf_mm3 = if rf_h > 0.0 {
+                        let rf_mm3 = if rf_h > 0.0 && rf_od > r_i * 2.0 {
                             PI * ((rf_od * 0.5).powi(2) - r_i * r_i).max(0.0) * rf_h
                         } else {
                             0.0
                         };
-                        let hub_od = att
-                            .params
-                            .get("hub_od_mm")
-                            .and_then(|v| v.as_f64())
-                            .filter(|&v| v > 0.0)
-                            .unwrap_or_else(|| flg_dims.as_ref().map(|d| d.hub_od_mm).unwrap_or(0.0));
-                        let hub_len = att
-                            .params
-                            .get("hub_len_mm")
-                            .and_then(|v| v.as_f64())
-                            .filter(|&v| v > 0.0)
-                            .unwrap_or_else(|| {
-                                flg_dims.as_ref().map(|d| d.hub_height_mm).unwrap_or(0.0)
-                            });
-                        let hub_mm3 = if !is_bl_type
-                            && matches!(
-                                flg_type.to_ascii_uppercase().as_str(),
-                                "WN" | "SO" | "SW" | "LWN"
-                            )
-                            && hub_od > od + 0.5
-                            && hub_len > 0.0
-                        {
-                            let r1 = od * 0.5;
+                        let hub_mm3 = if hub_len_eff > 0.0 {
                             let r2 = hub_od * 0.5;
-                            (PI * hub_len / 3.0 * (r1 * r1 + r1 * r2 + r2 * r2)
-                                - PI * r_i * r_i * hub_len)
-                                .max(0.0)
+                            if ft_u == "SO" || ft_u == "SW" {
+                                // SO/SW 几何为直圆柱台阶颈
+                                (PI * (r2 * r2 - r_i * r_i) * hub_len_eff).max(0.0)
+                            } else {
+                                // WN/LWN 几何为圆台锥颈
+                                let r1 = od * 0.5;
+                                (PI * hub_len_eff / 3.0 * (r1 * r1 + r1 * r2 + r2 * r2)
+                                    - PI * r_i * r_i * hub_len_eff)
+                                    .max(0.0)
+                            }
                         } else {
                             0.0
                         };
-                        let flg_kg = round2((PI * flg_area * flg_base_t + rf_mm3 + hub_mm3) * 1e-9 * rho);
+                        let flg_kg = round2((PI * flg_area * flg_t + rf_mm3 + hub_mm3) * 1e-9 * rho);
                         rows.push(BomRow {
                             item_no: next_no,
                             id: format!("{}_flange", att.id),

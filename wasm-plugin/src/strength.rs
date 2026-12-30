@@ -674,11 +674,36 @@ pub fn evaluate(doc: &Document) -> StrengthReport {
         }
     }
 
-    // 3) TSG 21-2016 耐压试验压力校核（逐正压腔检查）
+    // 3) TSG 21-2016 耐压试验压力校核（逐正压腔按自身设计温度计算 [σ]/[σ]^t，避免高温腔污染低温腔）
     if let Some(p) = p_opt {
         let mut worst_pt_min = 0.0_f64;
         for pc in &positive_chambers {
             let pc_p = pc.design_pressure_mpa.unwrap_or(p);
+            let pc_temp = pc.design_temp_c.filter(|v| v.is_finite()).unwrap_or(temp_c);
+            let chamber_ratio = doc
+                .assembly()
+                .map(|a| {
+                    a.main_components
+                        .iter()
+                        .filter_map(|c| {
+                            let mat = c.params.get("material").and_then(|v| v.as_str())?;
+                            let tn = c
+                                .params
+                                .get("nominal_thickness_mm")
+                                .or_else(|| c.params.get("thickness_mm"))
+                                .and_then(|v| v.as_f64())
+                                .unwrap_or(10.0);
+                            let (s20, st) = allowable_stress_mpa_for_thickness(mat, pc_temp, tn);
+                            if st > 0.0 && s20 > 0.0 {
+                                Some(s20 / st)
+                            } else {
+                                None
+                            }
+                        })
+                        .reduce(f64::max)
+                        .unwrap_or(1.0)
+                })
+                .unwrap_or(max_stress_ratio);
             let test_med = pc.test_medium.as_deref().unwrap_or("water");
             let coeff = if test_med.eq_ignore_ascii_case("air") || test_med.eq_ignore_ascii_case("nitrogen")
             {
@@ -686,7 +711,7 @@ pub fn evaluate(doc: &Document) -> StrengthReport {
             } else {
                 1.25
             };
-            let pt_min = ((coeff * pc_p * max_stress_ratio) * 100.0).ceil() / 100.0;
+            let pt_min = ((coeff * pc_p * chamber_ratio) * 100.0).ceil() / 100.0;
             if pt_min > worst_pt_min {
                 worst_pt_min = pt_min;
             }
@@ -697,7 +722,7 @@ pub fn evaluate(doc: &Document) -> StrengthReport {
                         kind: "test_pressure_low",
                         item: pc.id.clone(),
                         message: format!(
-                            "腔体 {} 设定试验压力 {pt_set:.2} MPa 低于 TSG 21-2016 最小要求 {pt_min:.2} MPa（{coeff:.2}×{pc_p:.2}×[σ]/[σ]^t）",
+                            "腔体 {} 设定试验压力 {pt_set:.2} MPa 低于 TSG 21-2016 最小要求 {pt_min:.2} MPa（{coeff:.2}×{pc_p:.2}×{chamber_ratio:.2}）",
                             pc.name
                         ),
                     });
@@ -1193,5 +1218,77 @@ mod tests {
             ra.findings
         );
         assert!(ra.findings.iter().any(|f| f.kind == "atmospheric_vessel"));
+    }
+
+    #[test]
+    fn v010_multi_chamber_hydro_test_uses_each_chambers_own_temp() {
+        let mut doc = Document::default();
+        doc.tech_spec.chambers.push(Chamber {
+            id: "ch_cold".into(),
+            name: "低温腔".into(),
+            vessel_category: "I".into(),
+            design_pressure_mpa: Some(1.0),
+            work_pressure_mpa: Some(0.8),
+            design_temp_c: Some(50.0),
+            medium: None,
+            medium_group: Some("second".into()),
+            toxicity_hazard: Some("mild".into()),
+            corrosion_allowance_mm: Some(1.0),
+            weld_efficiency: Some(0.85),
+            ndt_method: None,
+            ndt_ratio_pct: None,
+            ndt_grade: None,
+            pwht: None,
+            test_medium: Some("water".into()),
+            test_position: None,
+            test_pressure_mpa: Some(1.25), // 按 50℃ 自身比值 1.0 完全合规
+            extra: Map::new(),
+        });
+        doc.tech_spec.chambers.push(Chamber {
+            id: "ch_hot".into(),
+            name: "高温腔".into(),
+            vessel_category: "II".into(),
+            design_pressure_mpa: Some(1.0),
+            work_pressure_mpa: Some(0.8),
+            design_temp_c: Some(350.0),
+            medium: None,
+            medium_group: Some("second".into()),
+            toxicity_hazard: Some("mild".into()),
+            corrosion_allowance_mm: Some(1.0),
+            weld_efficiency: Some(0.85),
+            ndt_method: None,
+            ndt_ratio_pct: None,
+            ndt_grade: None,
+            pwht: None,
+            test_medium: Some("water".into()),
+            test_position: None,
+            test_pressure_mpa: Some(1.25), // 高温腔 350℃ [σ]/[σ]^t > 1，1.25 必然不够
+            extra: Map::new(),
+        });
+        doc.assembly_mut().main_components.push(MainComponent {
+            id: "sh_1".into(),
+            kind: "shell".into(),
+            component: "筒节".into(),
+            params: json!({
+                "diameter_mm": 1000.0,
+                "nominal_thickness_mm": 14.0,
+                "material": "Q345R"
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: Map::new(),
+        });
+        let r = evaluate(&doc);
+        assert!(
+            !r.findings.iter().any(|f| f.kind == "test_pressure_low" && f.item == "ch_cold"),
+            "低温腔不应被高温腔许用应力比误判: {:?}",
+            r.findings
+        );
+        assert!(
+            r.findings.iter().any(|f| f.kind == "test_pressure_low" && f.item == "ch_hot"),
+            "高温腔试压不足应正确检出: {:?}",
+            r.findings
+        );
     }
 }

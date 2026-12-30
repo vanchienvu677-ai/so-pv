@@ -1,4 +1,4 @@
-//! so-pv（湖阳 PV 压力容器）—— SolidCraft Wasm 插件入口（v0.9.9）。
+//! so-pv（湖阳 PV 压力容器）—— SolidCraft Wasm 插件入口（v0.9.10）。
 //!
 //! 已打通的全套压力容器参数化建模链路：
 //! - `storage@0.1` Schema v2 的读写、乐观锁校验与失败回滚；

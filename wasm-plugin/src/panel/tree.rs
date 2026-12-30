@@ -807,16 +807,29 @@ fn push_receipts(
     // 3) TSG 21-2016 容器划类一致性（多腔设备按各腔取最高类别，检测容积变化导致的凭证过期）
     let saved_cat = doc.tech_spec.vessel_category.trim();
     let chamber_count = doc.tech_spec.chambers.len();
-    let has_vac_only = doc
+    let has_pos = doc
         .tech_spec
         .chambers
         .iter()
-        .any(|c| c.design_pressure_mpa.is_some_and(|v| v.is_finite() && v < 0.0))
-        && !doc
+        .any(|c| c.design_pressure_mpa.is_some_and(|v| v.is_finite() && v > 0.0));
+    let has_neg = doc
+        .tech_spec
+        .chambers
+        .iter()
+        .any(|c| c.design_pressure_mpa.is_some_and(|v| v.is_finite() && v < 0.0));
+    let has_atm_only = !has_pos
+        && !has_neg
+        && doc
             .tech_spec
             .chambers
             .iter()
-            .any(|c| c.design_pressure_mpa.is_some_and(|v| v.is_finite() && v > 0.0));
+            .any(|c| c.design_pressure_mpa.is_some_and(|v| v.is_finite() && v == 0.0));
+    let has_vac_only = has_neg && !has_pos;
+    let vac_suffix = if has_pos && has_neg {
+        " · 含负压腔外压待核"
+    } else {
+        ""
+    };
     let live_worst = doc
         .tech_spec
         .chambers
@@ -844,6 +857,13 @@ fn push_receipts(
             "TSG 21-2016 划类",
             "⚠️ 外压待核".into(),
             "负压/真空容器不适用内压图 A-1/A-2 划类，请按外压容器核定".into(),
+        ));
+    } else if has_atm_only {
+        rows.push((
+            "r_tsg21",
+            "TSG 21-2016 划类",
+            "✅ 常压非监检".into(),
+            "设计压力 0 MPa，不适用 TSG 21 监检划类".into(),
         ));
     } else if saved_cat.is_empty() || live_worst.is_none() {
         rows.push((
@@ -933,6 +953,13 @@ fn push_receipts(
                 "⚠️ 外压待核".into(),
                 "负压/真空容器须按 GB/T 150.3 第 4 章另行完成外压失稳校核".into(),
             ));
+        } else if has_atm_only {
+            rows.push((
+                "r_strength",
+                "GB/T 150.3-2024 强度",
+                "✅ 常压免内压".into(),
+                "设计压力 0 MPa，仅需核对静液柱与结构刚度".into(),
+            ));
         } else {
             rows.push((
                 "r_strength",
@@ -950,8 +977,15 @@ fn push_receipts(
         let repad_warns = str_rep
             .findings
             .iter()
-            .filter(|f| matches!(f.kind, "nozzle_needs_repad" | "crmo_forbid_repad"))
+            .filter(|f| {
+                f.severity == "warning"
+                    && matches!(f.kind, "nozzle_needs_repad" | "crmo_forbid_repad")
+            })
             .count();
+        let has_crmo_warn = str_rep
+            .findings
+            .iter()
+            .any(|f| f.severity == "warning" && f.kind == "crmo_forbid_repad");
         if hard_errs > 0 {
             let first_msg = str_rep
                 .findings
@@ -963,15 +997,20 @@ fn push_receipts(
                 "r_strength",
                 "GB/T 150.3-2024 强度",
                 "❌ 违背".into(),
-                format!("{hard_errs} 项红线违背：{first_msg}"),
+                format!("{hard_errs} 项红线违背：{first_msg}{vac_suffix}"),
             ));
         } else if repad_warns > 0 {
+            let crmo_tip = if has_crmo_warn {
+                "（含铬钼钢禁补强圈，应改用整体锻件）"
+            } else {
+                ""
+            };
             rows.push((
                 "r_strength",
                 "GB/T 150.3-2024 强度",
                 "⚠️ 需补强".into(),
                 format!(
-                    "壁厚/法兰通过（核 {} 主件 {} 法兰）· {} 个大管口待核等面积补强",
+                    "壁厚/法兰通过（核 {} 主件 {} 法兰）· {} 个大管口待核补强{crmo_tip}{vac_suffix}",
                     str_rep.checked_mains, str_rep.checked_flanges, repad_warns
                 ),
             ));
@@ -983,9 +1022,9 @@ fn push_receipts(
             rows.push((
                 "r_strength",
                 "GB/T 150.3-2024 强度",
-                "✅ 通过".into(),
+                if has_ext_warn { "⚠️ 外压待核" } else { "✅ 通过" }.into(),
                 format!(
-                    "已核 {} 主件 / {} 法兰（p={:.2} MPa）{pt_str}",
+                    "已核 {} 主件 / {} 法兰（p={:.2} MPa）{pt_str}{vac_suffix}",
                     str_rep.checked_mains, str_rep.checked_flanges, str_rep.design_pressure_mpa
                 ),
             ));

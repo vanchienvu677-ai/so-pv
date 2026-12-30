@@ -180,7 +180,12 @@ fn inspect_with_doc(row_id: &str, document: Option<&Document>) -> Result<bool, P
         _ => None,
     } {
         found = true;
-        push_detail(&mut data, title, "校核凭证", row_id, "实时校核凭证", action_hint, "可联动定位");
+        let status_label = if row_id == "r_mass" {
+            "手动刷新"
+        } else {
+            "可联动定位"
+        };
+        push_detail(&mut data, title, "校核凭证", row_id, "实时校核凭证", action_hint, status_label);
     } else if let Some(a) = document.and_then(|d| d.assembly()) {
         if row_id == a.id {
             found = true;
