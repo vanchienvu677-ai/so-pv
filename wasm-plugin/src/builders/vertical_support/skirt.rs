@@ -91,7 +91,7 @@ pub(super) fn build_skirt(
         let br_x = if dir == "+X" { x0 + sk_len - br_t } else { x0 };
         let r_br_out = r_out + br_w * 0.7;
         let r_br_in = (r_out - sk_thk - br_w * 0.3).max(50.0);
-        let br_body = format!("{bname}_base");
+        let br_body = format!("{bname}_基础环");
         cmd(
             "solid.cylinder",
             json!({
@@ -135,7 +135,7 @@ pub(super) fn build_skirt(
         } else {
             x0 + chair_h - cap_t
         };
-        let cap_body = format!("{bname}_cap");
+        let cap_body = format!("{bname}_盖板环");
         cmd(
             "solid.cylinder",
             json!({
@@ -182,7 +182,7 @@ pub(super) fn build_skirt(
         let pad_hole_r = chair.map(|c| c.bolt_hole_d2_mm * 0.5).unwrap_or(13.5);
         cut_bolt_circle_pattern(
             &bname,
-            &format!("SkirtBaseBolt_{comp_id}"),
+            &format!("裙座基础环螺栓孔_{comp_id}"),
             [br_x - 1.0, 0.0, 0.0],
             [1.0, 0.0, 0.0],
             [0.0, 1.0, 0.0],
@@ -196,7 +196,7 @@ pub(super) fn build_skirt(
         )?;
         cut_bolt_circle_pattern(
             &bname,
-            &format!("SkirtCapBolt_{comp_id}"),
+            &format!("裙座盖板螺栓孔_{comp_id}"),
             [cap_x - 1.0, 0.0, 0.0],
             [1.0, 0.0, 0.0],
             [0.0, 1.0, 0.0],
@@ -218,7 +218,7 @@ pub(super) fn build_skirt(
             let r_pad_in = (r_bolt - pad_len * 0.5).max(r_out + 2.0);
             let r_pad_out = (r_bolt + pad_len * 0.5).min(r_br_out - 1.0);
             let pad_feat = radial_box_yz_feature(
-                &format!("Sk_SkirtPad_{comp_id}_0"),
+                &format!("草图_裙座垫板_{comp_id}_0"),
                 r_pad_in,
                 r_pad_out,
                 -pad_w * 0.5,
@@ -242,7 +242,7 @@ pub(super) fn build_skirt(
             }
             cut_bolt_circle_pattern(
                 &bname,
-                &format!("SkirtPadBolt_{comp_id}"),
+                &format!("裙座垫板螺栓孔_{comp_id}"),
                 [pad_x - 1.0, 0.0, 0.0],
                 [1.0, 0.0, 0.0],
                 [0.0, 1.0, 0.0],
@@ -262,7 +262,7 @@ pub(super) fn build_skirt(
         let rib_t = chair.map(|c| c.rib_thickness_mm).unwrap_or(12.0);
         let r_rib_in = (arc_chord_r(r_out, half_span + rib_t) - 3.0).max(r_out - sk_thk + 1.0);
         let rib_l = radial_box_yz_feature(
-            &format!("Sk_SkirtRibL_{comp_id}_0"),
+            &format!("草图_裙座左筋_{comp_id}_0"),
             r_rib_in,
             r_br_out - 2.0,
             -(half_span + rib_t),
@@ -274,7 +274,7 @@ pub(super) fn build_skirt(
             &bname,
         )?;
         let rib_r = radial_box_yz_feature(
-            &format!("Sk_SkirtRibR_{comp_id}_0"),
+            &format!("草图_裙座右筋_{comp_id}_0"),
             r_rib_in,
             r_br_out - 2.0,
             half_span,
@@ -306,7 +306,7 @@ pub(super) fn build_skirt(
             let sm_r_out = (sm_r_in + sm_wall).min(r_out * 0.98);
             let sm_sag = r_out - (r_out * r_out - sm_r_out * sm_r_out).max(0.0).sqrt();
             let sm_in = (sm_len * 0.5).max(sm_sag + sk_thk + 10.0);
-            let sm_collar = format!("{bname}_sm");
+            let sm_collar = format!("{bname}_检修孔加强圈");
             cmd(
                 "solid.cylinder",
                 json!({

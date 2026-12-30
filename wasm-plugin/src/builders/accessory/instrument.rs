@@ -46,7 +46,7 @@ pub(super) fn build_nameplate(
     let plate_t = 4.0;
     // 1) 铭牌托板 + 铭牌面板主体（140×100×8，前 4 mm 为不锈钢铭牌、后 4 mm 为支架托板）
     extrude_radial_plate(
-        &format!("Sk_NpFace_{comp_id}"),
+        &format!("草图_铭牌面板_{comp_id}"),
         r_out + standoff - plate_t,
         r_out + standoff + 4.0,
         50.0,
@@ -60,7 +60,7 @@ pub(super) fn build_nameplate(
         // 2) U 形双侧折弯空心支腿（宽 80 mm × 厚 4 mm，左右跨距 100 mm，中间镂空）
         for (idx, x_leg) in [x_abs - 50.0, x_abs + 50.0 - plate_t].iter().enumerate() {
             extrude_radial_plate(
-                &format!("Sk_NpLeg_{comp_id}_{idx}"),
+                &format!("草图_铭牌支脚_{comp_id}_{idx}"),
                 r_np_in,
                 r_out + standoff - plate_t + 1.0,
                 40.0,
@@ -99,7 +99,7 @@ pub(super) fn build_nameplate(
                 "0\nCIRCLE\n8\n0\n10\n{rx:.4}\n20\n{ry:.4}\n40\n2.2000\n"
             ));
         }
-        let sk_np = format!("Sk_NpDetail_{comp_id}");
+        let sk_np = format!("草图_铭牌细部_{comp_id}");
         let dxf = format!("0\nSECTION\n2\nENTITIES\n{np_dxf}0\nENDSEC\n0\nEOF\n");
         cmd(
             "sketch.create",
@@ -173,7 +173,7 @@ pub(super) fn build_sight_glass(
         }),
     )?;
     if !preview {
-        let flg_b = format!("{bname}_flg");
+        let flg_b = format!("{bname}_法兰");
         cmd(
             "solid.cylinder",
             json!({
@@ -232,7 +232,7 @@ pub(super) fn build_sight_glass(
             (20.0, 22.0)
         };
         let gsk_r_out = ((sdims.bolt_circle_mm - bolt_hole - 4.0) * 0.5).max(glass_r + 12.0);
-        let gasket = format!("{bname}_gasket");
+        let gasket = format!("{bname}_垫片");
         cmd(
             "solid.cylinder",
             json!({
@@ -256,7 +256,7 @@ pub(super) fn build_sight_glass(
             }),
         )?;
         // 视镜玻璃（真实圆盘，嵌在密封面内）
-        let glass = format!("{bname}_glass");
+        let glass = format!("{bname}_视镜玻璃");
         cmd(
             "solid.cylinder",
             json!({
@@ -269,7 +269,7 @@ pub(super) fn build_sight_glass(
             }),
         )?;
         // 压盖法兰（环形，带中心视窗与标准螺栓孔）
-        let cover = format!("{bname}_cover");
+        let cover = format!("{bname}_压盖");
         let cover_thk = (flg_h * 0.72).clamp(12.0, 22.0);
         let cover_base = pt_at(face + 9.0);
         cmd(
@@ -302,7 +302,7 @@ pub(super) fn build_sight_glass(
         let r_bc = sdims.bolt_circle_mm * 0.5;
         cut_bolt_ring(
             &cover,
-            "sgcover",
+            "视镜压盖",
             cover_base,
             d,
             u,
@@ -314,7 +314,7 @@ pub(super) fn build_sight_glass(
         )?;
         cut_bolt_ring(
             &bname,
-            "sgbase",
+            "视镜法兰",
             pt_at(sdims.neck_height_mm),
             d,
             u,
@@ -342,7 +342,7 @@ pub(super) fn build_sight_glass(
         let neck_pt = pt_at(sdims.neck_height_mm);
         let fasteners = add_stud_hex_nuts_ring(
             &bname,
-            "sgst",
+            "视镜",
             neck_pt,
             d,
             u,
@@ -495,7 +495,7 @@ pub(super) fn build_level_gauge(
     )?;
     if !preview {
         // 上接管
-        let top_b = format!("{bname}_top");
+        let top_b = format!("{bname}_上接管");
         cmd(
             "solid.cylinder",
             json!({
@@ -520,7 +520,7 @@ pub(super) fn build_level_gauge(
 
         let mut flg_tools = Vec::new();
         for (fi, &uz) in [u_bot, u_top].iter().enumerate() {
-            let f1 = format!("{bname}_f1_{fi}");
+            let f1 = format!("{bname}_容器法兰{fi}");
             cmd(
                 "solid.cylinder",
                 json!({
@@ -532,7 +532,7 @@ pub(super) fn build_level_gauge(
                     "body_name": f1,
                 }),
             )?;
-            let gsk_b = format!("{bname}_gsk_{fi}");
+            let gsk_b = format!("{bname}_垫片{fi}");
             cmd(
                 "solid.cylinder",
                 json!({
@@ -555,7 +555,7 @@ pub(super) fn build_level_gauge(
                     "targets": [gsk_b],
                 }),
             )?;
-            let f2 = format!("{bname}_f2_{fi}");
+            let f2 = format!("{bname}_表体法兰{fi}");
             cmd(
                 "solid.cylinder",
                 json!({
@@ -576,7 +576,7 @@ pub(super) fn build_level_gauge(
         let mut valve_bodies = Vec::new();
         for (vi, &uz) in [u_bot, u_top].iter().enumerate() {
             // 横向法兰颈桥接配对法兰到阀体中心
-            let vb = format!("{bname}_valve{vi}");
+            let vb = format!("{bname}_考克阀体{vi}");
             cmd(
                 "solid.cylinder",
                 json!({
@@ -589,7 +589,7 @@ pub(super) fn build_level_gauge(
                 }),
             )?;
             // 竖直共轴阀体主腔（高 52 mm，与表体顺畅衔接）
-            let vcore = format!("{bname}_vcore{vi}");
+            let vcore = format!("{bname}_阀芯{vi}");
             cmd(
                 "solid.cylinder",
                 json!({
@@ -602,7 +602,7 @@ pub(super) fn build_level_gauge(
                 }),
             )?;
             // 侧向阀杆（沿 +side_dir 水平向右伸出，彻底避开正面玻璃板视窗）
-            let stem = format!("{bname}_stem{vi}");
+            let stem = format!("{bname}_阀杆{vi}");
             cmd(
                 "solid.cylinder",
                 json!({
@@ -615,7 +615,7 @@ pub(super) fn build_level_gauge(
                 }),
             )?;
             // 空心环圈手轮（外径 Ø74、内孔 Ø56、厚 8 mm，面朝 +side_dir）+ 十字轮辐
-            let hw = format!("{bname}_hw{vi}");
+            let hw = format!("{bname}_手轮{vi}");
             cmd(
                 "solid.cylinder",
                 json!({
@@ -638,9 +638,9 @@ pub(super) fn build_level_gauge(
                     "targets": [hw],
                 }),
             )?;
-            let sp1 = format!("{bname}_sp1_{vi}");
+            let sp1 = format!("{bname}_手轮辐条A_{vi}");
             extrude_local_box(
-                &format!("Sk_LgSp1_{bname}_{vi}"),
+                &format!("草图_液位计垫圈1_{bname}_{vi}"),
                 r_col - 33.0,
                 r_col + 33.0,
                 uz - 3.5,
@@ -650,9 +650,9 @@ pub(super) fn build_level_gauge(
                 "new",
                 &sp1,
             )?;
-            let sp2 = format!("{bname}_sp2_{vi}");
+            let sp2 = format!("{bname}_手轮辐条B_{vi}");
             extrude_local_box(
-                &format!("Sk_LgSp2_{bname}_{vi}"),
+                &format!("草图_液位计垫圈2_{bname}_{vi}"),
                 r_col - 3.5,
                 r_col + 3.5,
                 uz - 33.0,
@@ -665,7 +665,7 @@ pub(super) fn build_level_gauge(
             let mut v_tools = vec![vcore, stem, hw, sp1, sp2];
             if vi == 1 {
                 // 上阀顶部（+up_dir）：放空接管 + 放空丝堵
-                let vent_b = format!("{bname}_vt_top");
+                let vent_b = format!("{bname}_顶部放空管");
                 cmd(
                     "solid.cylinder",
                     json!({
@@ -677,7 +677,7 @@ pub(super) fn build_level_gauge(
                         "body_name": vent_b,
                     }),
                 )?;
-                let plug_b = format!("{bname}_pg_top");
+                let plug_b = format!("{bname}_顶部丝堵");
                 cmd(
                     "solid.cylinder",
                     json!({
@@ -694,7 +694,7 @@ pub(super) fn build_level_gauge(
             } else {
                 // 下阀底部（-up_dir）：排污接管 + 排污小球阀体 + 侧向排污手柄
                 let neg_up = [-up_dir[0], -up_dir[1], -up_dir[2]];
-                let drain_p = format!("{bname}_dr_p");
+                let drain_p = format!("{bname}_底部排污管");
                 cmd(
                     "solid.cylinder",
                     json!({
@@ -706,7 +706,7 @@ pub(super) fn build_level_gauge(
                         "body_name": drain_p,
                     }),
                 )?;
-                let drain_v = format!("{bname}_dr_v");
+                let drain_v = format!("{bname}_排污阀");
                 cmd(
                     "solid.cylinder",
                     json!({
@@ -718,7 +718,7 @@ pub(super) fn build_level_gauge(
                         "body_name": drain_v,
                     }),
                 )?;
-                let drain_h = format!("{bname}_dr_h");
+                let drain_h = format!("{bname}_排污手柄");
                 cmd(
                     "solid.cylinder",
                     json!({
@@ -747,9 +747,9 @@ pub(super) fn build_level_gauge(
         }
 
         // HG/T 21588 槽型玻璃板液位计表体（沿 up_dir 严格铅垂竖置 + 正面视窗槽 + U形压紧压板 + 单侧刻度标尺）
-        let col_b = format!("{bname}_col");
+        let col_b = format!("{bname}_液位主柱");
         extrude_local_box(
-            &format!("Sk_LGFrame_{bname}"),
+            &format!("草图_液位计框架_{bname}"),
             r_col - 15.0,
             r_col + 17.0,
             u_bot + 16.0,
@@ -762,7 +762,7 @@ pub(super) fn build_level_gauge(
         // 正面观察视窗槽（宽 18 mm、深 6 mm，位于 +out_dir 面）
         let win_half = ((cdist - 84.0) * 0.5).max(24.0);
         extrude_local_box(
-            &format!("Sk_LGWin_{bname}"),
+            &format!("草图_液位计视窗_{bname}"),
             r_col + 11.0,
             r_col + 21.0,
             -win_half,
@@ -781,7 +781,7 @@ pub(super) fn build_level_gauge(
                 -win_half * 0.88 + (win_half * 1.76) * (ci as f64) / ((n_clamps - 1) as f64)
             };
             extrude_local_box(
-                &format!("Sk_LGClp_{bname}_{ci}"),
+                &format!("草图_液位计夹箍_{bname}_{ci}"),
                 r_col - 17.0,
                 r_col + 19.0,
                 uc - 7.0,
@@ -793,10 +793,10 @@ pub(super) fn build_level_gauge(
             )?;
         }
         // 单侧刻度标尺板（仅装在 -side_dir 左侧，避开右侧手轮，绝不形成双侧对称翅片）
-        let scale_b = format!("{bname}_scale");
+        let scale_b = format!("{bname}_标尺板");
         let scale_half = (win_half + 10.0).min(cdist * 0.5 - 26.0).max(20.0);
         extrude_local_box(
-            &format!("Sk_LGScale_{bname}"),
+            &format!("草图_液位计标尺_{bname}"),
             r_col + 10.0,
             r_col + 15.0,
             -scale_half,
@@ -854,12 +854,12 @@ pub(super) fn build_level_gauge(
                     "targets": [bname],
                 }),
             )?;
-            let tag = format!("lg{}", idx + 1);
+            let tag = if idx == 0 { "下法兰" } else { "上法兰" };
             let f_base = p_loc(r_flg, uz, 0.0);
-            cut_bolt_ring(&bname, &tag, f_base, out_dir, up_dir, side_dir, bc_r, hr_b, n_b, pair_total_thk)?;
+            cut_bolt_ring(&bname, tag, f_base, out_dir, up_dir, side_dir, bc_r, hr_b, n_b, pair_total_thk)?;
             let fasteners = add_stud_hex_nuts_ring(
                 &bname,
-                &tag,
+                tag,
                 f_base,
                 out_dir,
                 up_dir,
@@ -904,7 +904,7 @@ pub(super) fn build_earthing_lug(
     let plate_half_t = 3.0;
     let r_hole = r_out + 25.0;
     extrude_radial_plate(
-        &format!("Sk_Earth_{comp_id}"),
+        &format!("草图_接地耳_{comp_id}"),
         r_out - 2.0,
         r_hole,
         plate_half_t,
@@ -917,7 +917,7 @@ pub(super) fn build_earthing_lug(
     if !preview {
         let tang = [0.0, d[2], -d[1]];
         // 外端 R25 半圆头（与矩形段合并形成标准圆头接地板，总伸出 50 mm）
-        let round_tip = format!("{bname}_tip");
+        let round_tip = format!("{bname}_圆弧端");
         cmd(
             "solid.cylinder",
             json!({
@@ -968,7 +968,7 @@ pub(super) fn build_earthing_lug(
         let hole_center = [x_abs, d[1] * r_hole, d[2] * r_hole];
         let fasteners = add_stud_hex_nuts_ring(
             &bname,
-            "m10",
+            "接地螺栓",
             hole_center,
             tang,
             [1.0, 0.0, 0.0],

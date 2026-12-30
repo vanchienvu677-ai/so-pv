@@ -124,7 +124,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         "tee" => format!("T{web_h:.0}x{web_t:.0}"),
         "angle" => format!("L{web_h:.0}x{flg_w:.0}x{web_t:.0}"),
         "i_beam" => format!("I{web_h:.0}x{flg_w:.0}x{web_t:.0}"),
-        _ => format!("FLAT_{web_h:.0}x{web_t:.0}"),
+        _ => format!("扁钢_{web_h:.0}x{web_t:.0}"),
     };
     control::progress(0.2, &format!("创建加强圈 {id}：{tag} @ X={x_abs:.0}"));
 
@@ -180,7 +180,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         ],
     };
 
-    let sk_name = format!("Sk_Stiff_{comp_id}");
+    let sk_name = format!("草图_加强圈_{comp_id}");
     cmd("sketch.create", json!({ "plane": "XY", "name": sk_name }))?;
     cmd("sketch.line", json!({ "points": pts, "closed": true }))?;
     cmd(

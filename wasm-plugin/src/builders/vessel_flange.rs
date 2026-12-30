@@ -136,7 +136,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         // 颈部：NB/T 47023 按 δ1/δ2 锥颈 + 直段建实体；47022 短颈保持圆柱过渡。
         let neck_total = (dims.total_height_mm - dims.thickness_mm).max(0.0);
         if neck_total > 1.0 {
-            let neck_body = format!("{body}_neck");
+            let neck_body = format!("{body}_锥颈");
             if dims.neck_height_mm > 1.0 {
                 // 长颈对焊：锥颈大端 δ2 贴法兰环，小端 δ1 对接筒体，锥颈高 h。
                 let cone_h = dims.neck_height_mm.min(neck_total);
@@ -162,7 +162,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     }),
                 )?;
                 if straight_h > 1.0 {
-                    let tip_body = format!("{body}_neck_tip");
+                    let tip_body = format!("{body}_颈端");
                     let tip_base_x = if sign < 0.0 {
                         x_abs + cone_h
                     } else {
@@ -287,7 +287,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             let stud_overhang = (stud_len - dims.thickness_mm) * 0.5;
             fastener_bodies = add_stud_hex_nuts_ring(
                 &body,
-                "vfst",
+                "设备法兰",
                 [x_ring, 0.0, 0.0],
                 [1.0, 0.0, 0.0],
                 [0.0, 1.0, 0.0],
@@ -317,7 +317,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 if dims.seal_od_mm * 0.5 > r_bore + 1.0 {
                     annular_ring_op(
                         &body,
-                        "vf_rf",
+                        "突面",
                         face_pt(-0.5),
                         face_axis,
                         r_bore,
@@ -332,7 +332,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 if dims.tongue_od_mm * 0.5 > r_bore + 1.0 {
                     annular_ring_op(
                         &body,
-                        "vf_m",
+                        "凸面",
                         face_pt(-0.5),
                         face_axis,
                         r_bore,
@@ -350,7 +350,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 if fm_out > fm_in + 1.0 {
                     annular_ring_op(
                         &body,
-                        "vf_fm",
+                        "凹面",
                         face_pt(-0.5),
                         face_axis,
                         fm_in,
@@ -368,7 +368,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 if t_out > t_in + 1.0 {
                     annular_ring_op(
                         &body,
-                        "vf_t",
+                        "榫面",
                         face_pt(-0.5),
                         face_axis,
                         t_in,
@@ -383,7 +383,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 // 槽面：在端面切出环形凹槽（内径 D3，外径 D2，深 4.0 mm）
                 annular_ring_op(
                     &body,
-                    "vf_tg",
+                    "槽面",
                     face_pt(-4.0),
                     face_axis,
                     dims.seal_id_mm * 0.5,
@@ -401,7 +401,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             let gsk_base = face_pt(gsk_offset - 0.5);
             let _ = annular_ring_op(
                 &body,
-                "vfgsk",
+                "垫片",
                 gsk_base,
                 face_axis,
                 gsk.inner_d_mm * 0.5,

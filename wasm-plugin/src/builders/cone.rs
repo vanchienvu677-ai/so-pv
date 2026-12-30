@@ -258,7 +258,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
 
     let (comp_id, comp_name, body) = create_component(&format!("CONE_DN{di_l:.0}_{di_s:.0}"))?;
     let px = |x: f64| sign * x;
-    let sk = format!("Sk_Cone_{comp_id}");
+    let sk = format!("草图_锥段_{comp_id}");
     cmd("sketch.create", json!({ "plane": "XY", "name": sk }))?;
 
     if !is_knuckled {

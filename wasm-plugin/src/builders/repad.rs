@@ -467,7 +467,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             }),
         )?;
         // 与管口同轴的圆盘（工具体），足够厚以横穿壳体
-        let disc = format!("{body}_disc");
+        let disc = format!("{body}_圆片");
         cmd(
             "solid.cylinder",
             json!({

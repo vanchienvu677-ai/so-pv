@@ -67,7 +67,7 @@ pub(super) fn build_rigid_ring(
 
     if !preview {
         // 顶环
-        let top_b = format!("{bname}_top");
+        let top_b = format!("{bname}_上环板");
         cmd(
             "solid.cylinder",
             json!({
@@ -109,12 +109,12 @@ pub(super) fn build_rigid_ring(
         if dims.ear_count > 0 {
             let ang = start_ang.rem_euclid(360.0);
             let d = radial_dir(ang);
-            let ear_seed = format!("{bname}_ear0");
+            let ear_seed = format!("{bname}_支耳0");
             let r_ear_base_in = (arc_chord_r(r_ring_out, ear_w * 0.5) - 10.0)
                 .min(r_ring_out - 30.0)
                 .max(r_out);
             radial_box_yz(
-                &format!("Sk_RREarBase_{comp_id}_0"),
+                &format!("草图_刚性环耳底板_{comp_id}_0"),
                 r_ear_base_in,
                 r_ring_out + ear_len,
                 -ear_w * 0.5,
@@ -130,7 +130,7 @@ pub(super) fn build_rigid_ring(
             let r_ring_rib_in = arc_chord_r(r_out, ring_rib_off + dims.ring_thk_mm * 0.5) - 3.0;
             for (side_idx, s_off) in [-ring_rib_off, ring_rib_off].iter().enumerate() {
                 radial_box_yz(
-                    &format!("Sk_RRRib_{comp_id}_0_{side_idx}"),
+                    &format!("草图_刚性环环筋_{comp_id}_0_{side_idx}"),
                     r_ring_rib_in,
                     r_ring_out - 2.0,
                     s_off - dims.ring_thk_mm * 0.5,
@@ -145,7 +145,7 @@ pub(super) fn build_rigid_ring(
             // 主支耳竖板与两侧加强斜肋采用斜切直角梯形，斜肋紧贴主竖板并按弦高嵌入环壁外圆
             let r_ear_web_in = arc_chord_r(r_ring_out, ear_t * 0.5) - 10.0;
             extrude_radial_trapezoid_web(
-                &format!("Sk_RREarWeb_{comp_id}_0"),
+                &format!("草图_刚性环耳腹板_{comp_id}_0"),
                 ang,
                 0.0,
                 r_ear_web_in,
@@ -163,7 +163,7 @@ pub(super) fn build_rigid_ring(
             for (side_idx, s_off) in [-1.0_f64, 1.0].iter().enumerate() {
                 let s_c = s_off * gusset_abs_s;
                 extrude_radial_trapezoid_web(
-                    &format!("Sk_RREarGusset_{comp_id}_0_{side_idx}"),
+                    &format!("草图_刚性环斜肋_{comp_id}_0_{side_idx}"),
                     ang,
                     s_c,
                     r_gusset_in,
@@ -203,7 +203,7 @@ pub(super) fn build_rigid_ring(
                         "count": dims.ear_count,
                         "angle": "360 deg",
                         "reversed": true,
-                        "body_name_template": format!("{bname}_ear{{i}}"),
+                        "body_name_template": format!("{bname}_支耳{{i}}"),
                         "body_name_start": 1,
                     }),
                 ) {

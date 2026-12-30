@@ -14,6 +14,56 @@ fn estimate_main_mass_kg(c: &MainComponent) -> f64 {
     mass::main_mass_kg(c)
 }
 
+/// `(id, name, spec, qty, blank_note, weight)`
+type WeightedBomPart = (String, String, String, u32, String, f64);
+
+/// 按几何体积权重将组合件总重分配到中文子部件，末项补差确保质量严格守恒。
+#[allow(clippy::too_many_arguments)]
+fn push_weighted_subparts(
+    rows: &mut Vec<BomRow>,
+    next_no: &mut usize,
+    category: &str,
+    standard: &str,
+    material: &str,
+    total_kg: f64,
+    parts: Vec<WeightedBomPart>,
+) {
+    if parts.is_empty() {
+        return;
+    }
+    let sum_w: f64 = parts.iter().map(|p| p.5.max(0.0)).sum();
+    let last_idx = parts.len() - 1;
+    let mut allocated = 0.0_f64;
+    for (pi, (pid, pname, pspec, qty, note, weight)) in parts.into_iter().enumerate() {
+        let part_kg = if pi == last_idx {
+            round2((total_kg - allocated).max(0.0))
+        } else {
+            let kg = round2(total_kg * (weight.max(0.0) / sum_w.max(1.0)));
+            allocated += kg;
+            kg
+        };
+        let unit_kg = if qty > 0 {
+            round2(part_kg / qty as f64)
+        } else {
+            0.0
+        };
+        rows.push(BomRow {
+            item_no: *next_no,
+            id: pid,
+            category: category.into(),
+            name: pname,
+            spec: pspec,
+            standard: standard.into(),
+            material: material.into(),
+            qty,
+            unit_mass_kg: unit_kg,
+            total_mass_kg: part_kg,
+            blank_note: note,
+        });
+        *next_no += 1;
+    }
+}
+
 /// 纯函数生成 BOM 明细表（含配对垫片/紧固件与筒节中性层理论净下料列）。
 pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
     let mut rows: Vec<BomRow> = Vec::new();
@@ -839,21 +889,47 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                     next_no += 1;
                 }
                 "saddle" => {
+                    let f = |k: &str, d: f64| {
+                        att.params.get(k).and_then(|v| v.as_f64()).unwrap_or(d)
+                    };
                     let stype = att
                         .params
                         .get("saddle_type")
                         .and_then(|v| v.as_str())
                         .unwrap_or("BI");
-                    let h = att
+                    let end_cn = match att.params.get("end_kind").and_then(|v| v.as_str()) {
+                        Some("sliding") => "滑动",
+                        _ => "固定",
+                    };
+                    let shell_od = f("shell_od_mm", 2000.0);
+                    let std_dims = catalog::saddle_standard_dims(shell_od, stype);
+                    let h = f("center_height_mm", std_dims.center_height_mm);
+                    let b1 = f("saddle_width_mm", std_dims.saddle_width_mm);
+                    let l1 = f("base_width_mm", std_dims.base_width_mm);
+                    let base_t = f("base_plate_thickness_mm", std_dims.base_thk_mm);
+                    let web_t = f("web_thickness_mm", std_dims.web_thk_mm);
+                    let wrap = f("wrap_angle_deg", if stype == "BII" { 150.0 } else { 120.0 });
+                    let with_wear = att
                         .params
-                        .get("center_height_mm")
-                        .and_then(|v| v.as_f64())
-                        .unwrap_or(0.0);
-                    let w = att
+                        .get("with_wear_plate")
+                        .or_else(|| att.params.get("wear_plate"))
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or_else(|| {
+                            crate::standards::saddle::default_saddle_with_wear(stype)
+                        });
+                    let wear_w = f("wear_width_mm", std_dims.wear_width_mm);
+                    let wear_t = f("wear_plate_thickness_mm", std_dims.wear_thk_mm);
+                    let wear_wrap = f("wear_plate_wrap_angle_deg", wrap + 12.0);
+                    let rib_count = att
                         .params
-                        .get("saddle_width_mm")
-                        .and_then(|v| v.as_f64())
-                        .unwrap_or(0.0);
+                        .get("rib_count")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(std_dims.rib_count as u64) as u32;
+                    let b2 = f("rib_width_mm", std_dims.rib_width_mm);
+                    let b3 = f("rib_bottom_width_mm", std_dims.rib_bottom_width_mm).max(b2);
+                    let rib_t = f("rib_thickness_mm", std_dims.rib_thk_mm);
+                    let bolt_hole = f("bolt_hole_mm", std_dims.bolt_hole_mm);
+                    let bolt_slot = f("bolt_slot_len_mm", std_dims.bolt_slot_len_mm);
                     let model_key = att
                         .params
                         .get("model_key")
@@ -868,33 +944,88 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                         .params
                         .get("allowable_load_kn")
                         .and_then(|v| v.as_f64());
-                    let kg = round2(mass::attachment_mass_kg(att));
-                    let spec_str = if !model_key.is_empty() {
-                        format!("{model_key} H={h:.0} 宽={w:.0}")
-                    } else {
-                        format!("H={h:.0} 宽={w:.0}")
-                    };
+
                     let mut notes: Vec<String> = Vec::new();
+                    if !model_key.is_empty() {
+                        notes.push(model_key.to_string());
+                    }
                     if !bolt_spec.is_empty() {
                         notes.push(format!("地脚螺栓 {bolt_spec}"));
                     }
                     if let Some(q) = allow_kn {
                         notes.push(format!("允许载荷 {q:.0} kN"));
                     }
-                    rows.push(BomRow {
-                        item_no: next_no,
-                        id: att.id.clone(),
-                        category: "支座".into(),
-                        name: format!("鞍式支座 {stype}"),
-                        spec: spec_str,
-                        standard: "NB/T 47065.1-2018".into(),
-                        material: mat,
-                        qty: 1,
-                        unit_mass_kg: kg,
-                        total_mass_kg: kg,
-                        blank_note: notes.join(" · "),
-                    });
-                    next_no += 1;
+                    let hole_desc = if end_cn == "滑动" && bolt_slot > bolt_hole {
+                        format!("长圆孔 Ø{bolt_hole:.0}×{bolt_slot:.0}")
+                    } else {
+                        format!("圆孔 Ø{bolt_hole:.0}")
+                    };
+
+                    // 按各子部件几何体积权重分配至整座总重 total_kg，最后一项补差保证子项之和精确等于总重
+                    let total_kg = round2(mass::attachment_mass_kg(att));
+                    let r_od = shell_od * 0.5;
+                    let web_h = (h - r_od * (wrap * 0.5).to_radians().cos() - base_t).max(120.0);
+                    let w_base = (l1 * b1 * base_t).max(1.0);
+                    let w_web = (l1 * 0.85 * web_h * web_t).max(1.0);
+                    let w_ribs = if rib_count > 0 {
+                        (rib_count as f64 * ((b2 + b3) * 0.5) * web_h * 0.85 * rib_t).max(1.0)
+                    } else {
+                        0.0
+                    };
+                    let w_wear = if with_wear && wear_w > 0.0 && wear_t > 0.0 {
+                        (r_od * wear_wrap.to_radians() * wear_w * wear_t).max(1.0)
+                    } else {
+                        0.0
+                    };
+
+                    let mut parts: Vec<(String, String, String, u32, String, f64)> = vec![
+                        (
+                            format!("{}_base", att.id),
+                            format!("鞍式支座 {stype}({end_cn}) 底板"),
+                            format!("{l1:.0}×{b1:.0}×δ{base_t:.0}（{hole_desc}）"),
+                            1,
+                            notes.join(" · "),
+                            w_base,
+                        ),
+                        (
+                            format!("{}_web", att.id),
+                            format!("鞍式支座 {stype}({end_cn}) 腹板"),
+                            format!("H={h:.0} 包角{wrap:.0}° δ{web_t:.0}"),
+                            1,
+                            String::new(),
+                            w_web,
+                        ),
+                    ];
+                    if rib_count > 0 {
+                        parts.push((
+                            format!("{}_ribs", att.id),
+                            format!("鞍式支座 {stype}({end_cn}) 筋板"),
+                            format!("宽{b2:.0}/{b3:.0}×δ{rib_t:.0}"),
+                            rib_count,
+                            String::new(),
+                            w_ribs,
+                        ));
+                    }
+                    if with_wear && wear_w > 0.0 && wear_t > 0.0 {
+                        parts.push((
+                            format!("{}_wear", att.id),
+                            format!("鞍式支座 {stype}({end_cn}) 垫板"),
+                            format!("宽{wear_w:.0}×δ{wear_t:.0} 包角{wear_wrap:.0}°"),
+                            1,
+                            String::new(),
+                            w_wear,
+                        ));
+                    }
+
+                    push_weighted_subparts(
+                        &mut rows,
+                        &mut next_no,
+                        "支座",
+                        "NB/T 47065.1-2018",
+                        &mat,
+                        total_kg,
+                        parts,
+                    );
                 }
                 "vessel_flange" => {
                     let std_no = att
@@ -1218,6 +1349,9 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                     next_no += 1;
                 }
                 "vertical_support" => {
+                    let f = |k: &str, d: f64| {
+                        att.params.get(k).and_then(|v| v.as_f64()).unwrap_or(d)
+                    };
                     let stype = att
                         .params
                         .get("support_type")
@@ -1227,110 +1361,381 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                         .params
                         .get("count")
                         .and_then(|v| v.as_u64())
-                        .unwrap_or(4) as u32;
+                        .unwrap_or(4)
+                        .max(1) as u32;
                     let total_kg = round2(mass::attachment_mass_kg(att));
-                    let (name, spec, std_no, qty) = match stype {
-                        "skirt" => {
-                            let len = att
-                                .params
-                                .get("skirt_length_mm")
-                                .and_then(|v| v.as_f64())
-                                .unwrap_or(2000.0);
-                            let t_s = att
-                                .params
-                                .get("skirt_thickness_mm")
-                                .and_then(|v| v.as_f64())
-                                .unwrap_or(12.0);
-                            (
-                                "裙式支座",
-                                format!("H={len:.0}×δ{t_s:.0}"),
-                                "NB/T 47041-2014",
-                                1,
-                            )
-                        }
-                        "rigid_ring" => {
-                            let ser = att
-                                .params
-                                .get("ring_series")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("A");
-                            let di = att
-                                .params
-                                .get("di_mm")
-                                .and_then(|v| v.as_f64())
-                                .unwrap_or(2000.0);
-                            let rr = catalog::ring_support_dims(ser, di);
-                            (
-                                "刚性环支座",
-                                format!("{}-DN{:.0} ({}耳)", rr.series, rr.di_mm, rr.ear_count),
-                                "NB/T 47065.5-2018",
-                                1,
-                            )
-                        }
-                        "leg" => {
-                            let od = att
-                                .params
-                                .get("leg_od_mm")
-                                .and_then(|v| v.as_f64())
-                                .unwrap_or(114.3);
-                            let len = att
-                                .params
-                                .get("leg_length_mm")
-                                .and_then(|v| v.as_f64())
-                                .unwrap_or(1200.0);
-                            (
-                                "腿式支座",
-                                format!("Ø{od:.1}×L{len:.0}"),
-                                "NB/T 47065.2-2018",
-                                count,
-                            )
-                        }
-                        "bracket" => {
-                            let model = att
-                                .params
-                                .get("bracket_model")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("A");
-                            let di = att
-                                .params
-                                .get("di_mm")
-                                .and_then(|v| v.as_f64())
-                                .unwrap_or(1600.0);
-                            let d = catalog::bracket_support_dims(model, di);
-                            (
-                                "支承式支座",
-                                format!("{model} H={:.0}", d.height_mm),
-                                "NB/T 47065.4-2018",
-                                count,
-                            )
-                        }
-                        _ => {
-                            let model = att
-                                .params
-                                .get("ear_model")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("B6");
-                            ("耳式支座", model.to_string(), "NB/T 47065.3-2018", count)
-                        }
-                    };
-                    rows.push(BomRow {
-                        item_no: next_no,
-                        id: att.id.clone(),
-                        category: "支座".into(),
-                        name: name.into(),
-                        spec,
-                        standard: std_no.into(),
-                        material: mat,
-                        qty,
-                        unit_mass_kg: if qty > 0 {
-                            round2(total_kg / qty as f64)
-                        } else {
-                            0.0
-                        },
-                        total_mass_kg: total_kg,
-                        blank_note: String::new(),
-                    });
-                    next_no += 1;
+                    let parent_di = att
+                        .parent_id
+                        .as_deref()
+                        .and_then(|pid| q.find_main(pid))
+                        .map(|p| main_di_tn(p).0);
+                    let di = f(
+                        "di_mm",
+                        parent_di.unwrap_or_else(|| f("shell_od_mm", 1600.0)),
+                    );
+                    let (std_no, parts): (&str, Vec<WeightedBomPart>) =
+                        match stype {
+                            "skirt" => {
+                                let shell_od = f("shell_od_mm", di + 24.0);
+                                let len = f("skirt_length_mm", 2000.0);
+                                let t_s = f("skirt_thickness_mm", 12.0);
+                                let br_w = f("base_ring_width_mm", 150.0);
+                                let br_t = f("base_ring_thickness_mm", 24.0);
+                                let cap_t = f("cap_thickness_mm", 0.0);
+                                let chair_h = f("chair_height_mm", 250.0);
+                                let rib_t = t_s.max(12.0);
+                                let pad_t = f("pad_thickness_mm", 0.0);
+                                let pad_w = f("pad_width_mm", 0.0);
+                                let pad_l = f("pad_length_mm", 0.0);
+                                let n_bolts = att
+                                    .params
+                                    .get("anchor_bolt_count")
+                                    .and_then(|v| v.as_u64())
+                                    .unwrap_or(0) as u32;
+                                let bolt_spec = att
+                                    .params
+                                    .get("anchor_bolt_spec")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("");
+                                let with_hole = att
+                                    .params
+                                    .get("with_access_hole")
+                                    .and_then(|v| v.as_bool())
+                                    .unwrap_or(false);
+                                let mut notes = Vec::new();
+                                if n_bolts > 0 && !bolt_spec.is_empty() {
+                                    notes.push(format!("地脚螺栓 {n_bolts}×{bolt_spec}"));
+                                }
+                                if with_hole {
+                                    notes.push("带检修孔".to_string());
+                                }
+                                let w_shell = (PI * shell_od * len * t_s).max(1.0);
+                                let w_base = (PI * (shell_od + br_w) * br_w * br_t).max(1.0);
+                                let mut p = vec![
+                                    (
+                                        format!("{}_shell", att.id),
+                                        "裙式支座 筒体".into(),
+                                        format!("Ø{shell_od:.0}×δ{t_s:.0} H={len:.0}"),
+                                        1,
+                                        notes.join(" · "),
+                                        w_shell,
+                                    ),
+                                    (
+                                        format!("{}_base_ring", att.id),
+                                        "裙式支座 基础环".into(),
+                                        format!("宽{br_w:.0}×δ{br_t:.0}"),
+                                        1,
+                                        String::new(),
+                                        w_base,
+                                    ),
+                                ];
+                                if cap_t > 0.0 {
+                                    let w_cap = (PI * (shell_od + br_w) * br_w * cap_t).max(1.0);
+                                    p.push((
+                                        format!("{}_cap_ring", att.id),
+                                        "裙式支座 盖板环".into(),
+                                        format!("宽{br_w:.0}×δ{cap_t:.0}"),
+                                        1,
+                                        String::new(),
+                                        w_cap,
+                                    ));
+                                }
+                                if n_bolts > 0 {
+                                    let w_ribs = ((n_bolts * 2) as f64 * chair_h * br_w * rib_t).max(1.0);
+                                    p.push((
+                                        format!("{}_ribs", att.id),
+                                        "裙式支座 螺栓座筋板".into(),
+                                        format!("高{chair_h:.0}×δ{rib_t:.0}"),
+                                        n_bolts * 2,
+                                        String::new(),
+                                        w_ribs,
+                                    ));
+                                }
+                                if pad_t > 0.0 && n_bolts > 0 {
+                                    let w_pads = (n_bolts as f64 * pad_w.max(40.0) * pad_l.max(40.0) * pad_t).max(1.0);
+                                    p.push((
+                                        format!("{}_pads", att.id),
+                                        "裙式支座 垫板".into(),
+                                        format!("{pad_w:.0}×{pad_l:.0}×δ{pad_t:.0}"),
+                                        n_bolts,
+                                        String::new(),
+                                        w_pads,
+                                    ));
+                                }
+                                ("NB/T 47041-2014", p)
+                            }
+                            "leg" => {
+                                let leg_type = att
+                                    .params
+                                    .get("leg_type")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("BN");
+                                let d = catalog::leg_support_dims_for(leg_type, di);
+                                let od = f("leg_od_mm", d.pipe_od_mm);
+                                let wall = f("leg_wall_mm", d.pipe_wall_mm);
+                                let len = f("leg_length_mm", 1200.0);
+                                let bw = f("base_width_mm", d.base_width_mm);
+                                let bt = f("base_thk_mm", d.base_thk_mm);
+                                let cover_t = f("cover_thk_mm", d.cover_thk_mm);
+                                let with_pad = att
+                                    .params
+                                    .get("with_pad")
+                                    .and_then(|v| v.as_bool())
+                                    .unwrap_or(true);
+                                let lt_u = leg_type.trim().to_ascii_uppercase();
+                                let col_spec = if lt_u.starts_with('A') {
+                                    format!("角钢 ∠{od:.0}×{wall:.0} L={len:.0}")
+                                } else if lt_u.starts_with('C') {
+                                    format!("H型钢 {od:.0}×{wall:.0} L={len:.0}")
+                                } else {
+                                    format!("Ø{od:.1}×{wall:.1} L={len:.0}")
+                                };
+                                let col_area = if lt_u.starts_with('A') {
+                                    (2.0 * od - wall) * wall
+                                } else if lt_u.starts_with('C') {
+                                    let tw = f("section_web_thk_mm", d.web_thk_mm).max(wall);
+                                    let tf = f("section_flange_thk_mm", d.flange_thk_mm).max(wall);
+                                    2.0 * od * tf + (od - 2.0 * tf).max(10.0) * tw
+                                } else {
+                                    PI * ((od * 0.5).powi(2) - ((od * 0.5 - wall).max(0.0)).powi(2))
+                                };
+                                let mut p = vec![
+                                    (
+                                        format!("{}_column", att.id),
+                                        format!("腿式支座 {leg_type} 支腿柱"),
+                                        col_spec,
+                                        count,
+                                        String::new(),
+                                        (col_area * len * count as f64).max(1.0),
+                                    ),
+                                    (
+                                        format!("{}_base", att.id),
+                                        format!("腿式支座 {leg_type} 底板"),
+                                        format!("{bw:.0}×{bw:.0}×δ{bt:.0}"),
+                                        count,
+                                        String::new(),
+                                        (bw * bw * bt * count as f64).max(1.0),
+                                    ),
+                                ];
+                                if cover_t > 0.0 {
+                                    p.push((
+                                        format!("{}_cap", att.id),
+                                        format!("腿式支座 {leg_type} 盖板"),
+                                        format!(
+                                            "{:.0}×{:.0}×δ{cover_t:.0}",
+                                            d.cap_width_mm, d.cap_depth_mm
+                                        ),
+                                        count,
+                                        String::new(),
+                                        (d.cap_width_mm * d.cap_depth_mm * cover_t * count as f64)
+                                            .max(1.0),
+                                    ));
+                                }
+                                if with_pad {
+                                    let pad_t = wall.max(6.0);
+                                    p.push((
+                                        format!("{}_pad", att.id),
+                                        format!("腿式支座 {leg_type} 垫板"),
+                                        format!("{:.0}×{:.0}", d.wear_w_mm, d.wear_h_mm),
+                                        count,
+                                        String::new(),
+                                        (d.wear_w_mm * d.wear_h_mm * pad_t * count as f64).max(1.0),
+                                    ));
+                                }
+                                ("NB/T 47065.2-2018", p)
+                            }
+                            "bracket" => {
+                                let model = att
+                                    .params
+                                    .get("bracket_model")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("A");
+                                let d = catalog::bracket_support_dims(model, di);
+                                let mut p = vec![(
+                                    format!("{}_base", att.id),
+                                    format!("支承式支座 {model} 底板"),
+                                    format!(
+                                        "{:.0}×{:.0}×δ{:.0} 孔Ø{:.0}",
+                                        d.base_l_mm, d.base_b_mm, d.base_thk_mm, d.bolt_hole_mm
+                                    ),
+                                    count,
+                                    String::new(),
+                                    (d.base_l_mm * d.base_b_mm * d.base_thk_mm * count as f64)
+                                        .max(1.0),
+                                )];
+                                if d.is_pipe {
+                                    let col_area = PI
+                                        * ((d.col_od_mm * 0.5).powi(2)
+                                            - ((d.col_od_mm * 0.5 - d.web_thk_mm).max(0.0)).powi(2));
+                                    p.push((
+                                        format!("{}_column", att.id),
+                                        format!("支承式支座 {model} 钢管柱"),
+                                        format!(
+                                            "Ø{:.0}×δ{:.1} H={:.0}",
+                                            d.col_od_mm, d.web_thk_mm, d.height_mm
+                                        ),
+                                        count,
+                                        String::new(),
+                                        (col_area * d.height_mm * count as f64).max(1.0),
+                                    ));
+                                } else {
+                                    p.push((
+                                        format!("{}_ribs", att.id),
+                                        format!("支承式支座 {model} 筋板"),
+                                        format!("高{:.0}×δ{:.0}", d.height_mm, d.web_thk_mm),
+                                        count * 2,
+                                        String::new(),
+                                        (d.height_mm
+                                            * d.base_l_mm
+                                            * 0.8
+                                            * d.web_thk_mm
+                                            * (count * 2) as f64)
+                                            .max(1.0),
+                                    ));
+                                }
+                                if d.pad_thk_mm > 0.0 {
+                                    p.push((
+                                        format!("{}_pad", att.id),
+                                        format!("支承式支座 {model} 垫板"),
+                                        format!(
+                                            "{:.0}×{:.0}×δ{:.0}",
+                                            d.pad_w_mm, d.pad_h_mm, d.pad_thk_mm
+                                        ),
+                                        count,
+                                        String::new(),
+                                        (d.pad_w_mm * d.pad_h_mm * d.pad_thk_mm * count as f64)
+                                            .max(1.0),
+                                    ));
+                                }
+                                ("NB/T 47065.4-2018", p)
+                            }
+                            "rigid_ring" => {
+                                let ser = att
+                                    .params
+                                    .get("ring_series")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("A");
+                                let rr = catalog::ring_support_dims(ser, di);
+                                let w_rings =
+                                    (2.0 * PI * (rr.di_mm + rr.ring_width_mm) * rr.ring_width_mm * rr.ring_thk_mm)
+                                        .max(1.0);
+                                let w_ears = (rr.ear_count as f64
+                                    * rr.ring_width_mm
+                                    * rr.height_h_mm
+                                    * rr.ring_thk_mm
+                                    * 0.65)
+                                    .max(1.0);
+                                (
+                                    "NB/T 47065.5-2018",
+                                    vec![
+                                        (
+                                            format!("{}_rings", att.id),
+                                            format!("刚性环支座 {}型 上下环板", rr.series),
+                                            format!(
+                                                "DN{:.0} 宽{:.0}×δ{:.0}",
+                                                rr.di_mm, rr.ring_width_mm, rr.ring_thk_mm
+                                            ),
+                                            2,
+                                            String::new(),
+                                            w_rings,
+                                        ),
+                                        (
+                                            format!("{}_ears", att.id),
+                                            format!("刚性环支座 {}型 支耳组件", rr.series),
+                                            format!("H={:.0} 配M{}", rr.height_h_mm, rr.bolt_dia_mm),
+                                            rr.ear_count,
+                                            String::new(),
+                                            w_ears,
+                                        ),
+                                    ],
+                                )
+                            }
+                            _ => {
+                                let model = att
+                                    .params
+                                    .get("ear_model")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("B6");
+                                let dims = catalog::ear_lug_dims(model);
+                                let mut p = vec![
+                                    (
+                                        format!("{}_base", att.id),
+                                        format!("耳式支座 {model} 底板"),
+                                        format!(
+                                            "{:.0}×{:.0}×δ{:.0} 孔Ø{:.0}",
+                                            dims.base_width_mm,
+                                            dims.base_depth_mm,
+                                            dims.base_thk_mm,
+                                            dims.bolt_hole_mm
+                                        ),
+                                        count,
+                                        String::new(),
+                                        (dims.base_width_mm
+                                            * dims.base_depth_mm
+                                            * dims.base_thk_mm
+                                            * count as f64)
+                                            .max(1.0),
+                                    ),
+                                    (
+                                        format!("{}_ribs", att.id),
+                                        format!("耳式支座 {model} 筋板"),
+                                        format!("高{:.0}×δ{:.0}", dims.height_mm, dims.web_thk_mm),
+                                        count * 2,
+                                        String::new(),
+                                        (dims.height_mm
+                                            * dims.web_depth_mm
+                                            * 0.65
+                                            * dims.web_thk_mm
+                                            * (count * 2) as f64)
+                                            .max(1.0),
+                                    ),
+                                ];
+                                if dims.cover_thk_mm > 0.0 {
+                                    p.push((
+                                        format!("{}_cover", att.id),
+                                        format!("耳式支座 {model} 盖板"),
+                                        format!(
+                                            "{:.0}×δ{:.0}",
+                                            dims.cover_width_mm, dims.cover_thk_mm
+                                        ),
+                                        count,
+                                        String::new(),
+                                        (dims.cover_width_mm
+                                            * dims.cover_e_mm
+                                            * dims.cover_thk_mm
+                                            * count as f64)
+                                            .max(1.0),
+                                    ));
+                                }
+                                if dims.pad_thk_mm > 0.0 {
+                                    p.push((
+                                        format!("{}_pad", att.id),
+                                        format!("耳式支座 {model} 垫板"),
+                                        format!(
+                                            "{:.0}×{:.0}×δ{:.0}",
+                                            dims.pad_width_mm, dims.pad_height_mm, dims.pad_thk_mm
+                                        ),
+                                        count,
+                                        String::new(),
+                                        (dims.pad_width_mm
+                                            * dims.pad_height_mm
+                                            * dims.pad_thk_mm
+                                            * count as f64)
+                                            .max(1.0),
+                                    ));
+                                }
+                                ("NB/T 47065.3-2018", p)
+                            }
+                        };
+                    push_weighted_subparts(
+                        &mut rows,
+                        &mut next_no,
+                        "支座",
+                        std_no,
+                        &mat,
+                        total_kg,
+                        parts,
+                    );
                 }
                 "agitator" => {
                     let s_str = |k: &str, fb: &str| {
@@ -1374,7 +1779,7 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                         id: format!("{}_reducer", att.id),
                         category: "外购传动件".into(),
                         name: "立式减速机".into(),
-                        spec: format!("{red_model} 输出{rpm:.0}rpm"),
+                        spec: format!("{red_model} 输出{rpm:.0}转/分"),
                         standard: red_std,
                         material: "外购整机".into(),
                         qty: 1,
@@ -1554,22 +1959,109 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                                 "主吊耳"
                             }
                         });
-                    let d = catalog::lifting_lug_dims_for(style, load_t);
-                    let kg = round2(mass::attachment_mass_kg(att));
-                    rows.push(BomRow {
-                        item_no: next_no,
-                        id: att.id.clone(),
-                        category: "附件".into(),
-                        name: format!("{role} {style}-{load_t:.1}t"),
-                        spec: format!("δ{:.0} 孔Ø{:.0}", d.thickness_mm, d.hole_dia_mm),
-                        standard: "HG/T 21574-2018".into(),
-                        material: mat,
-                        qty: 1,
-                        unit_mass_kg: kg,
-                        total_mass_kg: kg,
-                        blank_note: String::new(),
-                    });
-                    next_no += 1;
+                    let total_kg = round2(mass::attachment_mass_kg(att));
+                    let parts: Vec<WeightedBomPart> =
+                        if style.eq_ignore_ascii_case("AX") {
+                            let code = att
+                                .params
+                                .get("ax_spec_code")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("AX");
+                            let pipe_od = att
+                                .params
+                                .get("pipe_od_mm")
+                                .and_then(|v| v.as_f64())
+                                .unwrap_or(140.0);
+                            let pipe_l = att
+                                .params
+                                .get("length_l_mm")
+                                .and_then(|v| v.as_f64())
+                                .unwrap_or(200.0);
+                            let w_pipe = (PI * pipe_od * pipe_l * 12.0).max(1.0);
+                            let w_end = (PI * (pipe_od * 0.5 + 15.0).powi(2) * 14.0).max(1.0);
+                            let w_pad = (PI * (pipe_od * 0.9).powi(2) * 12.0).max(1.0);
+                            vec![
+                                (
+                                    format!("{}_pipe", att.id),
+                                    format!("{role} 轴式吊耳 轴管"),
+                                    format!("{code} Ø{pipe_od:.0}×L{pipe_l:.0}"),
+                                    1,
+                                    String::new(),
+                                    w_pipe,
+                                ),
+                                (
+                                    format!("{}_end", att.id),
+                                    format!("{role} 轴式吊耳 挡板"),
+                                    format!("Ø{:.0}×δ14", pipe_od + 30.0),
+                                    1,
+                                    String::new(),
+                                    w_end,
+                                ),
+                                (
+                                    format!("{}_pad", att.id),
+                                    format!("{role} 轴式吊耳 补强垫板"),
+                                    format!("Ø{:.0}×δ12", pipe_od * 1.8),
+                                    1,
+                                    String::new(),
+                                    w_pad,
+                                ),
+                            ]
+                        } else {
+                            let d = catalog::lifting_lug_dims_for(style, load_t);
+                            let w_plate =
+                                (d.width_mm * d.height_mm.max(d.hole_center_mm * 1.4) * d.thickness_mm)
+                                    .max(1.0);
+                            let mut p = vec![(
+                                format!("{}_plate", att.id),
+                                format!("{role} {style}-{load_t:.1}t 耳板"),
+                                format!("δ{:.0} 孔Ø{:.0}", d.thickness_mm, d.hole_dia_mm),
+                                1,
+                                String::new(),
+                                w_plate,
+                            )];
+                            if d.ring_thk_mm > 0.0 {
+                                let w_ring = (2.0
+                                    * PI
+                                    * ((d.ring_od_mm * 0.5).powi(2)
+                                        - (d.hole_dia_mm * 0.5).powi(2))
+                                    .max(1.0)
+                                    * d.ring_thk_mm)
+                                    .max(1.0);
+                                p.push((
+                                    format!("{}_ring", att.id),
+                                    format!("{role} {style}-{load_t:.1}t 系绳环板"),
+                                    format!("Ø{:.0}×δ{:.0}", d.ring_od_mm, d.ring_thk_mm),
+                                    2,
+                                    String::new(),
+                                    w_ring,
+                                ));
+                            }
+                            if d.pad_thk_mm > 0.0 {
+                                let w_pad =
+                                    (d.pad_width_mm * d.pad_height_mm * d.pad_thk_mm).max(1.0);
+                                p.push((
+                                    format!("{}_pad", att.id),
+                                    format!("{role} {style}-{load_t:.1}t 补强垫板"),
+                                    format!(
+                                        "{:.0}×{:.0}×δ{:.0}",
+                                        d.pad_width_mm, d.pad_height_mm, d.pad_thk_mm
+                                    ),
+                                    1,
+                                    String::new(),
+                                    w_pad,
+                                ));
+                            }
+                            p
+                        };
+                    push_weighted_subparts(
+                        &mut rows,
+                        &mut next_no,
+                        "附件",
+                        "HG/T 21574-2018",
+                        &mat,
+                        total_kg,
+                        parts,
+                    );
                 }
                 "lining" => {
                     let code = att
@@ -1690,6 +2182,162 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                     });
                     next_no += 1;
                 }
+                "platform" => {
+                    let width = att
+                        .params
+                        .get("platform_width_mm")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(800.0);
+                    let arc_deg = att
+                        .params
+                        .get("platform_arc_deg")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(180.0);
+                    let area = att
+                        .params
+                        .get("platform_area_m2")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.0);
+                    let rail_h = att
+                        .params
+                        .get("rail_height_mm")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(1050.0);
+                    let toe_h = att
+                        .params
+                        .get("toeboard_height_mm")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(100.0);
+                    let brk_cnt = att
+                        .params
+                        .get("bracket_count")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(4)
+                        .max(1) as u32;
+                    let std_str = att
+                        .params
+                        .get("standard")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or("GB 4053.3-2025");
+                    let total_kg = round2(
+                        att.params
+                            .get("mass_kg")
+                            .and_then(|v| v.as_f64())
+                            .unwrap_or_else(|| mass::attachment_mass_kg(att)),
+                    );
+                    let deck_spec = if area > 0.0 {
+                        format!("W={width:.0} {arc_deg:.0}° ({area:.2}m²)")
+                    } else {
+                        format!("W={width:.0} {arc_deg:.0}°")
+                    };
+                    let parts = vec![
+                        (
+                            format!("{}_deck", att.id),
+                            "操作平台 走道板".into(),
+                            deck_spec,
+                            1,
+                            String::new(),
+                            0.55,
+                        ),
+                        (
+                            format!("{}_rail", att.id),
+                            "操作平台 栏杆与踢脚板".into(),
+                            format!("栏杆H={rail_h:.0} 踢脚板H={toe_h:.0}"),
+                            1,
+                            String::new(),
+                            0.25,
+                        ),
+                        (
+                            format!("{}_brackets", att.id),
+                            "操作平台 支撑托架".into(),
+                            format!("宽W={width:.0} 配托架"),
+                            brk_cnt,
+                            String::new(),
+                            0.20,
+                        ),
+                    ];
+                    push_weighted_subparts(
+                        &mut rows,
+                        &mut next_no,
+                        "附件",
+                        std_str,
+                        &mat,
+                        total_kg,
+                        parts,
+                    );
+                }
+                "ladder" => {
+                    let len = att
+                        .params
+                        .get("ladder_length_mm")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(3600.0);
+                    let width = att
+                        .params
+                        .get("ladder_width_mm")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(450.0);
+                    let rung_cnt = att
+                        .params
+                        .get("rung_count")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(((len / 300.0).ceil() as u64).max(1)) as u32;
+                    let with_cage = att
+                        .params
+                        .get("with_cage")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    let std_str = att
+                        .params
+                        .get("standard")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or("GB 4053.1-2025");
+                    let total_kg = round2(
+                        att.params
+                            .get("mass_kg")
+                            .and_then(|v| v.as_f64())
+                            .unwrap_or_else(|| mass::attachment_mass_kg(att)),
+                    );
+                    let mut parts = vec![
+                        (
+                            format!("{}_frame", att.id),
+                            "钢直梯 梯梁与踏棍".into(),
+                            format!("L={len:.0} 宽{width:.0} ({rung_cnt}踏棍)"),
+                            1,
+                            String::new(),
+                            if with_cage { 0.55 } else { 0.80 },
+                        ),
+                        (
+                            format!("{}_ties", att.id),
+                            "钢直梯 固定撑脚".into(),
+                            format!("间距约1500 L={len:.0}"),
+                            ((len / 1500.0).ceil() as u32).max(2),
+                            String::new(),
+                            if with_cage { 0.15 } else { 0.20 },
+                        ),
+                    ];
+                    if with_cage {
+                        parts.push((
+                            format!("{}_cage", att.id),
+                            "钢直梯 安全护笼".into(),
+                            format!("L={len:.0} 竖筋+水平环"),
+                            1,
+                            String::new(),
+                            0.30,
+                        ));
+                    }
+                    push_weighted_subparts(
+                        &mut rows,
+                        &mut next_no,
+                        "附件",
+                        std_str,
+                        &mat,
+                        total_kg,
+                        parts,
+                    );
+                }
                 other => {
                     let std_str = att
                         .params
@@ -1761,33 +2409,41 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                                 att.params.get("dn").and_then(|v| v.as_f64()).unwrap_or(100.0)
                             ),
                         ),
-                        "elbow" => (
-                            "90°对焊弯头".to_string(),
-                            format!(
-                                "90°E({}) DN{:.0} Φ{:.1}×{:.1} R={:.0}",
-                                att.params
-                                    .get("elbow_radius_kind")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("LR"),
-                                att.params.get("dn").and_then(|v| v.as_f64()).unwrap_or(100.0),
-                                att.params
-                                    .get("pipe_od_mm")
-                                    .and_then(|v| v.as_f64())
-                                    .unwrap_or(114.3),
-                                att.params
-                                    .get("wall_thickness_mm")
-                                    .and_then(|v| v.as_f64())
-                                    .unwrap_or(6.0),
-                                att.params
-                                    .get("bend_radius_mm")
-                                    .and_then(|v| v.as_f64())
-                                    .unwrap_or(152.0)
-                            ),
-                        ),
+                        "elbow" => {
+                            let rk = att
+                                .params
+                                .get("elbow_radius_kind")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("LR");
+                            let rk_cn = if rk.eq_ignore_ascii_case("SR") {
+                                "90°短半径(SR)"
+                            } else {
+                                "90°长半径(LR)"
+                            };
+                            (
+                                "90°对焊弯头".to_string(),
+                                format!(
+                                    "{rk_cn} DN{:.0} Φ{:.1}×{:.1} R={:.0}",
+                                    att.params.get("dn").and_then(|v| v.as_f64()).unwrap_or(100.0),
+                                    att.params
+                                        .get("pipe_od_mm")
+                                        .and_then(|v| v.as_f64())
+                                        .unwrap_or(114.3),
+                                    att.params
+                                        .get("wall_thickness_mm")
+                                        .and_then(|v| v.as_f64())
+                                        .unwrap_or(6.0),
+                                    att.params
+                                        .get("bend_radius_mm")
+                                        .and_then(|v| v.as_f64())
+                                        .unwrap_or(152.0)
+                                ),
+                            )
+                        }
                         "tee" => (
                             "对焊等径三通".to_string(),
                             format!(
-                                "T DN{:.0} Φ{:.1}×{:.1} C={:.0}",
+                                "等径三通 DN{:.0} Φ{:.1}×{:.1} C={:.0}",
                                 att.params.get("dn").and_then(|v| v.as_f64()).unwrap_or(100.0),
                                 att.params
                                     .get("pipe_od_mm")
@@ -1806,7 +2462,7 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                         "reducer" => (
                             "对焊同心异径管".to_string(),
                             format!(
-                                "R(C) DN{:.0}×DN{:.0} Φ{:.1}→{:.1}×{:.1} H={:.0}",
+                                "同心异径管 DN{:.0}×DN{:.0} Φ{:.1}→{:.1}×{:.1} H={:.0}",
                                 att.params.get("dn").and_then(|v| v.as_f64()).unwrap_or(150.0),
                                 att.params
                                     .get("small_dn")
@@ -1833,7 +2489,7 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                         "pipe_cap" => (
                             "钢制对焊管帽".to_string(),
                             format!(
-                                "CAP DN{:.0} Φ{:.1}×{:.1} E={:.0}",
+                                "对焊管帽 DN{:.0} Φ{:.1}×{:.1} E={:.0}",
                                 att.params.get("dn").and_then(|v| v.as_f64()).unwrap_or(100.0),
                                 att.params
                                     .get("pipe_od_mm")
@@ -1891,26 +2547,6 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                                     .get("weight_kg_per_m")
                                     .and_then(|v| v.as_f64())
                                     .unwrap_or(10.01)
-                            ),
-                        ),
-                        "platform" => (
-                            "操作平台".to_string(),
-                            format!(
-                                "W={:.0} {:.0}°",
-                                att.params.get("platform_width_mm").and_then(|v| v.as_f64()).unwrap_or(800.0),
-                                att.params.get("platform_arc_deg").and_then(|v| v.as_f64()).unwrap_or(180.0)
-                            ),
-                        ),
-                        "ladder" => (
-                            "钢直梯".to_string(),
-                            format!(
-                                "L={:.0}{}",
-                                att.params.get("ladder_length_mm").and_then(|v| v.as_f64()).unwrap_or(3600.0),
-                                if att.params.get("with_cage").and_then(|v| v.as_bool()).unwrap_or(false) {
-                                    " 含护笼"
-                                } else {
-                                    ""
-                                }
                             ),
                         ),
                         "demister" => (
@@ -2124,5 +2760,267 @@ mod tests {
         assert_eq!(find("ins_1")["name"], "保温支撑圈");
         assert_eq!(find("ins_1")["spec"], "宽65×δ6");
         assert_eq!(find("ins_1")["total_mass_kg"].as_f64().unwrap(), 12.5);
+    }
+
+    #[test]
+    fn saddle_bom_splits_chinese_subparts_and_preserves_total_mass() {
+        let mut doc = Document::default();
+        let a = doc.assembly_mut();
+        a.attachments.push(Attachment {
+            id: "saddle_bi".into(),
+            kind: "saddle".into(),
+            parent_id: None,
+            component: None,
+            params: json!({
+                "saddle_type": "BI",
+                "end_kind": "sliding",
+                "shell_od_mm": 2428.0,
+                "center_height_mm": 1498.0,
+                "saddle_width_mm": 240.0,
+                "base_width_mm": 2020.0,
+                "base_plate_thickness_mm": 20.0,
+                "web_thickness_mm": 16.0,
+                "rib_count": 6,
+                "rib_width_mm": 110.0,
+                "rib_bottom_width_mm": 180.0,
+                "rib_thickness_mm": 12.0,
+                "with_wear_plate": true,
+                "wear_width_mm": 320.0,
+                "wear_plate_thickness_mm": 12.0,
+                "wrap_angle_deg": 120.0,
+                "wear_plate_wrap_angle_deg": 132.0,
+                "bolt_hole_mm": 30.0,
+                "bolt_slot_len_mm": 80.0,
+                "geometry_mass_kg": 436.11
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: serde_json::Map::new(),
+        });
+        a.attachments.push(Attachment {
+            id: "saddle_biii".into(),
+            kind: "saddle".into(),
+            parent_id: None,
+            component: None,
+            params: json!({
+                "saddle_type": "BIII",
+                "end_kind": "fixed",
+                "shell_od_mm": 616.0,
+                "center_height_mm": 480.0,
+                "saddle_width_mm": 180.0,
+                "base_width_mm": 540.0,
+                "base_plate_thickness_mm": 14.0,
+                "web_thickness_mm": 10.0,
+                "rib_count": 2,
+                "with_wear_plate": false,
+                "geometry_mass_kg": 80.0
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: serde_json::Map::new(),
+        });
+
+        let bom = build_bom(&doc, false);
+        let rows = bom["rows"].as_array().unwrap();
+        let bi_rows: Vec<_> = rows
+            .iter()
+            .filter(|r| r["id"].as_str().unwrap().starts_with("saddle_bi_"))
+            .collect();
+        assert_eq!(bi_rows.len(), 4);
+        assert_eq!(bi_rows[0]["name"], "鞍式支座 BI(滑动) 底板");
+        assert!(bi_rows[0]["spec"].as_str().unwrap().contains("长圆孔"));
+        assert_eq!(bi_rows[1]["name"], "鞍式支座 BI(滑动) 腹板");
+        assert_eq!(bi_rows[2]["name"], "鞍式支座 BI(滑动) 筋板");
+        assert_eq!(bi_rows[2]["qty"], 6);
+        assert_eq!(bi_rows[3]["name"], "鞍式支座 BI(滑动) 垫板");
+        let bi_sum: f64 = bi_rows
+            .iter()
+            .map(|r| r["total_mass_kg"].as_f64().unwrap())
+            .sum();
+        assert!((bi_sum - 436.11).abs() < 0.02, "BI 子部件总重={bi_sum}");
+
+        let biii_rows: Vec<_> = rows
+            .iter()
+            .filter(|r| r["id"].as_str().unwrap().starts_with("saddle_biii_"))
+            .collect();
+        assert_eq!(biii_rows.len(), 3, "BIII 无垫板不应输出垫板行");
+        let biii_sum: f64 = biii_rows
+            .iter()
+            .map(|r| r["total_mass_kg"].as_f64().unwrap())
+            .sum();
+        assert!((biii_sum - 80.0).abs() < 0.02, "BIII 子部件总重={biii_sum}");
+    }
+
+    #[test]
+    fn standard_assemblies_split_chinese_subparts_and_preserve_mass() {
+        let mut doc = Document::default();
+        let a = doc.assembly_mut();
+        for (id, kind, params) in [
+            (
+                "sk_1",
+                "vertical_support",
+                json!({
+                    "support_type": "skirt",
+                    "shell_od_mm": 1624.0,
+                    "skirt_length_mm": 2000.0,
+                    "skirt_thickness_mm": 12.0,
+                    "base_ring_width_mm": 150.0,
+                    "base_ring_thickness_mm": 24.0,
+                    "cap_thickness_mm": 20.0,
+                    "chair_height_mm": 260.0,
+                    "anchor_bolt_count": 8,
+                    "anchor_bolt_spec": "M30",
+                    "pad_thickness_mm": 16.0,
+                    "pad_width_mm": 110.0,
+                    "pad_length_mm": 120.0,
+                    "with_access_hole": true,
+                    "geometry_mass_kg": 1200.0
+                }),
+            ),
+            (
+                "lg_1",
+                "vertical_support",
+                json!({
+                    "support_type": "leg",
+                    "leg_type": "BN",
+                    "di_mm": 1200.0,
+                    "count": 4,
+                    "leg_length_mm": 1000.0,
+                    "with_pad": true,
+                    "geometry_mass_kg": 160.0
+                }),
+            ),
+            (
+                "er_1",
+                "vertical_support",
+                json!({
+                    "support_type": "ear_lug",
+                    "ear_model": "B6",
+                    "count": 4,
+                    "geometry_mass_kg": 200.0
+                }),
+            ),
+            (
+                "br_1",
+                "vertical_support",
+                json!({
+                    "support_type": "bracket",
+                    "bracket_model": "A3",
+                    "di_mm": 1600.0,
+                    "count": 4,
+                    "geometry_mass_kg": 180.0
+                }),
+            ),
+            (
+                "rr_1",
+                "vertical_support",
+                json!({
+                    "support_type": "rigid_ring",
+                    "ring_series": "A",
+                    "di_mm": 2000.0,
+                    "geometry_mass_kg": 400.0
+                }),
+            ),
+            (
+                "lug_sp",
+                "lifting_lug",
+                json!({
+                    "lug_style": "SP",
+                    "load_ton": 10.0,
+                    "geometry_mass_kg": 25.0
+                }),
+            ),
+            (
+                "lug_ax",
+                "lifting_lug",
+                json!({
+                    "lug_style": "AX",
+                    "ax_spec_code": "AX-10",
+                    "load_ton": 10.0,
+                    "pipe_od_mm": 140.0,
+                    "length_l_mm": 200.0,
+                    "geometry_mass_kg": 35.0
+                }),
+            ),
+            (
+                "plat_1",
+                "platform",
+                json!({
+                    "platform_width_mm": 800.0,
+                    "platform_arc_deg": 180.0,
+                    "platform_area_m2": 3.5,
+                    "rail_height_mm": 1050.0,
+                    "toeboard_height_mm": 100.0,
+                    "bracket_count": 4,
+                    "mass_kg": 320.0
+                }),
+            ),
+            (
+                "lad_1",
+                "ladder",
+                json!({
+                    "ladder_length_mm": 4500.0,
+                    "ladder_width_mm": 450.0,
+                    "rung_count": 15,
+                    "with_cage": true,
+                    "mass_kg": 150.0
+                }),
+            ),
+        ] {
+            a.attachments.push(Attachment {
+                id: id.into(),
+                kind: kind.into(),
+                parent_id: None,
+                component: None,
+                params: params.as_object().cloned().unwrap(),
+                extra: serde_json::Map::new(),
+            });
+        }
+
+        let bom = build_bom(&doc, false);
+        let rows = bom["rows"].as_array().unwrap();
+        let atts = &doc.assembly().unwrap().attachments;
+        let check = |id: &str, expected_len: usize| {
+            let prefix = format!("{id}_");
+            let att = atts.iter().find(|t| t.id == id).unwrap();
+            let expected_mass = round2(
+                att.params
+                    .get("mass_kg")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or_else(|| mass::attachment_mass_kg(att)),
+            );
+            let group: Vec<_> = rows
+                .iter()
+                .filter(|r| r["id"].as_str().unwrap().starts_with(&prefix))
+                .collect();
+            assert_eq!(group.len(), expected_len, "{prefix} 行数不符: {group:?}");
+            let sum: f64 = group
+                .iter()
+                .map(|r| r["total_mass_kg"].as_f64().unwrap())
+                .sum();
+            assert!(
+                (sum - expected_mass).abs() < 0.02,
+                "{prefix} 总重={sum}, 预期={expected_mass}"
+            );
+            for r in &group {
+                let name = r["name"].as_str().unwrap();
+                assert!(
+                    name.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)),
+                    "名称须含中文: {name}"
+                );
+            }
+        };
+
+        check("sk_1", 5);
+        check("lg_1", 4);
+        check("er_1", 4);
+        check("br_1", 3);
+        check("rr_1", 2);
+        check("lug_sp", 3);
+        check("lug_ax", 3);
+        check("plat_1", 3);
+        check("lad_1", 3);
     }
 }

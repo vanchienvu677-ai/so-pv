@@ -119,7 +119,7 @@ pub(super) fn build_tee(
     // 2) 主管（沿 u 居中于 center = mount_base + d * M，全长 2C）
     let center = offset_pt(ctx.mount_base, ctx.d, m_len);
     let run_start = offset_pt(center, ctx.u, -c_len);
-    let run_body = format!("{bname}_run");
+    let run_body = format!("{bname}_主管");
     cmd(
         "solid.cylinder",
         json!({
@@ -341,7 +341,7 @@ pub(super) fn build_pipe_cap(
             "body_name": bname,
         }),
     )?;
-    let d1 = format!("{bname}_d1");
+    let d1 = format!("{bname}_弧冠1");
     cmd(
         "solid.cone",
         json!({
@@ -354,7 +354,7 @@ pub(super) fn build_pipe_cap(
             "body_name": d1,
         }),
     )?;
-    let d2 = format!("{bname}_d2");
+    let d2 = format!("{bname}_弧冠2");
     cmd(
         "solid.cone",
         json!({
@@ -458,7 +458,7 @@ pub(super) fn build_spectacle_blind(
 
     // 2) 垫环端圆盘（沿 u 偏移中心距 A）
     let spacer_center = offset_pt(ctx.mount_base, ctx.u, dist_a);
-    let spacer_body = format!("{bname}_ring");
+    let spacer_body = format!("{bname}_通孔环");
     cmd(
         "solid.cylinder",
         json!({
@@ -474,7 +474,7 @@ pub(super) fn build_spectacle_blind(
     // 3) 中间连接筋板（沿局部平面 {origin: mount_base, x_dir: u, y_dir: v} 拉伸厚度 t，两端嵌入圆盘保证单连通）
     let x0 = (r_out * 0.55).min(dist_a * 0.35);
     let x1 = (dist_a - x0).max(x0 + 8.0);
-    let sk_web = format!("Sk_SpecWeb_{cid}");
+    let sk_web = format!("草图_8字盲板连筋_{cid}");
     cmd(
         "sketch.create",
         json!({
@@ -493,7 +493,7 @@ pub(super) fn build_spectacle_blind(
             "closed": true,
         }),
     )?;
-    let web_body = format!("{bname}_web");
+    let web_body = format!("{bname}_连接筋板");
     cmd(
         "solid.extrude",
         json!({
@@ -662,7 +662,7 @@ pub(super) fn build_steel_beam(
     let (cid, cname, bname) = create_component(&format!("STEEL_{safe_tag}_L{length_mm:.0}"))?;
 
     let pts = structural_steel_section_points(&spec);
-    let sk_name = format!("Sk_SteelSec_{cid}");
+    let sk_name = format!("草图_型钢截面_{cid}");
     cmd(
         "sketch.create",
         json!({

@@ -73,7 +73,7 @@ pub(super) fn build_bracket(
         // NB/T 47065.4-2018 图 3：B 型钢管支座底板为旋转 45° 的正方形 b×b（对角线沿径向/切向，容纳 2-φd5）。
         let diag = dims.base_b_mm * std::f64::consts::FRAC_1_SQRT_2;
         let pt = |r: f64, s: f64| [d[1] * r + t_dir[1] * s, d[2] * r + t_dir[2] * s];
-        let sk_base = format!("Sk_BrkBase_{comp_id}_0");
+        let sk_base = format!("草图_支承底板_{comp_id}_0");
         cmd("sketch.create", json!({ "plane": "YZ", "name": sk_base }))?;
         cmd(
             "sketch.line",
@@ -100,7 +100,7 @@ pub(super) fn build_bracket(
         cmd("solid.extrude", args)?;
     } else {
         radial_box_yz(
-            &format!("Sk_BrkBase_{comp_id}_0"),
+            &format!("草图_支承底板_{comp_id}_0"),
             r_center - hl,
             r_center + hl,
             -hb,
@@ -121,7 +121,7 @@ pub(super) fn build_bracket(
         };
         let r_pad_out = r_out + dims.pad_thk_mm;
         if dims.is_pipe {
-            let col_name = format!("{bname}_col_0");
+            let col_name = format!("{bname}_立柱0");
             cmd(
                 "solid.cylinder",
                 json!({
@@ -146,7 +146,7 @@ pub(super) fn build_bracket(
             )?;
             // NB/T 47065.4-2018 图 3：B 型钢管顶部圆形承压垫板 Ød3 × δ3（非方形大托盘）
             let cap_r = (dims.pad_w_mm * 0.5).max(dims.col_od_mm * 0.5 + 14.0);
-            let cap_plate = format!("{bname}_cap_0");
+            let cap_plate = format!("{bname}_顶板0");
             cmd(
                 "solid.cylinder",
                 json!({
@@ -197,7 +197,7 @@ pub(super) fn build_bracket(
                 .max(r_pad_out + 24.0);
             for (s_idx, s_pos) in [-side_s, side_s].iter().enumerate() {
                 extrude_radial_trapezoid_web(
-                    &format!("Sk_BrkRib_{comp_id}_0_{s_idx}"),
+                    &format!("草图_支承筋板_{comp_id}_0_{s_idx}"),
                     ang,
                     *s_pos,
                     r_rib_in,
@@ -214,7 +214,7 @@ pub(super) fn build_bracket(
             let back_x0 = rib_x_bot;
             let back_h = (rib_x_top - rib_x_bot).max(20.0);
             radial_box_yz(
-                &format!("Sk_BrkBack_{comp_id}_0"),
+                &format!("草图_支承背板_{comp_id}_0"),
                 r_rib_in,
                 r_pad_out + dims.web_thk_mm,
                 -(side_s + dims.web_thk_mm * 0.5),
@@ -234,7 +234,7 @@ pub(super) fn build_bracket(
                 rib_x_top - cap_t
             };
             radial_box_yz(
-                &format!("Sk_BrkCap_{comp_id}_0"),
+                &format!("草图_支承托盘_{comp_id}_0"),
                 cap_r_in,
                 cap_r_out,
                 -cap_half_s,
@@ -251,7 +251,7 @@ pub(super) fn build_bracket(
             .to_degrees()
             .clamp(6.0, 45.0);
         extrude_arc_pad(
-            &format!("Sk_BrkPad_{comp_id}_0"),
+            &format!("草图_支承垫板_{comp_id}_0"),
             r_out - 1.0,
             r_out + dims.pad_thk_mm,
             ang,
@@ -316,7 +316,7 @@ pub(super) fn build_bracket(
                 "count": count,
                 "angle": "360 deg",
                 "reversed": true,
-                "body_name_template": format!("{bname}_brk{{i}}"),
+                "body_name_template": format!("{bname}_支承座{{i}}"),
                 "body_name_start": 1,
             }),
         )?;

@@ -839,14 +839,14 @@ pub(crate) fn build_lining(
 
     // 分层偏移区间：单层 [(0, lin_thk)]，双层 [(0, base_thk), (base_thk, lin_thk)]
     let layer_ranges: Vec<(f64, f64, &str)> = if layers >= 2 && top_thk >= 0.2 {
-        vec![(0.0, base_thk, "base"), (base_thk, lin_thk, "top")]
+        vec![(0.0, base_thk, "底层"), (base_thk, lin_thk, "面层")]
     } else {
-        vec![(0.0, lin_thk, "base")]
+        vec![(0.0, lin_thk, "底层")]
     };
 
     // 1. 生成主体（筒节 + 封头 + 内转角圆弧）各层回转体；实时预览仅绘单层总包络以保证 300 ms 流畅度
     let render_layers: Vec<(f64, f64, &str)> = if cfg.preview {
-        vec![(0.0, lin_thk, "base")]
+        vec![(0.0, lin_thk, "底层")]
     } else {
         layer_ranges.clone()
     };
@@ -859,7 +859,7 @@ pub(crate) fn build_lining(
             all_bodies.push(nb.clone());
             nb
         };
-        let sk_i = format!("Sk_Lin_{suffix}_{cid}");
+        let sk_i = format!("草图_衬里_{suffix}_{cid}");
         let prof = vessel_lining_layer_profile_xy(
             x_start,
             x_end,
@@ -884,8 +884,8 @@ pub(crate) fn build_lining(
     if !cfg.preview && !nozzle_targets.is_empty() {
         for (ni, nt) in nozzle_targets.iter().take(max_modeled_nozzles).enumerate() {
             for (li, &(off_out, off_in, suffix)) in layer_ranges.iter().enumerate() {
-                let nb = format!("{bname}_nz{ni}_{suffix}");
-                let sk = format!("Sk_LinNz{ni}_{li}_{cid}");
+                let nb = format!("{bname}_接管衬里{ni}_{suffix}");
+                let sk = format!("草图_衬里接管_{ni}_{li}_{cid}");
                 let prof = nozzle_lining_layer_profile_xy(
                     nt.r_bore,
                     nt.bore_len,
@@ -901,8 +901,8 @@ pub(crate) fn build_lining(
 
                 // 人孔盖内衬圆盘（贴合人孔盖内密封面）
                 if nt.is_manhole {
-                    let cb = format!("{bname}_mhcov{ni}_{suffix}");
-                    let sk_c = format!("Sk_LinMhC{ni}_{li}_{cid}");
+                    let cb = format!("{bname}_人孔盖衬里{ni}_{suffix}");
+                    let sk_c = format!("草图_衬里人孔盖_{ni}_{li}_{cid}");
                     let x_cover_inner = nt.bore_len + lin_thk + nt.cover_gap_mm + lin_thk;
                     let cprof = manhole_cover_lining_profile_xy(
                         x_cover_inner,
@@ -924,7 +924,7 @@ pub(crate) fn build_lining(
     if !cfg.preview && with_vent {
         let vd = radial_dir(cfg.angle_deg);
         let r_lin_out = di * 0.5;
-        let boss_b = format!("{bname}_vent");
+        let boss_b = format!("{bname}_通气检漏短管");
         let (boss_od, boss_wall, boss_h, has_plug): (f64, f64, f64, bool) = match lspec.code {
             "PTFE" | "PFA" | "FEP" | "ETFE" | "PVDF" | "ECTFE" => (18.0, 4.0, 35.0, true),
             "PO" | "HDPE" | "UHMWPE" | "PP" | "PVC" | "CPVC" => (14.0, 3.0, 25.0, false),
@@ -962,7 +962,7 @@ pub(crate) fn build_lining(
             let (vu, vv) = ortho_basis(vd);
             let r_tip = r_lin_out + t_shell + boss_h;
             join_hex_nut(
-                &format!("Sk_VentPlug_{cid}"),
+                &format!("草图_检漏孔堵头_{cid}"),
                 [vent_x, vd[1] * r_tip, vd[2] * r_tip],
                 vd,
                 vu,

@@ -520,7 +520,7 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
                 }
             }
 
-            let flg_body = format!("{body}_flg");
+            let flg_body = format!("{body}_法兰");
             cmd(
                 "solid.cylinder",
                 json!({
@@ -537,7 +537,7 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
             if !with_blind && face_u != "FF" {
                 apply_pipe_flange_facing(
                     &flg_body,
-                    &format!("{tag}_flg"),
+                    &format!("{tag}_法兰"),
                     pt_from_start(neck_len + flg.thickness_mm),
                     d,
                     &facing,
@@ -617,7 +617,7 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
             let bl_z0 = gsk_z0 + gsk_thk + bl_rf_h;
             annular_ring_op(
                 &body,
-                "gsk",
+                "垫片",
                 pt_from_start(gsk_z0 - 0.2),
                 d,
                 gsk_r_in,
@@ -626,7 +626,7 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
                 "join",
             )?;
             // 2) 盲板法兰盖（含贴合密封突面 + 标准盲板本体）
-            let bl_body = format!("{body}_bl");
+            let bl_body = format!("{body}_盲板");
             cmd(
                 "solid.cylinder",
                 json!({
@@ -642,7 +642,7 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
                 let d_neg = [-d[0], -d[1], -d[2]];
                 annular_ring_op(
                     &bl_body,
-                    "bl_rf",
+                    "盲板突面",
                     pt_from_start(bl_z0 + 0.2),
                     d_neg,
                     0.0,
@@ -701,7 +701,7 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
                 let stud_z0 = neck_len - (stud_len - (bl_z0 + bl_thk - neck_len)) * 0.5;
                 fastener_bodies = add_stud_hex_nuts_ring(
                     &body,
-                    "blst",
+                    "盲板",
                     start,
                     d,
                     u,
@@ -732,7 +732,7 @@ pub fn insert_nozzle(raw: &Value) -> Result<Value, PluginError> {
             let gus_t = wall.clamp(6.0, 14.0);
             add_radial_gusset_ring(
                 &body,
-                "gus",
+                "筋板",
                 surface,
                 d,
                 u,

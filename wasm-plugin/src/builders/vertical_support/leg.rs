@@ -88,7 +88,7 @@ pub(super) fn build_leg(
         let r_apex = r_tips + half_span;
         let dr_t = tw * c45;
         let pt_rs = |r: f64, s: f64| [d[1] * r + t_dir[1] * s, d[2] * r + t_dir[2] * s];
-        let sk_a = format!("Sk_LegA_{comp_id}_0");
+        let sk_a = format!("草图_支腿A型_{comp_id}_0");
         cmd("sketch.create", json!({ "plane": "YZ", "name": sk_a }))?;
         cmd(
             "sketch.line",
@@ -121,7 +121,7 @@ pub(super) fn build_leg(
         let tf = std_leg.flange_thk_mm.max(8.0);
         let tw = std_leg.web_thk_mm.max(6.0);
         radial_box_yz(
-            &format!("Sk_LegCF1_{comp_id}_0"),
+            &format!("草图_支腿C翼1_{comp_id}_0"),
             r_leg - w * 0.5,
             r_leg + w * 0.5,
             -w * 0.5,
@@ -133,7 +133,7 @@ pub(super) fn build_leg(
             &bname,
         )?;
         radial_box_yz(
-            &format!("Sk_LegCF2_{comp_id}_0"),
+            &format!("草图_支腿C翼2_{comp_id}_0"),
             r_leg - w * 0.5,
             r_leg + w * 0.5,
             w * 0.5 - tf,
@@ -145,7 +145,7 @@ pub(super) fn build_leg(
             &bname,
         )?;
         radial_box_yz(
-            &format!("Sk_LegCW_{comp_id}_0"),
+            &format!("草图_支腿C腹板_{comp_id}_0"),
             r_leg - tw * 0.5,
             r_leg + tw * 0.5,
             -w * 0.5 + tf - 1.0,
@@ -183,7 +183,7 @@ pub(super) fn build_leg(
     }
     if !preview {
         radial_box_yz(
-            &format!("Sk_LegFoot_{comp_id}_0"),
+            &format!("草图_支腿底板_{comp_id}_0"),
             r_leg - std_leg.base_width_mm / 2.0,
             r_leg + std_leg.base_width_mm / 2.0,
             -std_leg.base_width_mm / 2.0,
@@ -216,7 +216,7 @@ pub(super) fn build_leg(
         } else if leg_type.starts_with('A') {
             let half = std_leg.cap_width_mm * 0.5;
             radial_box_yz(
-                &format!("Sk_LegCap_{comp_id}_0"),
+                &format!("草图_支腿顶板_{comp_id}_0"),
                 r_leg - half,
                 r_leg + half,
                 -half,
@@ -229,7 +229,7 @@ pub(super) fn build_leg(
             )?;
         } else {
             radial_box_yz(
-                &format!("Sk_LegCap_{comp_id}_0"),
+                &format!("草图_支腿顶板_{comp_id}_0"),
                 r_leg - std_leg.cap_width_mm * 0.5,
                 r_leg + std_leg.cap_width_mm * 0.5,
                 -std_leg.cap_depth_mm * 0.5,
@@ -247,7 +247,7 @@ pub(super) fn build_leg(
                 .clamp(6.0, 40.0);
             let pad_x = x_top - std_leg.wear_h_mm * 0.5;
             extrude_arc_pad(
-                &format!("Sk_LegPad_{comp_id}_0"),
+                &format!("草图_支腿垫板_{comp_id}_0"),
                 r_out - 1.0,
                 r_out + t_shell,
                 ang,
@@ -293,7 +293,7 @@ pub(super) fn build_leg(
                 "count": count,
                 "angle": "360 deg",
                 "reversed": true,
-                "body_name_template": format!("{bname}_leg{{i}}"),
+                "body_name_template": format!("{bname}_支腿{{i}}"),
                 "body_name_start": 1,
             }),
         )?;

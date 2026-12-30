@@ -327,7 +327,104 @@ fn param_key_label(key: &str) -> &str {
         "impeller_label" => "桨叶型式",
         "impeller_diam_mm" => "桨径",
         "shaft_diam_mm" => "轴径",
+        "end_kind" => "端部型式",
+        "ref_end" | "axial_ref" => "轴向基准",
+        "a_mm" => "距切线A",
+        "wrap_angle_deg" => "包角",
+        "center_height_mm" => "中心高H",
+        "saddle_width_mm" => "支座宽b1",
+        "base_width_mm" => "底板长l1",
+        "base_plate_thickness_mm" => "底板厚δ1",
+        "web_thickness_mm" => "腹板厚δ2",
+        "arc_plate_thickness_mm" => "弧板厚",
+        "with_wear_plate" => "带垫板",
+        "wear_plate_thickness_mm" => "垫板厚δ4",
+        "wear_width_mm" => "垫板宽b4",
+        "wear_plate_wrap_angle_deg" => "垫板包角",
+        "rib_count" => "筋板数",
+        "rib_thickness_mm" => "筋板厚δ3",
+        "rib_width_mm" => "筋底宽b2",
+        "rib_bottom_width_mm" => "筋顶宽b3",
+        "rib_len_mm" => "筋板净距l3",
+        "bolt_hole_mm" => "螺栓孔径",
+        "bolt_slot_len_mm" => "长圆孔长",
+        "bolt_circle_mm" => "螺栓中心圆",
+        "bolt_count" => "螺栓数",
+        "bolt_dia_mm" => "螺栓直径",
+        "bolt_len_mm" => "螺栓长度",
+        "bolt_spec" => "螺栓规格",
+        "allowable_load_kn" => "允许载荷(kN)",
+        "handbook_weight_kg" => "手册单重(kg)",
+        "model_key" => "标准型号",
+        "standard_mark" => "标准标记",
+        "shell_od_mm" => "筒体外径",
+        "flange_type" => "法兰型式",
+        "flange_od_mm" => "法兰外径",
+        "flange_thickness_mm" => "法兰厚",
+        "flange_rf_od_mm" | "rf_od_mm" => "突面直径",
+        "cover_thickness_mm" => "盖板厚",
+        "h1_mm" => "人孔高H1",
+        "facing" => "密封面",
+        "pipe_od_mm" => "接管外径",
+        "pipe_thickness_mm" => "接管壁厚",
+        "pipe_series" => "管子系列",
+        "with_flange" => "配法兰",
+        "with_blind" => "配盲板",
+        "with_davit" => "带铰链/吊柱",
+        "with_bolt_holes" => "含螺栓孔",
+        "with_gusset" => "带筋板",
+        "forged_neck" => "锻件接管",
+        "projection_from" => "外伸基准",
+        "inner_protrusion_mm" => "内伸长",
+        "radial_offset_mm" => "偏心距",
+        "abs_z_mm" => "Z标高",
+        "elevation_mm" => "标高",
+        "start_x_mm" => "起点X",
+        "start_z_mm" => "起点Z",
+        "flat_head_type" => "平盖型式",
+        "cone_type" => "锥壳型式",
+        "half_apex_angle_deg" => "半顶角",
+        "knuckle_radius_large_mm" => "大端折边R",
+        "knuckle_radius_small_mm" => "小端折边r",
+        "crown_radius_mm" => "球冠半径",
+        "knuckle_radius_mm" => "转角半径",
+        "head_type" => "封头型式",
+        "placement" => "布置方式",
+        "coil_diameter_mm" => "盘管直径",
+        "pitch_mm" => "螺距",
+        "turns" => "圈数",
+        "height_mm" => "高度",
+        "ring_width_mm" => "环宽",
+        "lining_material" => "衬里材料",
+        "lining_layers" => "衬里层数",
+        "load_ton" => "额定载荷(t)",
+        "lug_style" => "吊耳型式",
+        "lug_role" => "吊耳用途",
+        "accessory_type" => "附件类型",
+        "internal_type" => "内件类型",
         _ => key,
+    }
+}
+
+fn enum_value_label(val: &str) -> &str {
+    match val {
+        "fixed" => "固定端",
+        "sliding" => "滑动端",
+        "left_tl" => "左切线",
+        "right_tl" => "右切线",
+        "cut" => "已开孔",
+        "pending" => "开孔待补",
+        "none" => "未开孔",
+        "welded" => "焊接平盖",
+        "flanged" => "翻边平盖",
+        "bolted_blind" => "螺栓盲板",
+        "internal" => "内盘管",
+        "external" => "外盘管",
+        "flange_face" => "至法兰密封面",
+        "shell_od" => "至壳体外壁",
+        "horizontal" => "卧式",
+        "vertical" => "立式",
+        _ => val,
     }
 }
 
@@ -335,11 +432,27 @@ fn param_key_label(key: &str) -> &str {
 fn params_summary(params: &serde_json::Map<String, serde_json::Value>) -> String {
     let mut parts = Vec::new();
     for (key, value) in params {
-        if value.is_null() || matches!(key.as_str(), "body" | "component_name") {
+        if value.is_null()
+            || matches!(
+                key.as_str(),
+                "body"
+                    | "sub_bodies"
+                    | "component_name"
+                    | "opening_feature"
+                    | "elevation_auto"
+                    | "elevation_datum"
+                    | "wear_plate"
+                    | "standard_ref"
+                    | "representation"
+                    | "bent"
+                    | "dirty"
+                    | "geometry_mass_kg"
+            )
+        {
             continue;
         }
         let rendered = match value {
-            serde_json::Value::String(s) => s.clone(),
+            serde_json::Value::String(s) => enum_value_label(s).to_string(),
             serde_json::Value::Bool(true) => "是".to_string(),
             serde_json::Value::Bool(false) => "否".to_string(),
             serde_json::Value::Number(n) => n

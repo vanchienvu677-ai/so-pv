@@ -133,7 +133,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             if !preview {
                 let mut tools: Vec<String> = Vec::new();
                 // 底部支撑环
-                let ring = format!("{bname}_ring");
+                let ring = format!("{bname}_支承环");
                 cmd(
                     "solid.cylinder",
                     json!({
@@ -182,8 +182,8 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     y += pitch;
                 }
                 if !grid_dxf.is_empty() {
-                    let sk_dm = format!("Sk_DemGrid_{cid}");
-                    let dm_b = format!("{bname}_grid");
+                    let sk_dm = format!("草图_除沫器格栅_{cid}");
+                    let dm_b = format!("{bname}_格栅");
                     let dxf = format!("0\nSECTION\n2\nENTITIES\n{grid_dxf}0\nENDSEC\n0\nEOF\n");
                     cmd("sketch.create", json!({ "plane": "YZ", "name": sk_dm }))?;
                     cmd(
@@ -254,7 +254,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                         "0\nCIRCLE\n8\n0\n10\n{lx:.4}\n20\n{ly:.4}\n40\n8.0000\n"
                     ));
                 }
-                let sk_leg = format!("Sk_ImpLegs_{cid}");
+                let sk_leg = format!("草图_防冲板支脚_{cid}");
                 let dxf = format!("0\nSECTION\n2\nENTITIES\n{leg_dxf}0\nENDSEC\n0\nEOF\n");
                 cmd(
                     "sketch.create",
@@ -313,7 +313,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     [span / 2.0, y_end],
                     [-span / 2.0, y_end],
                 ];
-                let sk = format!("Sk_Vortex{bi}_{_cid}");
+                let sk = format!("草图_防涡板_{bi}_{_cid}");
                 cmd(
                     "sketch.create",
                     json!({
@@ -346,7 +346,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             }
             let hub_od = (thk * 4.0).max(span * 0.12);
             if !preview {
-                let hub = format!("{bname}_hub");
+                let hub = format!("{bname}_中心毂");
                 cmd(
                     "solid.cylinder",
                     json!({
@@ -424,7 +424,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     y += pitch;
                 }
                 if !slots_dxf.is_empty() {
-                    let sk_g = format!("Sk_PackGrid_{cid}");
+                    let sk_g = format!("草图_填料格栅_{cid}");
                     let dxf = format!("0\nSECTION\n2\nENTITIES\n{slots_dxf}0\nENDSEC\n0\nEOF\n");
                     cmd("sketch.create", json!({ "plane": "YZ", "name": sk_g }))?;
                     cmd(
@@ -598,7 +598,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     y += pitch;
                 }
                 if !ch_dxf.is_empty() {
-                    let sk_d = format!("Sk_DistCh_{cid}");
+                    let sk_d = format!("草图_分布器槽道_{cid}");
                     let dxf = format!("0\nSECTION\n2\nENTITIES\n{ch_dxf}0\nENDSEC\n0\nEOF\n");
                     cmd("sketch.create", json!({ "plane": "YZ", "name": sk_d }))?;
                     cmd(
@@ -661,7 +661,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 // 6 根周向升气管 + 顶部遮液帽（1 根种子 + solid.pattern.circular 环形阵列，仅 5 次调用）
                 let r_riser = (d_col * 0.085).clamp(28.0, 110.0);
                 let r_ring = (d_col * 0.27).clamp(r_riser + 25.0, d_col * 0.36);
-                let riser0 = format!("{bname}_r0");
+                let riser0 = format!("{bname}_升气管0");
                 cmd(
                     "solid.cylinder",
                     json!({
@@ -689,7 +689,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 let post_z = (r_riser - thk * 0.5).max(post_r + 2.0);
                 let mut r0_parts = Vec::with_capacity(3);
                 for (pi, sgn) in [-1.0_f64, 1.0].iter().enumerate() {
-                    let pb = format!("{bname}_p{pi}");
+                    let pb = format!("{bname}_支承柱{pi}");
                     cmd(
                         "solid.cylinder",
                         json!({
@@ -703,7 +703,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     )?;
                     r0_parts.push(pb);
                 }
-                let cap0 = format!("{bname}_cap0");
+                let cap0 = format!("{bname}_防雨帽0");
                 cmd(
                     "solid.cylinder",
                     json!({
@@ -733,7 +733,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                         "axis": { "origin": [0.0, 0.0, 0.0], "dir": [1.0, 0.0, 0.0] },
                         "count": 6,
                         "angle": "360 deg",
-                        "body_name_template": format!("{bname}_rc{{i}}"),
+                        "body_name_template": format!("{bname}_升气管组件{{i}}"),
                         "body_name_start": 1,
                     }),
                 ) {

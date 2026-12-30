@@ -53,7 +53,7 @@ pub(super) fn build_ear_lug(
     };
     // 1) 底板（l1 × b1 × δ1）
     radial_box_yz(
-        &format!("Sk_EarBase_{comp_id}_0"),
+        &format!("草图_耳座底板_{comp_id}_0"),
         r_base_in,
         r_tip,
         -hw,
@@ -85,7 +85,7 @@ pub(super) fn build_ear_lug(
         let r_web_in = arc_chord_r(r_pad_out, web_offset + dims.web_thk_mm * 0.5) - 3.0;
         for (side_idx, s_center) in [-web_offset, web_offset].iter().enumerate() {
             extrude_radial_trapezoid_web(
-                &format!("Sk_EarWeb_{comp_id}_0_{side_idx}"),
+                &format!("草图_耳座筋板_{comp_id}_0_{side_idx}"),
                 ang,
                 *s_center,
                 r_web_in,
@@ -102,7 +102,7 @@ pub(super) fn build_ear_lug(
         if dims.cover_thk_mm > 0.0 {
             let r_cov_in = arc_chord_r(r_pad_out, hw) - 2.0;
             radial_box_yz(
-                &format!("Sk_EarCover_{comp_id}_0"),
+                &format!("草图_耳座盖板_{comp_id}_0"),
                 r_cov_in,
                 r_web_top,
                 -hw,
@@ -123,7 +123,7 @@ pub(super) fn build_ear_lug(
         let x_pad_start = (pad_top_x - dims.pad_height_mm).min(x_abs - dims.base_thk_mm * 0.5 - 15.0);
         let pad_total_h = (pad_top_x - x_pad_start).max(dims.pad_height_mm);
         extrude_arc_pad(
-            &format!("Sk_EarPad_{comp_id}_0"),
+            &format!("草图_耳座垫板_{comp_id}_0"),
             r_out - 2.0,
             r_pad_out,
             ang,
@@ -175,7 +175,7 @@ pub(super) fn build_ear_lug(
                     "count": count,
                     "angle": "360 deg",
                     "reversed": true,
-                    "body_name_template": format!("{bname}_ear{{i}}"),
+                    "body_name_template": format!("{bname}_耳座{{i}}"),
                     "body_name_start": 1,
                 }),
             )?;

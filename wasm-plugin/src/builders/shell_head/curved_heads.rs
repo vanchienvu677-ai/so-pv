@@ -125,7 +125,7 @@ pub fn insert_head(raw: &Value) -> Result<Value, PluginError> {
     let b = depth;
     let ao = a + t;
     let bo = b + t;
-    let sk = format!("Sk_Head_{comp_id}");
+    let sk = format!("草图_封头_{comp_id}");
 
     cmd("sketch.create", json!({ "plane": "XY", "name": sk }))?;
     // 端面（切线处环形）→ 外壁直边 → 外椭圆 → 顶点 → 内椭圆 → 内壁直边 → 闭合
@@ -334,7 +334,7 @@ pub fn insert_spherical_head(raw: &Value) -> Result<Value, PluginError> {
         &format!("HEAD_EHS_DN{di:.0}"),
         &format!("{side_cn}半球形封头_DN{di:.0}"),
     )?;
-    let sk = format!("Sk_Head_{_comp_id}");
+    let sk = format!("草图_封头_{_comp_id}");
 
     cmd("sketch.create", json!({ "plane": "XY", "name": sk }))?;
     // 端面环 → 外直边 → 外半球弧 → 球顶 → 内半球弧 → 内直边 → 闭合

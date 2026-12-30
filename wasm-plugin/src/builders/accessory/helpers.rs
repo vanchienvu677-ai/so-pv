@@ -2,8 +2,8 @@
 
 use crate::craft::plugin::types::PluginError;
 use crate::core::cad_ops::{
-    add_stud_hex_nuts_ring, annular_ring_op, cut_bolt_circle_pattern, hex_nut_dims_mm,
-    washer_dims_mm,
+    add_stud_hex_nuts_ring, annular_ring_op, cn_feature_prefix, cut_bolt_circle_pattern,
+    hex_nut_dims_mm, washer_dims_mm,
 };
 use crate::core::pipeline::radial_dir;
 use crate::store::cmd;
@@ -31,7 +31,7 @@ pub(super) fn cut_bolt_ring(
 ) -> Result<(), PluginError> {
     cut_bolt_circle_pattern(
         body,
-        &format!("{body}_{tag}"),
+        &format!("{body}_{}", cn_feature_prefix(tag)),
         center,
         axis,
         u_vec,
@@ -70,7 +70,7 @@ pub(super) fn add_flange_fasteners_and_gasket(
     ];
     annular_ring_op(
         body,
-        &format!("{tag}_gsk"),
+        &format!("{}_垫片", cn_feature_prefix(tag)),
         gsk_base,
         axis,
         gasket_r_in.max(4.0),

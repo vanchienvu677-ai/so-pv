@@ -318,7 +318,7 @@ fn add_u_handle(
     let bar_straight = (2.0 * (half_span - bend_r)).max(1.0);
 
     // 在本地原点 (X = bar_dir, Y = leg_dir, Z = bar_dir × leg_dir) 先拼装完整 U 形把手
-    let handle_body = format!("{body}_{prefix}_u");
+    let handle_body = format!("{body}_{prefix}_拉手");
     cmd(
         "solid.cylinder",
         json!({
@@ -330,7 +330,7 @@ fn add_u_handle(
             "body_name": handle_body,
         }),
     )?;
-    let leg_r_nm = format!("{body}_{prefix}_leg1");
+    let leg_r_nm = format!("{body}_{prefix}_立杆1");
     cmd(
         "solid.cylinder",
         json!({
@@ -342,7 +342,7 @@ fn add_u_handle(
             "body_name": leg_r_nm,
         }),
     )?;
-    let bar_nm = format!("{body}_{prefix}_bar");
+    let bar_nm = format!("{body}_{prefix}_拉杆");
     cmd(
         "solid.cylinder",
         json!({
@@ -356,9 +356,9 @@ fn add_u_handle(
     )?;
 
     // 右侧 90° 解析圆弧弯头：(bend_r, 0, 0) 切向 +Y → (0, bend_r, 0) 切向 -X
-    let sk_bend = format!("Sk_{body}_{prefix}_bend");
-    let bend_r_nm = format!("{body}_{prefix}_b1");
-    let bend_l_nm = format!("{body}_{prefix}_b0");
+    let sk_bend = format!("草图_弯臂_{body}_{prefix}");
+    let bend_r_nm = format!("{body}_{prefix}_弯头1");
+    let bend_l_nm = format!("{body}_{prefix}_弯头0");
     sketch_circle_xz(&sk_bend, bend_r, leg_r)?;
     cmd(
         "solid.revolve",
@@ -483,7 +483,7 @@ fn add_bent_davit_arm(
         compute_davit_bend_geometry(post_len, post_clear, arm_span, tail_ext, arm_r);
 
     // 在本地坐标系（-X = arm_u, +Y = post_u）构建立柱 + 90° 解析圆弧弯头 + 横臂
-    let arm_body = format!("{body}_{prefix}_post");
+    let arm_body = format!("{body}_{prefix}_立柱");
     cmd(
         "solid.cylinder",
         json!({
@@ -495,8 +495,8 @@ fn add_bent_davit_arm(
             "body_name": arm_body,
         }),
     )?;
-    let sk_bend = format!("Sk_{body}_{prefix}_bend");
-    let bend_nm = format!("{body}_{prefix}_bend");
+    let sk_bend = format!("草图_弯臂_{body}_{prefix}");
+    let bend_nm = format!("{body}_{prefix}_弯头");
     sketch_circle_xz(&sk_bend, bend_r, arm_r)?;
     cmd(
         "solid.revolve",
@@ -516,7 +516,7 @@ fn add_bent_davit_arm(
             "translate": [-bend_r, post_straight, 0.0],
         }),
     )?;
-    let horiz_nm = format!("{body}_{prefix}_arm");
+    let horiz_nm = format!("{body}_{prefix}_横臂");
     cmd(
         "solid.cylinder",
         json!({
@@ -685,7 +685,7 @@ fn add_four_lug_hinge(
     for (idx, sgn) in [-1.0_f64, 1.0_f64].iter().enumerate() {
         add_stepped_flange_lug(
             body,
-            &format!("{body}_hinge_f{idx}"),
+            &format!("{body}_法兰铰耳{idx}"),
             base_pt,
             u,
             v,
@@ -702,7 +702,7 @@ fn add_four_lug_hinge(
         )?;
         add_hinge_lug(
             body,
-            &format!("{body}_hinge_c{idx}"),
+            &format!("{body}_盖铰耳{idx}"),
             base_pt,
             u,
             v,
@@ -796,7 +796,7 @@ fn add_three_lug_hinge(
     for (idx, sgn) in [-1.0_f64, 1.0_f64].iter().enumerate() {
         add_stepped_flange_lug(
             body,
-            &format!("{body}_hinge_f{idx}"),
+            &format!("{body}_法兰铰耳{idx}"),
             base_pt,
             u,
             v,
@@ -814,7 +814,7 @@ fn add_three_lug_hinge(
     }
     add_hinge_lug(
         body,
-        &format!("{body}_hinge_c"),
+        &format!("{body}_盖铰耳"),
         base_pt,
         u,
         v,
@@ -1148,7 +1148,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         let ry_flg = mdims.flange_od_mm * 0.5; // 280.0 (560/2)
 
         extrude_ellipse(
-            &format!("{body}_el_neck_o"),
+            &format!("{body}_椭圆短节外"),
             pt_along(-neck_embed),
             u,
             v,
@@ -1160,7 +1160,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         )?;
         if preview {
             extrude_ellipse(
-                &format!("{body}_el_prev_flg"),
+                &format!("{body}_椭圆法兰衬"),
                 pt_along(flange_bottom_z),
                 u,
                 v,
@@ -1173,7 +1173,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         }
         if !preview {
             extrude_ellipse(
-                &format!("{body}_el_neck_i"),
+                &format!("{body}_椭圆短节内"),
                 pt_along(-neck_embed - 10.0),
                 u,
                 v,
@@ -1185,9 +1185,9 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             )?;
 
             // 椭圆形法兰环
-            let flg_body = format!("{body}_el_flg");
+            let flg_body = format!("{body}_椭圆法兰");
             extrude_ellipse(
-                &format!("{body}_el_flg_o"),
+                &format!("{body}_椭圆法兰外"),
                 pt_along(flange_bottom_z),
                 u,
                 v,
@@ -1198,7 +1198,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 &flg_body,
             )?;
             extrude_ellipse(
-                &format!("{body}_el_flg_i"),
+                &format!("{body}_椭圆法兰内"),
                 pt_along(flange_bottom_z - 10.0),
                 u,
                 v,
@@ -1220,9 +1220,9 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
 
             // FS 平面垫片（3 mm）
             let gasket_h = 3.0_f64;
-            let gsk_body = format!("{body}_el_gsk");
+            let gsk_body = format!("{body}_椭圆垫片");
             extrude_ellipse(
-                &format!("{body}_el_gsk_o"),
+                &format!("{body}_椭圆垫片外"),
                 pt_along(neck_h - 0.2),
                 u,
                 v,
@@ -1233,7 +1233,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 &gsk_body,
             )?;
             extrude_ellipse(
-                &format!("{body}_el_gsk_i"),
+                &format!("{body}_椭圆垫片内"),
                 pt_along(neck_h - 5.0),
                 u,
                 v,
@@ -1255,9 +1255,9 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
 
             // 椭圆形平盖（25 mm，无 RF 突面）
             let cover_z = neck_h + gasket_h;
-            let cover_body = format!("{body}_el_cov");
+            let cover_body = format!("{body}_椭圆盖");
             extrude_ellipse(
-                &format!("{body}_el_cov_o"),
+                &format!("{body}_椭圆盖外"),
                 pt_along(cover_z),
                 u,
                 v,
@@ -1300,7 +1300,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                         base_pt[1] + u[1] * px + v[1] * py + axis[1] * stud_start,
                         base_pt[2] + u[2] * px + v[2] * py + axis[2] * stud_start,
                     ];
-                    let bnm = format!("{body}_el_bolt{i}");
+                    let bnm = format!("{body}_椭圆螺栓{i}");
                     cmd(
                         "solid.cylinder",
                         json!({
@@ -1314,7 +1314,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     )?;
                     bolt_tools.push(bnm);
                     // 顶部螺母压紧环
-                    let nnm = format!("{body}_el_nut{i}");
+                    let nnm = format!("{body}_椭圆螺母{i}");
                     let p_nut = [
                         base_pt[0] + u[0] * px + v[0] * py + axis[0] * (cover_face + washer_t),
                         base_pt[1] + u[1] * px + v[1] * py + axis[1] * (cover_face + washer_t),
@@ -1388,7 +1388,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     ];
                     add_u_handle(
                         &body,
-                        "sidegrip",
+                        "椭圆侧拉手",
                         grip_center,
                         neg_u,
                         v,
@@ -1470,7 +1470,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             )?;
 
             // 2) 人孔专用法兰盘（底面 flange_bottom_z，密封面精确位于 neck_h = H1）
-            let flg_body = format!("{body}_flg");
+            let flg_body = format!("{body}_法兰");
             cmd(
                 "solid.cylinder",
                 json!({
@@ -1515,7 +1515,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     if g_od > g_id + 2.0 && g_od < rf_od - 2.0 {
                         annular_ring_op(
                             &flg_body,
-                            "flg_tg_groove",
+                            "法兰榫槽",
                             pt_along(neck_h - 4.0),
                             axis,
                             g_id * 0.5,
@@ -1569,7 +1569,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 .unwrap_or_else(|| (od - 2.0 * wall).max(dn));
             annular_ring_op(
                 &body,
-                "gasket",
+                "垫片",
                 pt_along(neck_h - 0.2),
                 axis,
                 gasket_id * 0.5,
@@ -1581,7 +1581,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             let cover_z = neck_h + gasket_h + rf_h;
             let cover_face = cover_z + mdims.cover_thk_mm;
             let cover_mid = cover_z + mdims.cover_thk_mm * 0.5;
-            let cover_body = format!("{body}_cover");
+            let cover_body = format!("{body}_盖板");
             cmd(
                 "solid.cylinder",
                 json!({
@@ -1600,7 +1600,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     let m_od = (fm_od - 1.0).max(od + 4.0);
                     annular_ring_op(
                         &cover_body,
-                        "cov_mfm",
+                        "盖凹凸面",
                         pt_along(cover_z + 0.3),
                         neg_axis,
                         0.0,
@@ -1614,7 +1614,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     if g_od > g_id + 2.0 && g_od < rf_od - 2.0 {
                         annular_ring_op(
                             &cover_body,
-                            "cov_tg_tongue",
+                            "盖凸榫",
                             pt_along(cover_z + 0.3),
                             neg_axis,
                             (g_id + 0.5) * 0.5,
@@ -1625,7 +1625,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     } else {
                         annular_ring_op(
                             &cover_body,
-                            "cov_rf",
+                            "盖突面",
                             pt_along(cover_z + 0.3),
                             neg_axis,
                             0.0,
@@ -1637,7 +1637,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 } else {
                     annular_ring_op(
                         &cover_body,
-                        "cov_rf",
+                        "盖突面",
                         pt_along(cover_z + 0.3),
                         neg_axis,
                         0.0,
@@ -1716,7 +1716,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 let stud_start = flange_bottom_z - (stud_len - stack_h) * 0.5;
                 fastener_bodies = add_stud_hex_nuts_ring(
                     &body,
-                    "mhst",
+                    "人孔",
                     base_pt,
                     axis,
                     u,
@@ -1770,7 +1770,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                             let yoke_lug_root = (circular_rim_chord_x(flange_od * 0.5, post_r * 1.1) - 12.0).max(0.0);
                             add_hinge_lug(
                                 &body,
-                                &format!("{body}_ybase{j}"),
+                                &format!("{body}_立柱座{j}"),
                                 base_pt,
                                 lug_dir,
                                 v,
@@ -1782,7 +1782,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                                 0.0,
                                 post_r * 2.2,
                             )?;
-                            let nm = format!("{body}_ypost{j}");
+                            let nm = format!("{body}_立柱{j}");
                             let p = [
                                 base_pt[0] + u[0] * (sgn * post_span_r) + axis[0] * post_start,
                                 base_pt[1] + u[1] * (sgn * post_span_r) + axis[1] * post_start,
@@ -1802,7 +1802,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                             yoke_tools.push(nm);
                         }
                         // 压紧横梁（全长 L，沿 u 跨接两侧立柱）
-                        let bar_nm = format!("{body}_ybar");
+                        let bar_nm = format!("{body}_横梁");
                         let bar_p = [
                             base_pt[0] - u[0] * (yoke_len * 0.5) + axis[0] * yoke_z,
                             base_pt[1] - u[1] * (yoke_len * 0.5) + axis[1] * yoke_z,
@@ -1827,7 +1827,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                         } else {
                             (total_h2_mm - neck_h).clamp(yoke_clear + 80.0, 220.0)
                         };
-                        let screw_nm = format!("{body}_yscrew");
+                        let screw_nm = format!("{body}_丝杠");
                         cmd(
                             "solid.cylinder",
                             json!({
@@ -1848,7 +1848,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                         };
                         let spin_r = if is_handhole { 7.0 } else { 12.0 };
                         let spin_z = cover_face - 2.0 + screw_h - spin_r;
-                        let spin_nm = format!("{body}_yspin");
+                        let spin_nm = format!("{body}_旋柄");
                         let spin_p = [
                             base_pt[0] - v[0] * (spin_len * 0.5) + axis[0] * spin_z,
                             base_pt[1] - v[1] * (spin_len * 0.5) + axis[1] * spin_z,
@@ -1895,7 +1895,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                         let vdav_root = (circular_rim_chord_x(flange_od * 0.5, sleeve_r * 1.1) - 14.0).max(0.0);
                         add_hinge_lug(
                             &body,
-                            &format!("{body}_vdavit_sup"),
+                            &format!("{body}_垂直吊柱座"),
                             base_pt,
                             u,
                             v,
@@ -1973,7 +1973,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                             let post_clear = (post_total_h - sleeve_h - 20.0).max(arm_r * 1.4);
                             add_bent_davit_arm(
                                 &body,
-                                "vdav",
+                                "垂直吊臂",
                                 sleeve_base,
                                 up_dir,
                                 arm_dir,
@@ -2003,7 +2003,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                             let post_clear = (post_total_h - sleeve_h - 20.0).max(arm_r * 1.4);
                             add_bent_davit_arm(
                                 &body,
-                                "vdav",
+                                "垂直吊臂",
                                 sleeve_base,
                                 axis,
                                 [-u[0], -u[1], -u[2]],
@@ -2047,7 +2047,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                         let hdav_root = (circular_rim_chord_x(od * 0.5, sleeve_r * 1.1) - 8.0).max(0.0);
                         add_hinge_lug(
                             &body,
-                            &format!("{body}_hdavit_sup"),
+                            &format!("{body}_水平吊臂座"),
                             base_pt,
                             u,
                             v,
@@ -2097,7 +2097,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                         let post_clear = (arm_top_z - (sleeve_top_z + 20.0)).max(arm_r * 1.4);
                         add_bent_davit_arm(
                             &body,
-                            "hdav",
+                            "水平吊臂",
                             sleeve_base,
                             axis,
                             [-u[0], -u[1], -u[2]],
@@ -2194,7 +2194,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                             ];
                             add_u_handle(
                                 &body,
-                                &format!("dual_grip{j}"),
+                                &format!("双拉手{j}"),
                                 c,
                                 axis,
                                 v,
@@ -2222,7 +2222,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                         ];
                         add_u_handle(
                             &body,
-                            "archgrip",
+                            "侧拉手",
                             grip_center,
                             neg_u,
                             v,
@@ -2256,7 +2256,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                         ];
                         add_u_handle(
                             &body,
-                            "grip",
+                            "拉手",
                             grip_center,
                             axis,
                             v,

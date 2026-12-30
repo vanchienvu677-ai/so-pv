@@ -113,14 +113,14 @@ fn build_impeller_stage(
     let blade_t = sel.impeller.blade_thickness_mm;
 
     // 轮毂
-    let hub_b = format!("{prefix}_hub_{stage_idx}");
+    let hub_b = format!("{prefix}_轮毂_{stage_idx}");
     add_cyl(&hub_b, pt_along(center, axis, -hub_h * 0.5), axis, hub_r, hub_h)?;
     tools.push(hub_b);
 
     match sel.impeller.code {
         "turbine" => {
             // 涡轮圆盘
-            let disc_b = format!("{prefix}_disc_{stage_idx}");
+            let disc_b = format!("{prefix}_圆盘_{stage_idx}");
             add_cyl(
                 &disc_b,
                 pt_along(center, axis, -blade_t * 0.5),
@@ -132,8 +132,8 @@ fn build_impeller_stage(
 
             // 6 片均布直叶（1 片种子 + 圆形阵列）
             let b_len = (imp_r * 0.38).max(30.0);
-            let seed_b = format!("{prefix}_tb_{stage_idx}_0");
-            let sk = format!("Sk_{prefix}_tb_{stage_idx}");
+            let seed_b = format!("{prefix}_涡轮桨叶_{stage_idx}_0");
+            let sk = format!("草图_涡轮桨_{prefix}_{stage_idx}");
             let b_ori = pt_comb(center, u_vec, imp_r - b_len, axis, -blade_h * 0.5);
             cmd(
                 "sketch.create",
@@ -173,7 +173,7 @@ fn build_impeller_stage(
                     "axis": { "origin": center, "dir": axis },
                     "count": 6,
                     "angle": "360 deg",
-                    "body_name_template": format!("{prefix}_tb_{stage_idx}_{{i}}"),
+                    "body_name_template": format!("{prefix}_涡轮桨叶_{stage_idx}_{{i}}"),
                     "body_name_start": 1,
                 }),
             ) {
@@ -190,8 +190,8 @@ fn build_impeller_stage(
             // 框式 / 锚式搅拌器：底横梁 + 两侧立臂 (+ 框式顶横梁)
             let strip_w = (sel.impeller_diam_mm * 0.075).clamp(36.0, 110.0);
             let arm_h = (sel.impeller_diam_mm * sel.impeller.blade_height_ratio).clamp(240.0, 1400.0);
-            let sk = format!("Sk_{prefix}_frm_{stage_idx}");
-            let b_name = format!("{prefix}_frm_{stage_idx}");
+            let sk = format!("草图_框式桨_{prefix}_{stage_idx}");
+            let b_name = format!("{prefix}_框式桨架_{stage_idx}");
             cmd(
                 "sketch.create",
                 json!({
@@ -239,8 +239,8 @@ fn build_impeller_stage(
             tools.push(b_name);
             if sel.impeller.code == "frame" {
                 // 框式顶部封闭横梁
-                let sk_top = format!("Sk_{prefix}_frmt_{stage_idx}");
-                let b_top = format!("{prefix}_frmt_{stage_idx}");
+                let sk_top = format!("草图_框式桨顶_{prefix}_{stage_idx}");
+                let b_top = format!("{prefix}_框式顶杆_{stage_idx}");
                 cmd(
                     "sketch.create",
                     json!({
@@ -277,8 +277,8 @@ fn build_impeller_stage(
         _ => {
             // 桨式（2 叶）/ 推进式（3 叶）
             let count = sel.impeller.blade_count.max(2);
-            let seed_b = format!("{prefix}_bl_{stage_idx}_0");
-            let sk = format!("Sk_{prefix}_bl_{stage_idx}");
+            let seed_b = format!("{prefix}_桨叶_{stage_idx}_0");
+            let sk = format!("草图_桨叶_{prefix}_{stage_idx}");
             let b_len = (imp_r - hub_r * 0.6).max(40.0);
             let b_ori = pt_comb(center, u_vec, hub_r * 0.6, axis, -blade_h * 0.5);
             cmd(
@@ -327,7 +327,7 @@ fn build_impeller_stage(
                         "axis": { "origin": center, "dir": axis },
                         "count": count,
                         "angle": "360 deg",
-                        "body_name_template": format!("{prefix}_bl_{stage_idx}_{{i}}"),
+                        "body_name_template": format!("{prefix}_桨叶_{stage_idx}_{{i}}"),
                         "body_name_start": 1,
                     }),
                 ) {
@@ -503,7 +503,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     }
 
     // 2. 顶部传动总成（安装接管 + 安装底盖 + 机械密封 + 联轴器 + 灯笼机架 + 减速机 + 电机）合并为独立传动实体
-    let drive_body = format!("{body}_drive");
+    let drive_body = format!("{body}_传动装置");
     let mut drive_tools: Vec<String> = Vec::new();
     let mut z = 0.0;
 
@@ -512,7 +512,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     add_cyl(&drive_body, pt_along(mount_origin, out_dir, -20.0), out_dir, mount_pipe_r, nozzle_h + 20.0)?;
     z += nozzle_h;
 
-    let base_flg_b = format!("{body}_baseflg");
+    let base_flg_b = format!("{body}_安装底盖");
     add_cyl(
         &base_flg_b,
         pt_along(mount_origin, out_dir, z),
@@ -524,7 +524,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     z += sel.base_flange_thk_mm;
 
     // 2b. HG/T 2098-2011 轴封座（高度/外径为估算）
-    let seal_b = format!("{body}_seal");
+    let seal_b = format!("{body}_机械密封");
     add_cyl(
         &seal_b,
         pt_along(mount_origin, out_dir, z),
@@ -535,7 +535,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     drive_tools.push(seal_b);
 
     // 2c. HG/T 21570-1995 D 型夹壳联轴器（位于机架内腔中段，尺寸/质量为估算）
-    let cpl_b = format!("{body}_cpl");
+    let cpl_b = format!("{body}_联轴器");
     add_cyl(
         &cpl_b,
         pt_along(mount_origin, out_dir, z + sel.seal.height_mm * 0.85),
@@ -548,7 +548,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     // 2d. HG/T 21566/21567-1995 DJ/SJ 灯笼机架（按轴径估算尺寸；下法兰 + 4 根立柱 + 上法兰）
     let frame_z0 = z;
     let flg_t = 22.0;
-    let frame_bot_b = format!("{body}_fbot");
+    let frame_bot_b = format!("{body}_机架底板");
     add_cyl(
         &frame_bot_b,
         pt_along(mount_origin, out_dir, frame_z0),
@@ -558,7 +558,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     )?;
     drive_tools.push(frame_bot_b);
 
-    let frame_top_b = format!("{body}_ftop");
+    let frame_top_b = format!("{body}_机架顶板");
     add_cyl(
         &frame_top_b,
         pt_along(mount_origin, out_dir, frame_z0 + sel.frame_height_mm - flg_t),
@@ -571,7 +571,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     let col_r = (sel.frame.base_od_mm * 0.055).clamp(12.0, 32.0);
     let col_ring_r = (sel.frame.top_od_mm * 0.5 - col_r - 6.0).max(sel.seal_od_mm * 0.5 + 16.0);
     let col_h = (sel.frame_height_mm - flg_t * 1.6).max(60.0);
-    let col_seed = format!("{body}_fcol0");
+    let col_seed = format!("{body}_机架立柱0");
     add_cyl(
         &col_seed,
         pt_comb(mount_origin, out_dir, frame_z0 + flg_t * 0.8, u_vec, col_ring_r),
@@ -587,7 +587,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             "axis": { "origin": mount_origin, "dir": out_dir },
             "count": 4,
             "angle": "360 deg",
-            "body_name_template": format!("{body}_fcol{{i}}"),
+            "body_name_template": format!("{body}_机架立柱{{i}}"),
             "body_name_start": 1,
         }),
     ) {
@@ -602,7 +602,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     z += sel.frame_height_mm;
 
     // 2e. 减速机（底法兰 + 减速机箱体 + 顶联接法兰）
-    let red_flg_b = format!("{body}_rflg");
+    let red_flg_b = format!("{body}_减速机法兰");
     add_cyl(
         &red_flg_b,
         pt_along(mount_origin, out_dir, z),
@@ -612,7 +612,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     )?;
     drive_tools.push(red_flg_b);
 
-    let red_body_b = format!("{body}_red");
+    let red_body_b = format!("{body}_减速机");
     add_cyl(
         &red_body_b,
         pt_along(mount_origin, out_dir, z + 20.0),
@@ -634,11 +634,11 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             u_vec,
             sel.reducer.outer_diam_mm * 0.45,
         );
-        let mot_flg_b = format!("{body}_mflg");
+        let mot_flg_b = format!("{body}_电机法兰");
         add_cyl(&mot_flg_b, mot_ori, u_vec, sel.motor.flange_od_mm * 0.5, 22.0)?;
         drive_tools.push(mot_flg_b);
 
-        let mot_b = format!("{body}_mot");
+        let mot_b = format!("{body}_电动机");
         add_cyl(
             &mot_b,
             pt_along(mot_ori, u_vec, 18.0),
@@ -649,7 +649,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         drive_tools.push(mot_b);
     } else {
         // BLD / R 系列同轴立式安装：电机直立安装在减速机顶部
-        let mot_flg_b = format!("{body}_mflg");
+        let mot_flg_b = format!("{body}_电机法兰");
         add_cyl(
             &mot_flg_b,
             pt_along(mount_origin, out_dir, z),
@@ -659,7 +659,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         )?;
         drive_tools.push(mot_flg_b);
 
-        let mot_b = format!("{body}_mot");
+        let mot_b = format!("{body}_电动机");
         add_cyl(
             &mot_b,
             pt_along(mount_origin, out_dir, z + 18.0),
@@ -670,7 +670,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         drive_tools.push(mot_b);
 
         // 顶部散热风罩
-        let cowl_b = format!("{body}_cowl");
+        let cowl_b = format!("{body}_电机风罩");
         add_cyl(
             &cowl_b,
             pt_along(mount_origin, out_dir, z + 18.0 + sel.motor.body_length_mm * 0.76),
@@ -681,7 +681,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         drive_tools.push(cowl_b);
 
         // 侧向隔爆/普通接线盒
-        let jbox_b = format!("{body}_jbox");
+        let jbox_b = format!("{body}_接线盒");
         let jbox_r = (sel.motor.outer_diam_mm * 0.22).clamp(32.0, 90.0);
         add_cyl(
             &jbox_b,

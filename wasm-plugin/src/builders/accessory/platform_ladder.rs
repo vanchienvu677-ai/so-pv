@@ -98,7 +98,7 @@ pub(super) fn build_platform(
             let ang = a_start + arc_deg * (i as f64) / (segs as f64);
             pts.push(yz_at(ang, r_in));
         }
-        let sk = format!("Sk_PlatDeck_{comp_id}");
+        let sk = format!("草图_平台走道板_{comp_id}");
         cmd("sketch.create", json!({ "plane": "YZ", "name": sk }))?;
         cmd("sketch.line", json!({ "points": pts, "closed": true }))?;
         let mut ex = json!({
@@ -129,7 +129,7 @@ pub(super) fn build_platform(
             post_angles.push(a_start + arc_deg * (i as f64) / (n_spans as f64));
         }
         // 立杆：1 根种子 + 环形阵列（绕筒体轴线，正向），管径取 SEI D-CV510901C φ38×2.5
-        let p0b = format!("{bname}_p0");
+        let p0b = format!("{bname}_栏杆立柱0");
         cmd(
             "solid.cylinder",
             json!({
@@ -151,7 +151,7 @@ pub(super) fn build_platform(
                     "count": post_count,
                     "angle": format!("{:.6} deg", arc_deg),
                     "reversed": true,
-                    "body_name_template": format!("{bname}_p{{i}}"),
+                    "body_name_template": format!("{bname}_栏杆立柱{{i}}"),
                     "body_name_start": 1,
                 }),
             )?;
@@ -171,7 +171,7 @@ pub(super) fn build_platform(
         } else {
             post_angles[1]
         };
-        for &(h_off, rad, tag) in &[(rail_h, 16.0, "tr"), (rail_h * 0.5, 12.5, "mr")] {
+        for &(h_off, rad, tag) in &[(rail_h, 16.0, "顶部扶手"), (rail_h * 0.5, 12.5, "中间横杆")] {
             let p0 = pt3_at(x_abs + deck_t + h_off, a0, post_r);
             let p1 = pt3_at(x_abs + deck_t + h_off, a1, post_r);
             let dv = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
@@ -217,7 +217,7 @@ pub(super) fn build_platform(
         }
 
         // 3. 踢脚板（H=toeboard_h=100 mm，沿外缘）
-        let kick_b = format!("{bname}_kick");
+        let kick_b = format!("{bname}_踢脚板");
         if full_ring {
             cmd(
                 "solid.cylinder",
@@ -252,7 +252,7 @@ pub(super) fn build_platform(
                 let ang = a_start + arc_deg * (i as f64) / (segs as f64);
                 kpts.push(yz_at(ang, r_ext - 6.0));
             }
-            let sk_k = format!("Sk_PlatKick_{comp_id}");
+            let sk_k = format!("草图_平台踢脚板_{comp_id}");
             cmd("sketch.create", json!({ "plane": "YZ", "name": sk_k }))?;
             cmd("sketch.line", json!({ "points": kpts, "closed": true }))?;
             let mut ex_k = json!({
@@ -276,11 +276,11 @@ pub(super) fn build_platform(
             a_start
         }
         .rem_euclid(360.0);
-        let bb0 = format!("{bname}_brk0");
+        let bb0 = format!("{bname}_支撑托架0");
         let d_brk = radial_dir(brk0_ang);
         let brk_r0 = r_out - 2.0;
         let brk_reach = ((r_ext - 40.0) - brk_r0).max(80.0);
-        let sk_brk = format!("Sk_PlatBrk_{comp_id}_0");
+        let sk_brk = format!("草图_平台托架_{comp_id}_0");
         cmd(
             "sketch.create",
             json!({
@@ -325,7 +325,7 @@ pub(super) fn build_platform(
                     "count": n_brackets,
                     "angle": format!("{:.6} deg", brk_span),
                     "reversed": true,
-                    "body_name_template": format!("{bname}_brk{{i}}"),
+                    "body_name_template": format!("{bname}_支撑托架{{i}}"),
                     "body_name_start": 1,
                 }),
             )?;
@@ -435,7 +435,7 @@ pub(super) fn build_ladder(
     // Preview 模式无 file 命令组权限，禁止调用 sketch.insert_dxf（拒绝会毒化整次事务），
     // 故 preview 下改用原生 sketch.line，正式提交走高速 DXF 单次挤出。
     if preview {
-        let sk_r = format!("Sk_LadRail_{cid}");
+        let sk_r = format!("草图_爬梯边梁_{cid}");
         cmd("sketch.create", json!({ "plane": "YZ", "name": sk_r }))?;
         for &side in &[-half_w, half_w] {
             let corners = [
@@ -476,7 +476,7 @@ pub(super) fn build_ladder(
                 ));
             }
         }
-        let sk_r = format!("Sk_LadRail_{cid}");
+        let sk_r = format!("草图_爬梯边梁_{cid}");
         cmd("sketch.create", json!({ "plane": "YZ", "name": sk_r }))?;
         cmd(
             "sketch.insert_dxf",
@@ -506,8 +506,8 @@ pub(super) fn build_ladder(
                 let xr = (i as f64 + 0.5) * len / (rung_count as f64);
                 rung_dxf.push_str(&dxf_circle(xr, 0.0, rr));
             }
-            let sk_rg = format!("Sk_LadRungs_{cid}");
-            let rb = format!("{bname}_rungs");
+            let sk_rg = format!("草图_爬梯踏棍_{cid}");
+            let rb = format!("{bname}_踏棍");
             cmd(
                 "sketch.create",
                 json!({
@@ -548,8 +548,8 @@ pub(super) fn build_ladder(
             }
             let r_tie_start = arc_chord_r(r_out, half_w + 6.0) - 4.0;
             let tie_dist = (r_lad - r_tie_start) + 2.0;
-            let sk_t = format!("Sk_LadTies_{cid}");
-            let tb = format!("{bname}_ties");
+            let sk_t = format!("草图_爬梯撑脚_{cid}");
+            let tb = format!("{bname}_撑脚");
             cmd(
                 "sketch.create",
                 json!({
@@ -596,8 +596,8 @@ pub(super) fn build_ladder(
                 let p = pt_rt(0.0, r_center + r_cage * rad.cos(), r_cage * rad.sin());
                 cv_dxf.push_str(&dxf_circle(p[1], p[2], 10.0));
             }
-            let sk_cv = format!("Sk_LadCageV_{cid}");
-            let cv_b = format!("{bname}_cv");
+            let sk_cv = format!("草图_护笼竖筋_{cid}");
+            let cv_b = format!("{bname}_护笼竖筋");
             cmd("sketch.create", json!({ "plane": "YZ", "name": sk_cv }))?;
             cmd(
                 "sketch.insert_dxf",
@@ -625,8 +625,8 @@ pub(super) fn build_ladder(
                 let xh = hoop_x0 + (hoop_x1 - hoop_x0) * (h as f64) / ((n_hoops - 1) as f64);
                 ch_dxf.push_str(&dxf_rect(xh - 25.0, r_cage - 3.0, xh + 25.0, r_cage + 3.0));
             }
-            let sk_ch = format!("Sk_LadCageH_{cid}");
-            let ch_b = format!("{bname}_ch");
+            let sk_ch = format!("草图_护笼水平环_{cid}");
+            let ch_b = format!("{bname}_护笼水平环");
             cmd("sketch.create", json!({ "plane": "XY", "name": sk_ch }))?;
             cmd(
                 "sketch.insert_dxf",
@@ -681,8 +681,8 @@ pub(super) fn build_ladder(
                     r_cage + 3.0,
                 ));
             }
-            let sk_cc = format!("Sk_LadCageConn_{cid}");
-            let cc_b = format!("{bname}_ch_conn");
+            let sk_cc = format!("草图_护笼连接_{cid}");
+            let cc_b = format!("{bname}_护笼连接件");
             cmd(
                 "sketch.create",
                 json!({

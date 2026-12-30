@@ -208,11 +208,11 @@ pub(crate) fn chinese_component_tag(tag: &str) -> Option<String> {
     None
 }
 
-/// 将底层 B-Rep 实体名前缀清洗为纯 ASCII（字母、数字与 `_`），兼顾 STEP 导出与跨软件兼容。
-fn sanitize_ascii_tag(tag: &str) -> String {
+/// 清洗组件与实体展示名：保留中文、字母、数字、`_`、`-`、`.`，将空白与路径分隔符等控制字符替换为 `_`。
+fn sanitize_display_tag(tag: &str) -> String {
     let mut out = String::with_capacity(tag.len());
     for ch in tag.chars() {
-        if ch.is_ascii_alphanumeric() || ch == '_' {
+        if ch.is_alphanumeric() || ch == '_' || ch == '-' || ch == '.' {
             out.push(ch);
         } else {
             out.push('_');
@@ -223,15 +223,77 @@ fn sanitize_ascii_tag(tag: &str) -> String {
     }
     let trimmed = out.trim_matches('_');
     if trimmed.is_empty() {
-        "PART".to_string()
+        "构件".to_string()
     } else {
         trimmed.to_string()
     }
 }
 
+/// 将常见英文紧固件/特征前缀映射为中文展示名。
+pub(crate) fn cn_feature_prefix(prefix: &str) -> String {
+    let p = prefix.trim();
+    match p {
+        "bolt" | "bolts" => "螺栓".into(),
+        "stud" | "studs" => "螺柱".into(),
+        "vfst" => "设备法兰".into(),
+        "mhst" => "人孔".into(),
+        "blst" => "盲板".into(),
+        "svin" => "安全阀入口".into(),
+        "svmid" => "安全阀中法兰".into(),
+        "svout" => "安全阀出口".into(),
+        "amid" => "阻火器中法兰".into(),
+        "rd" => "爆破片".into(),
+        "rdbot" => "爆破片下法兰".into(),
+        "rdtop" => "爆破片上法兰".into(),
+        "sgst" => "视镜".into(),
+        "sgcover" => "视镜压盖".into(),
+        "sgbase" => "视镜法兰".into(),
+        "m10" => "接地螺栓".into(),
+        "rf_out" => "出口突面".into(),
+        "rf_top" => "上法兰突面".into(),
+        "lg1" => "下法兰".into(),
+        "lg2" => "上法兰".into(),
+        "tr" => "顶部扶手".into(),
+        "mr" => "中间横杆".into(),
+        "sidegrip" => "椭圆侧拉手".into(),
+        "archgrip" => "侧拉手".into(),
+        "grip" => "拉手".into(),
+        "vdav" => "垂直吊臂".into(),
+        "hdav" => "水平吊臂".into(),
+        "flg_tg_groove" => "法兰榫槽".into(),
+        "cov_mfm" => "盖凹凸面".into(),
+        "cov_tg_tongue" => "盖凸榫".into(),
+        "cov_rf" => "盖突面".into(),
+        "bl_rf" => "盲板突面".into(),
+        "vf_rf" => "突面".into(),
+        "vf_m" => "凸面".into(),
+        "vf_fm" => "凹面".into(),
+        "vf_t" => "榫面".into(),
+        "vf_tg" => "槽面".into(),
+        "vfgsk" => "垫片".into(),
+        "fh_m" => "平盖凸面".into(),
+        "fh_fm" => "平盖凹面".into(),
+        "fh_t" => "平盖榫面".into(),
+        "in" => "入口".into(),
+        "out" => "出口".into(),
+        "mid" => "中法兰".into(),
+        "top" => "顶部".into(),
+        "bot" | "bottom" => "底部".into(),
+        "flange" | "flg" => "法兰".into(),
+        "cover" | "cov" => "盖板".into(),
+        "gsk" | "gasket" => "垫片".into(),
+        "gus" | "gusset" => "筋板".into(),
+        "base" => "底板".into(),
+        "ring" => "环板".into(),
+        "ear" => "支耳".into(),
+        "blind" => "盲板".into(),
+        _ => sanitize_display_tag(p),
+    }
+}
+
 fn create_component_inner(
-    body_tag: &str,
     name_prefix: String,
+    body_prefix: String,
 ) -> Result<(u64, String, String), PluginError> {
     let created = cmd("component.create", json!({ "parent": 0, "activate": true }))?;
     let id = created
@@ -244,27 +306,26 @@ fn create_component_inner(
         }
     });
     let full_name = format!("{name_prefix}{id}");
-    let safe_tag = sanitize_ascii_tag(body_tag);
-    let body = format!("{safe_tag}_Body_{id}");
+    let body = format!("{body_prefix}{id}");
     cmd("component.rename", json!({ "component": id, "name": full_name }))?;
     Ok((id, full_name, body))
 }
 
-/// 创建组件：模型树展示名采用中文 `display_name_{id}`（对齐 BOM 口径且保证同型件与原地修改唯一），
-/// 底层 B-Rep 实体名保留纯 ASCII `{body_tag}_Body_{id}`，兼顾 STEP 导出与跨软件兼容。
+/// 创建组件：模型树展示名与主实体名均采用中文（`display_name_{id}` / `display_name_实体_{id}`）；
+/// SolidCraft 内核与 STEP 导出（ISO 10303-21 `\X2\...\X0\`）已实测原生支持中文实体名。
 pub(crate) fn create_component_named(
-    body_tag: &str,
+    _body_tag: &str,
     display_name: &str,
 ) -> Result<(u64, String, String), PluginError> {
-    create_component_inner(body_tag, format!("{display_name}_"))
+    let safe_cn = sanitize_display_tag(display_name);
+    create_component_inner(format!("{safe_cn}_"), format!("{safe_cn}_实体_"))
 }
 
 pub(crate) fn create_component(tag: &str) -> Result<(u64, String, String), PluginError> {
-    let prefix = match chinese_component_tag(tag) {
-        Some(cn) => format!("{cn}_"),
-        None => format!("{tag}_c"),
-    };
-    create_component_inner(tag, prefix)
+    match chinese_component_tag(tag) {
+        Some(cn) => create_component_named(tag, &cn),
+        None => create_component_inner(format!("{tag}_c"), format!("{tag}_Body_")),
+    }
 }
 
 pub(crate) fn rotate_vertical_bodies(bodies: &[&str]) -> Result<(), PluginError> {
@@ -318,7 +379,7 @@ pub(crate) fn cut_bolt_circle_pattern(
         axis_origin[1] + axis_dir[1] * cut_start_along_axis + bolt_circle_r * radial[1],
         axis_origin[2] + axis_dir[2] * cut_start_along_axis + bolt_circle_r * radial[2],
     ];
-    let seed_name = format!("{feat_prefix}_bh0");
+    let seed_name = format!("{}_螺栓孔0", cn_feature_prefix(feat_prefix));
     let res = cmd(
         "solid.cylinder",
         json!({
@@ -728,7 +789,7 @@ fn build_chamfered_hex_nut_along_x(
         let th = (i as f64) * std::f64::consts::FRAC_PI_3;
         hex_pts.push([r_circ * th.cos(), r_circ * th.sin()]);
     }
-    let sk_hex = format!("{sk_prefix}_hex");
+    let sk_hex = format!("{sk_prefix}_六角");
     cmd("sketch.create", json!({ "plane": "YZ", "name": sk_hex }))?;
     cmd("sketch.line", json!({ "points": hex_pts, "closed": true }))?;
     let mut ex = json!({
@@ -743,8 +804,8 @@ fn build_chamfered_hex_nut_along_x(
     }
     cmd("solid.extrude", ex)?;
 
-    let sk_env = format!("{sk_prefix}_env");
-    let env_body = format!("{body_name}_env");
+    let sk_env = format!("{sk_prefix}_倒角包络");
+    let env_body = format!("{body_name}_倒角包络");
     let env_pts = nut_chamfer_envelope_xy(x0, across_flats_s, nut_h);
     cmd("sketch.create", json!({ "plane": "XY", "name": sk_env }))?;
     cmd("sketch.line", json!({ "points": env_pts, "closed": true }))?;
@@ -813,7 +874,7 @@ pub(crate) fn join_hex_nut(
     nut_h: f64,
     target_body: &str,
 ) -> Result<(), PluginError> {
-    let nut_body = format!("{target_body}_{sk_name}_nut");
+    let nut_body = format!("{target_body}_{sk_name}_螺母");
     build_chamfered_hex_nut_along_x(&nut_body, sk_name, 0.0, across_flats_s, nut_h)?;
     orient_body_from_x(&nut_body, origin, axis)?;
     cmd(
@@ -894,7 +955,8 @@ pub(crate) fn add_stud_hex_nuts_ring(
     let (nut_s, nut_h) = hex_nut_dims_mm(bolt_dia_mm);
     let (washer_od, washer_t) = washer_dims_mm(bolt_dia_mm);
     let nut_rel: Vec<f64> = nut_offsets.iter().map(|&n| n - stud_start_off).collect();
-    let seed = format!("{target_body}_{tag_prefix}_st0");
+    let tag_cn = cn_feature_prefix(tag_prefix);
+    let seed = format!("{target_body}_{tag_cn}_紧固件0");
     let max_teeth = if count >= 24 {
         4
     } else if count >= 12 {
@@ -904,7 +966,7 @@ pub(crate) fn add_stud_hex_nuts_ring(
     };
 
     // 1. 本地 +X 轴回转生成带 45° 端倒角与 ISO 60° 外螺纹的真实螺柱种子（3 次调用）
-    let sk_stud = format!("Sk_{target_body}_{tag_prefix}_st0");
+    let sk_stud = format!("草图_螺柱_{target_body}_{tag_cn}");
     let stud_pts =
         stud_meridian_profile_xy_with_limit(bolt_dia_mm, stud_len, &nut_rel, nut_h, max_teeth);
     cmd("sketch.create", json!({ "plane": "XY", "name": sk_stud }))?;
@@ -925,8 +987,8 @@ pub(crate) fn add_stud_hex_nuts_ring(
 
     // 2. 带外缘 45° 倒角的 GB/T 97.1 平垫圈（单张 XY 草图一次回转全部垫圈）
     if !washer_offsets.is_empty() {
-        let sk_w = format!("Sk_{target_body}_{tag_prefix}_w");
-        let w_body = format!("{seed}_w");
+        let sk_w = format!("草图_垫圈_{target_body}_{tag_cn}");
+        let w_body = format!("{seed}_垫圈");
         let r_in = ((bolt_dia_mm * 0.5) - 1.5).max(1.0);
         let r_out = washer_od * 0.5;
         let wc = (washer_t * 0.22).clamp(0.3, 1.0);
@@ -970,17 +1032,17 @@ pub(crate) fn add_stud_hex_nuts_ring(
 
     // 3. 标准 GB/T 6170 双端 30° 倒角六角螺母：首颗精确建模（7 次调用），其余沿 X 平移复制（每颗仅 1 次调用）
     if let Some(&n0_rel) = nut_rel.first() {
-        let nut0 = format!("{seed}_n0");
+        let nut0 = format!("{seed}_螺母0");
         build_chamfered_hex_nut_along_x(
             &nut0,
-            &format!("Sk_{target_body}_{tag_prefix}_N0"),
+            &format!("草图_螺母_{target_body}_{tag_cn}"),
             n0_rel,
             nut_s,
             nut_h,
         )?;
         seed_tools.push(nut0.clone());
         for (idx, &ni_rel) in nut_rel.iter().enumerate().skip(1) {
-            let nut_i = format!("{seed}_n{idx}");
+            let nut_i = format!("{seed}_螺母{idx}");
             cmd(
                 "solid.move",
                 json!({
@@ -1018,7 +1080,7 @@ pub(crate) fn add_stud_hex_nuts_ring(
                 "axis": { "origin": axis_origin, "dir": axis },
                 "count": count,
                 "angle": "360 deg",
-                "body_name_template": format!("{target_body}_{tag_prefix}_st{{i}}"),
+                "body_name_template": format!("{target_body}_{tag_cn}_紧固件{{i}}"),
                 "body_name_start": 1,
             }),
         )?;
@@ -1049,7 +1111,7 @@ pub(crate) fn annular_ring_op(
     if outer_r <= inner_r + 0.5 || height <= 0.1 {
         return Ok(());
     }
-    let ring_b = format!("{target_body}_{ring_tag}");
+    let ring_b = format!("{target_body}_{}", cn_feature_prefix(ring_tag));
     cmd(
         "solid.cylinder",
         json!({
@@ -1122,7 +1184,7 @@ pub(crate) fn apply_pipe_flange_facing(
     if face_u == "RF" {
         return annular_ring_op(
             target_body,
-            &format!("{tag_prefix}_rf"),
+            &format!("{tag_prefix}_突面"),
             pt_off(-0.5),
             axis,
             bore_r,
@@ -1137,7 +1199,7 @@ pub(crate) fn apply_pipe_flange_facing(
             crate::catalog::rj_facing_dims(rating, dn).unwrap_or((rf_od_mm, 6.35));
         annular_ring_op(
             target_body,
-            &format!("{tag_prefix}_rj"),
+            &format!("{tag_prefix}_环槽面"),
             pt_off(-0.5),
             axis,
             bore_r,
@@ -1152,7 +1214,7 @@ pub(crate) fn apply_pipe_flange_facing(
             let gr_out = (rtj.pitch_dia_mm + rtj.width_a_mm) * 0.5;
             annular_ring_op(
                 target_body,
-                &format!("{tag_prefix}_rj_gr"),
+                &format!("{tag_prefix}_环槽"),
                 pt_off(face_e - g_depth),
                 axis,
                 gr_in,
@@ -1180,7 +1242,7 @@ pub(crate) fn apply_pipe_flange_facing(
     match face_u.as_str() {
         "M" | "MFM" => annular_ring_op(
             target_body,
-            &format!("{tag_prefix}_m"),
+            &format!("{tag_prefix}_凸面"),
             pt_off(-0.5),
             axis,
             bore_r,
@@ -1208,7 +1270,7 @@ pub(crate) fn apply_pipe_flange_facing(
             // 榫面：在基准端面上突出环形凸榫（内径 W，外径 X，总高严格等于 f2）
             annular_ring_op(
                 target_body,
-                &format!("{tag_prefix}_t_ring"),
+                &format!("{tag_prefix}_榫环"),
                 pt_off(-0.5),
                 axis,
                 (w * 0.5).max(bore_r + 0.5),
@@ -1221,7 +1283,7 @@ pub(crate) fn apply_pipe_flange_facing(
             // 槽面：直接在基准端面内径 Z 与外径 Y 之间切深 f3 的环形密封槽
             annular_ring_op(
                 target_body,
-                &format!("{tag_prefix}_g_groove"),
+                &format!("{tag_prefix}_密封槽"),
                 pt_off(-f3),
                 axis,
                 (z * 0.5).max(bore_r + 0.5),
@@ -1257,8 +1319,9 @@ pub(crate) fn add_radial_gusset_ring(
         return Ok(());
     }
     // 首块筋板平面：x_dir 沿径向 u_vec（从贴壁处内嵌 2 mm 到外缘），y_dir 沿轴向 axis（高度 axial_span）
-    let seed_b = format!("{target_body}_{tag_prefix}_g0");
-    let sk = format!("Sk_{target_body}_{tag_prefix}_g0");
+    let tag_cn = cn_feature_prefix(tag_prefix);
+    let seed_b = format!("{target_body}_{tag_cn}_筋板0");
+    let sk = format!("草图_筋板_{target_body}_{tag_cn}");
     let p_ori = [
         origin[0] + u_vec[0] * (inner_r - 2.0),
         origin[1] + u_vec[1] * (inner_r - 2.0),
@@ -1312,7 +1375,7 @@ pub(crate) fn add_radial_gusset_ring(
                 "axis": { "origin": origin, "dir": axis },
                 "count": count,
                 "angle": "360 deg",
-                "body_name_template": format!("{target_body}_{tag_prefix}_g{{i}}"),
+                "body_name_template": format!("{target_body}_{tag_cn}_筋板{{i}}"),
                 "body_name_start": 1,
             }),
         ) {

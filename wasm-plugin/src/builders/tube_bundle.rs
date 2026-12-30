@@ -746,7 +746,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     // 1. 以折流板外径做一张“母板”：先只开上下两种弓形缺口都安全的公共管孔。
     //    管板、折流板都从这张母板复制，昂贵的大批量开孔只做一次。
     extrude_plate(
-        &format!("Sk_Master_{cid}"),
+        &format!("草图_管束母图_{cid}"),
         dxf_disk(baffle_r, &[], ts_hole_dia),
         x0,
         ts_thk,
@@ -765,7 +765,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         .filter(|c| c[0].abs() <= common_limit)
         .collect();
     cut_plate_holes(
-        &format!("Sk_CommonHoles_{cid}"),
+        &format!("草图_公共管孔_{cid}"),
         &common_holes,
         ts_hole_dia,
         x0 - 1.0,
@@ -776,12 +776,12 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     let bx_top = x0 + ts_thk + baffle_span - baffle_t * 0.5;
     let bx_bot = bx_top + baffle_span;
     let mut sub_bodies: Vec<String> = Vec::new();
-    let top_master = format!("{body}_bf_t0");
-    let bot_master = format!("{body}_bf_b0");
+    let top_master = format!("{body}_上缺折流板0");
+    let bot_master = format!("{body}_下缺折流板0");
     check_cancelled()?;
     for (kind, master, bx, cut_top) in [
-        ("t", top_master.as_str(), bx_top, true),
-        ("b", bot_master.as_str(), bx_bot, false),
+        ("上缺", top_master.as_str(), bx_top, true),
+        ("下缺", bot_master.as_str(), bx_bot, false),
     ] {
         cmd(
             "solid.move",
@@ -794,11 +794,11 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         )?;
         if baffle_t + 1e-6 < ts_thk {
             // 切掉母板前侧多余厚度，只留 baffle_t，孔仍贯穿剩余薄板。
-            cmd("sketch.create", json!({ "plane": "YZ", "name": format!("Sk_Thin_{cid}_{kind}") }))?;
+            cmd("sketch.create", json!({ "plane": "YZ", "name": format!("草图_折流板轮廓_{cid}_{kind}") }))?;
             cmd(
                 "sketch.insert_dxf",
                 json!({
-                    "sketch": format!("Sk_Thin_{cid}_{kind}"),
+                    "sketch": format!("草图_折流板轮廓_{cid}_{kind}"),
                     "text": dxf_rect(-(baffle_r + 20.0), baffle_r + 20.0, -(baffle_r + 20.0), baffle_r + 20.0),
                     "units": "mm",
                     "fixed": true,
@@ -807,7 +807,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             cmd(
                 "solid.extrude",
                 json!({
-                    "sketch": format!("Sk_Thin_{cid}_{kind}"),
+                    "sketch": format!("草图_折流板轮廓_{cid}_{kind}"),
                     "distance": ts_thk - baffle_t + 5.0,
                     "start_offset": bx + baffle_t,
                     "direction": "positive",
@@ -818,7 +818,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         }
         if cut_top {
             cut_baffle_cap(
-                &format!("Sk_BaffleCap_{cid}_{kind}"),
+                &format!("草图_折流板封口_{cid}_{kind}"),
                 bx,
                 y_cut,
                 baffle_r + 20.0,
@@ -827,7 +827,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             )?;
         } else {
             cut_baffle_cap(
-                &format!("Sk_BaffleCap_{cid}_{kind}"),
+                &format!("草图_折流板封口_{cid}_{kind}"),
                 bx,
                 -(baffle_r + 20.0),
                 -y_cut,
@@ -850,14 +850,14 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         .filter(|c| c[0].abs() > common_limit && c[0] - hole_r >= -y_cut + 0.5)
         .collect();
     cut_plate_holes(
-        &format!("Sk_BaffleTopHoles_{cid}"),
+        &format!("草图_折流板上孔_{cid}"),
         &top_band,
         ts_hole_dia,
         bx_top - 1.0,
         std::slice::from_ref(&top_master),
     )?;
     cut_plate_holes(
-        &format!("Sk_BaffleBotHoles_{cid}"),
+        &format!("草图_折流板下孔_{cid}"),
         &bot_band,
         ts_hole_dia,
         bx_bot - 1.0,
@@ -874,7 +874,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     let bot_n = render_baffles / 2;
     for k in 1..top_n {
         check_cancelled()?;
-        let copy_name = format!("{body}_bf_t{k}");
+        let copy_name = format!("{body}_上缺折流板{k}");
         cmd(
             "solid.move",
             json!({
@@ -888,7 +888,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     }
     for k in 1..bot_n {
         check_cancelled()?;
-        let copy_name = format!("{body}_bf_b{k}");
+        let copy_name = format!("{body}_下缺折流板{k}");
         cmd(
             "solid.move",
             json!({
@@ -903,13 +903,13 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
 
     // 5. 管板外缘：母板半径只到折流板外径，补一圈圆环到管板外径后复制右管板。
     extrude_ring(
-        &format!("Sk_TSRing_{cid}"),
+        &format!("草图_管板环_{cid}"),
         dxf_ring(ts_r, baffle_r - 1.5),
         x0,
         ts_thk,
         &body,
     )?;
-    let right_ts = format!("{body}_ts_r");
+    let right_ts = format!("{body}_右管板");
     cmd(
         "solid.move",
         json!({
@@ -928,7 +928,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         .filter(|c| c[0].abs() > common_limit)
         .collect();
     cut_plate_holes(
-        &format!("Sk_TSHoles_{cid}"),
+        &format!("草图_管板管孔_{cid}"),
         &ts_missing,
         ts_hole_dia,
         x0 - 1.0,
@@ -947,7 +947,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     })
                     .collect();
                 cut_plate_holes(
-                    &format!("Sk_TSFlangeBolts_{cid}"),
+                    &format!("草图_管板法兰孔_{cid}"),
                     &bolt_centers,
                     bh_dia,
                     x0 - 1.0,
@@ -961,7 +961,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             let slot_half_w = 6.0;
             let slot_half_len = (otl_radius + 8.0).min(di * 0.5 - 10.0);
             if slot_half_len > 20.0 {
-                let sk_pass = format!("Sk_PassGroove_{cid}");
+                let sk_pass = format!("草图_左分程槽_{cid}");
                 let mut g_dxf = String::new();
                 // 2/4 管程均含水平主隔板槽
                 let horiz_rect = format!(
@@ -1011,7 +1011,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
 
                 // 4 管程按 GB/T 151-2026 图 7-12 同步在右管板（返回端）外端面切出水平分程隔板槽
                 if input.tube_passes >= 4 {
-                    let sk_pass_r = format!("Sk_PassGrooveR_{cid}");
+                    let sk_pass_r = format!("草图_右分程槽_{cid}");
                     let dxf_r = format!("0\nSECTION\n2\nENTITIES\n{horiz_rect}0\nENDSEC\n0\nEOF\n");
                     cmd("sketch.create", json!({ "plane": "YZ", "name": sk_pass_r }))?;
                     cmd(
@@ -1044,7 +1044,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 })
                 .collect();
             if tie_la >= 4.0 {
-                let sk_tr_holes = format!("Sk_TieRodHoles_{cid}");
+                let sk_tr_holes = format!("草图_拉杆孔_{cid}");
                 cmd("sketch.create", json!({ "plane": "YZ", "name": sk_tr_holes }))?;
                 cmd(
                     "sketch.insert_dxf",
@@ -1069,7 +1069,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             }
             let ry0 = rod_centers[0][0];
             let rz0 = rod_centers[0][1];
-            let rname0 = format!("{body}_rod_0");
+            let rname0 = format!("{body}_拉杆_0");
             cmd(
                 "solid.cylinder",
                 json!({
@@ -1082,9 +1082,9 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 }),
             )?;
             // 空心定距管（内径 = 拉杆直径 + 2 mm 留 1 mm 径向间隙，外径 = 拉杆直径 + 8 mm，独立实体）
-            let sp_name0 = format!("{body}_sp_0");
+            let sp_name0 = format!("{body}_定距管_0");
             extrude_plate(
-                &format!("Sk_Spacer_{cid}"),
+                &format!("草图_定距管_{cid}"),
                 dxf_hollow_tubes(&[[ry0, rz0]], sp_ro, sp_ri),
                 x0 + ts_thk + 20.0,
                 sp_len,
@@ -1096,7 +1096,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             let lock_x2 = x0 + ts_thk + clear_len - 20.0 + nut_h;
             for (ni, lx) in [lock_x1, lock_x2].iter().enumerate() {
                 join_hex_nut(
-                    &format!("Sk_TieNut_{cid}_{ni}"),
+                    &format!("草图_拉杆螺母_{cid}_{ni}"),
                     [*lx, ry0, rz0],
                     [1.0, 0.0, 0.0],
                     [0.0, 1.0, 0.0],
@@ -1110,8 +1110,8 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             sub_bodies.push(sp_name0.clone());
             if render_rods > 1 {
                 for (src_body, tmpl) in [
-                    (rname0.as_str(), format!("{body}_rod_{{i}}")),
-                    (sp_name0.as_str(), format!("{body}_sp_{{i}}")),
+                    (rname0.as_str(), format!("{body}_拉杆_{{i}}")),
+                    (sp_name0.as_str(), format!("{body}_定距管_{{i}}")),
                 ] {
                     if let Ok(pat) = cmd(
                         "solid.pattern.circular",
@@ -1141,10 +1141,10 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             check_cancelled()?;
             control::progress(0.75, "批量拉伸空心换热管");
             let tube_names: Vec<String> = (0..hole_centers.len())
-                .map(|idx| format!("{body}_t_{idx}"))
+                .map(|idx| format!("{body}_换热管_{idx}"))
                 .collect();
             let created = extrude_tubes(
-                &format!("Sk_Tubes_{cid}"),
+                &format!("草图_换热管_{cid}"),
                 dxf_hollow_tubes(&hole_centers, r_to, r_ti),
                 x0 - tube_proj,
                 tube_len_mm,
@@ -1338,7 +1338,14 @@ fn append_tube_chunk(args: &TubeChunkArgs<'_>) -> Result<Value, PluginError> {
         .unwrap_or_default();
     let plates: Vec<String> = bodies
         .iter()
-        .filter(|n| !n.contains("_rod_") && !n.contains("_sp_") && !n.contains("_t_"))
+        .filter(|n| {
+            !n.contains("_拉杆_")
+                && !n.contains("_定距管_")
+                && !n.contains("_换热管_")
+                && !n.contains("_rod_")
+                && !n.contains("_sp_")
+                && !n.contains("_t_")
+        })
         .cloned()
         .collect();
     if plates.len() < 2 {
@@ -1370,7 +1377,7 @@ fn append_tube_chunk(args: &TubeChunkArgs<'_>) -> Result<Value, PluginError> {
     control::progress(0.3, &format!("分步切孔：第 {start} 起共 {} 根", chunk.len()));
     if !chunk.is_empty() {
         cut_plate_holes(
-            &format!("Sk_AppendHoles_{start}"),
+            &format!("草图_补孔_{start}"),
             chunk,
             ts_hole_dia,
             x0 - 1.0,
@@ -1381,12 +1388,12 @@ fn append_tube_chunk(args: &TubeChunkArgs<'_>) -> Result<Value, PluginError> {
     check_cancelled()?;
     control::progress(0.7, &format!("分步拉伸换热管：第 {start} 起共 {} 根", chunk.len()));
     let names: Vec<String> = (0..chunk.len())
-        .map(|i| format!("{bundle_name}_t_{}", start + i))
+        .map(|i| format!("{bundle_name}_换热管_{}", start + i))
         .collect();
     let r_to = tube_od_mm * 0.5;
     let r_ti = (r_to - tube_wall_mm).max(0.0);
     let created_tubes = extrude_tubes(
-        &format!("Sk_AppendTubes_{start}"),
+        &format!("草图_补管_{start}"),
         dxf_hollow_tubes(chunk, r_to, r_ti),
         x0,
         shell_len,

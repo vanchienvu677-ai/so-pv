@@ -134,7 +134,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         let mut tools: Vec<String> = Vec::new();
 
         // 入口引出管（起点 x_abs 处沿 +Y 切向/径向伸出）
-        let inlet_b = format!("{body}_in");
+        let inlet_b = format!("{body}_进口管");
         cmd(
             "solid.cylinder",
             json!({
@@ -149,7 +149,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         tools.push(inlet_b);
 
         // 出口引出管（终点 x_abs + coil_len 处沿 -Y 伸出）
-        let outlet_b = format!("{body}_out");
+        let outlet_b = format!("{body}_出口管");
         cmd(
             "solid.cylinder",
             json!({
@@ -170,7 +170,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         } else {
             r_coil + tube_od * 0.5 + 6.0
         };
-        let bar_seed = format!("{body}_sup0");
+        let bar_seed = format!("{body}_支架0");
         cmd(
             "solid.box",
             json!({
@@ -190,7 +190,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 "axis": { "origin": [x_abs, 0.0, 0.0], "dir": [1.0, 0.0, 0.0] },
                 "count": 4,
                 "angle": "360 deg",
-                "body_name_template": format!("{body}_sup{{i}}"),
+                "body_name_template": format!("{body}_支架{{i}}"),
                 "body_name_start": 1,
             }),
         ) {

@@ -29,7 +29,7 @@ fn create_tpb_head_lug(
 
     let pad_w = dims.pad_width_mm.max(bottom_half * 2.0 + 24.0);
     let pad_h = dims.pad_height_mm.max(dims.thickness_mm + 40.0);
-    let pad_b = format!("{bname}_pad");
+    let pad_b = format!("{bname}_垫板");
     let x_pad = if sign >= 0.0 {
         x_surf
     } else {
@@ -38,7 +38,7 @@ fn create_tpb_head_lug(
     // 顶部贴壁垫板：YZ 平面矩形，沿封头轴线方向贴住顶点。
     cmd(
         "sketch.create",
-        json!({ "plane": "YZ", "name": format!("Sk_TpbPad_{comp_id}") }),
+        json!({ "plane": "YZ", "name": format!("草图_TPB垫板_{comp_id}") }),
     )?;
     cmd(
         "sketch.line",
@@ -55,7 +55,7 @@ fn create_tpb_head_lug(
     cmd(
         "solid.extrude",
         json!({
-            "sketch": format!("Sk_TpbPad_{comp_id}"),
+            "sketch": format!("草图_TPB垫板_{comp_id}"),
             "distance": dims.pad_thk_mm,
             "start_offset": x_pad,
             "direction": "positive",
@@ -71,7 +71,7 @@ fn create_tpb_head_lug(
     let br = [x_surf, bottom_half];
     cmd(
         "sketch.create",
-        json!({ "plane": "XY", "name": format!("Sk_TpbLug_{comp_id}") }),
+        json!({ "plane": "XY", "name": format!("草图_TPB吊耳_{comp_id}") }),
     )?;
     cmd("sketch.line", json!({ "points": [bl, tl] }))?;
     cmd(
@@ -88,7 +88,7 @@ fn create_tpb_head_lug(
     cmd(
         "solid.extrude",
         json!({
-            "sketch": format!("Sk_TpbLug_{comp_id}"),
+            "sketch": format!("草图_TPB吊耳_{comp_id}"),
             "distance": dims.thickness_mm,
             "start_offset": -dims.thickness_mm / 2.0,
             "direction": "positive",
@@ -168,7 +168,7 @@ fn build_sp_side_lug(
     let lug_dist = (y_lug_outer - y_lug_start).max(dims.thickness_mm);
 
     // 显式平面：x_dir=+X（轴向向上），y_dir=-Z（切向），法向 x_dir × y_dir = +Y（径向向外）
-    let sk_lug = format!("Sk_SpLug_{comp_id}");
+    let sk_lug = format!("草图_SP吊耳_{comp_id}");
     cmd(
         "sketch.create",
         json!({
@@ -217,7 +217,7 @@ fn build_sp_side_lug(
         let slot_half = dims.slot_width_mm * 0.5;
         if slot_half >= 10.0 && dims.slot_height_mm > slot_half + 5.0 {
             let slot_arc_x = x_lug_bot + dims.slot_height_mm - slot_half;
-            let sk_slot = format!("Sk_SpSlot_{comp_id}");
+            let sk_slot = format!("草图_SP槽孔_{comp_id}");
             cmd(
                 "sketch.create",
                 json!({
@@ -310,7 +310,7 @@ fn build_sp_side_lug(
 
         // 4) 弧形贴壁垫板（图号 1：周向弧宽 H_SP × 轴向长 L_SP × 厚 S1）
         extrude_curved_pad(
-            &format!("Sk_SpPad_{comp_id}"),
+            &format!("草图_SP垫板_{comp_id}"),
             r_out - 1.5,
             r_pad_out,
             dims.pad_height_mm * 0.5,
@@ -409,7 +409,7 @@ pub(super) fn build_lifting_lug(
         if !preview {
             let mut tools: Vec<String> = Vec::new();
             // 2) 挡板（AXA 位于管端外侧实心封端；AXB/AXC 距管口内缩 S2 套焊环形挡板）
-            let end_b = format!("{bname}_end");
+            let end_b = format!("{bname}_挡板");
             let end_dist = ax.pad_thk_mm + ax.length_l_mm;
             let end_pt = [
                 x_abs,
@@ -429,7 +429,7 @@ pub(super) fn build_lifting_lug(
             )?;
             tools.push(end_b);
             // 3) 贴合筒体曲率的等厚圆形弧面垫板（ØD1 × S1）
-            let pad_b = format!("{bname}_pad");
+            let pad_b = format!("{bname}_垫板");
             let pad_r = ax.pad_od_mm * 0.5;
             if !ctx.is_head {
                 let pad_raw_h = ax.pad_thk_mm + sag_ax + 12.0;
@@ -462,7 +462,7 @@ pub(super) fn build_lifting_lug(
                     }),
                 )?;
                 // 裁剪出外半径 r_out + pad_thk 的等厚外凸弧面
-                let trim_out = format!("{bname}_ptrim");
+                let trim_out = format!("{bname}_垫板修剪");
                 let r_pad_outer = r_out + ax.pad_thk_mm;
                 cmd(
                     "solid.cylinder",
@@ -585,8 +585,8 @@ pub(super) fn build_lifting_lug(
                 for (ri, &off) in rib_offsets.iter().enumerate() {
                     let chord = (r_pipe_i * r_pipe_i - off * off).max(100.0).sqrt() + 4.0;
                     // 方向 A（沿 u 伸展、沿 v 偏置 off）
-                    let rb_a = format!("{bname}_riba_{ri}");
-                    let sk_a = format!("Sk_AxRibA_{}_{ri}", id);
+                    let rb_a = format!("{bname}_加强筋A_{ri}");
+                    let sk_a = format!("草图_轴式吊耳筋A_{}_{ri}", id);
                     cmd(
                         "sketch.create",
                         json!({
@@ -622,8 +622,8 @@ pub(super) fn build_lifting_lug(
                     )?;
                     rib_tools.push(rb_a);
                     // 方向 B（沿 v 伸展、沿 u 偏置 off）
-                    let rb_b = format!("{bname}_ribb_{ri}");
-                    let sk_b = format!("Sk_AxRibB_{}_{ri}", id);
+                    let rb_b = format!("{bname}_加强筋B_{ri}");
+                    let sk_b = format!("草图_轴式吊耳筋B_{}_{ri}", id);
                     cmd(
                         "sketch.create",
                         json!({
@@ -743,7 +743,7 @@ pub(super) fn build_lifting_lug(
             };
             let y_hole = r_out + dims.hole_center_mm;
             let actual_bottom_w = extrude_axial_lug_profile(
-                &format!("Sk_Lug_{comp_id}"),
+                &format!("草图_吊耳_{comp_id}"),
                 x_abs,
                 y_base,
                 y_hole,
@@ -758,7 +758,7 @@ pub(super) fn build_lifting_lug(
                 let pad_x_len = dims.pad_width_mm.max(actual_bottom_w + 24.0);
                 let pad_arc_w = dims.pad_height_mm.max(dims.thickness_mm * 3.0);
                 extrude_curved_pad(
-                    &format!("Sk_LugPad_{comp_id}"),
+                    &format!("草图_吊耳垫板_{comp_id}"),
                     r_out - 1.5,
                     r_pad_out,
                     pad_arc_w / 2.0,

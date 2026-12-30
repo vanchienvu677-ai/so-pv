@@ -587,7 +587,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         };
 
         // 1) 底板
-        let sk_base = format!("Sk_SaddleBase_{comp_id}");
+        let sk_base = format!("草图_鞍座底板_{comp_id}");
         sketch_polygon(&sk_base, &base_profile(center_h, base_t, base_w))?;
         extrude(&sk_base, width, 0.0, "new", &body)?;
 
@@ -600,7 +600,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         };
         let eff_half = web_effective_half_angle_deg(web_radius, half, web_cut_h);
         let web_pts = web_profile(web_radius, eff_half, bottom_half, bottom_y - 2.0);
-        let sk_web = format!("Sk_SaddleWeb_{comp_id}");
+        let sk_web = format!("草图_鞍座腹板_{comp_id}");
         sketch_polygon(&sk_web, &web_pts)?;
         extrude(&sk_web, web_t, web_x0, "join", &body)?;
 
@@ -656,7 +656,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                 if y_inner.hypot(z_top) < r_trim + 0.5 {
                     needs_rib_trim = true;
                 }
-                let sk_rib = format!("Sk_SaddleRibV_{comp_id}_{i}");
+                let sk_rib = format!("草图_鞍座竖筋_{comp_id}_{i}");
                 cmd("sketch.create", json!({ "plane": "XZ", "name": sk_rib }))?;
                 // XZ 草图局部 y 轴朝世界 -Z，故写入 -z；顶边沿轴向 x 为水平直线。
                 cmd(
@@ -700,8 +700,8 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                     let mut sloped_tools: Vec<String> = Vec::with_capacity(2);
                     for (side_idx, sign) in [(-1.0_f64), 1.0_f64].into_iter().enumerate() {
                         let y_pivot = sign * y_bot_c;
-                        let sk_srib = format!("Sk_SaddleRibS_{comp_id}_{side_idx}");
-                        let rib_body = format!("{body}_srib_{side_idx}");
+                        let sk_srib = format!("草图_鞍座斜筋_{comp_id}_{side_idx}");
+                        let rib_body = format!("{body}_斜筋_{side_idx}");
                         cmd("sketch.create", json!({ "plane": "XZ", "name": sk_srib }))?;
                         cmd(
                             "sketch.line",
@@ -772,7 +772,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             let bx = width / 2.0;
             let slot_len = std_dims.bolt_slot_len_mm.max(2.0 * bolt_r);
             let is_slot = *cur_end == "sliding" && slot_len > 2.0 * bolt_r + 0.5;
-            let sk_bolt = format!("Sk_SaddleBolt_{comp_id}");
+            let sk_bolt = format!("草图_鞍座螺栓孔_{comp_id}");
             cmd("sketch.create", json!({ "plane": "XY", "name": sk_bolt }))?;
             for &by in &bolt_ys {
                 if is_slot {
@@ -805,7 +805,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
 
         // 3) 本体弧板：无垫板时按腹板厚度建（置于筋板内缘修齐之后，避免误切弧板内壁）；有垫板时由垫板兼作弧板。
         if arc_t > 0.5 {
-            let sk_arc = format!("Sk_SaddleArc_{comp_id}");
+            let sk_arc = format!("草图_鞍座弧板_{comp_id}");
             revolve_band(&body, &sk_arc, 0.0, width, r_arc_in, r_arc_out, half)?;
         }
 
@@ -828,7 +828,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             } else {
                 web_x0 - e_margin
             };
-            let sk_wear = format!("Sk_SaddleWear_{comp_id}");
+            let sk_wear = format!("草图_鞍座垫板_{comp_id}");
             revolve_band(
                 &body,
                 &sk_wear,
@@ -892,6 +892,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         params.insert("component_name".into(), json!(comp_name));
         params.insert("abs_x_mm".into(), json!(x_center));
         params.insert("rib_count".into(), json!(rib_count));
+        params.insert("rib_thickness_mm".into(), json!(rib_t));
         params.insert("rib_len_mm".into(), json!(std_dims.rib_len_mm));
         params.insert("rib_width_mm".into(), json!(std_dims.rib_width_mm));
         params.insert(

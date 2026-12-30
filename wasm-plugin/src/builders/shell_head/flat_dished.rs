@@ -277,7 +277,7 @@ pub fn insert_flat_head(raw: &Value) -> Result<Value, PluginError> {
                 "M" | "MFM" => {
                     annular_ring_op(
                         &body,
-                        "fh_m",
+                        "平盖凸面",
                         [base + sign * 0.5, 0.0, 0.0],
                         seal_axis,
                         0.0,
@@ -291,7 +291,7 @@ pub fn insert_flat_head(raw: &Value) -> Result<Value, PluginError> {
                     if d2_r > d4_r + 1.5 {
                         annular_ring_op(
                             &body,
-                            "fh_fm",
+                            "平盖凹面",
                             [base + sign * 0.5, 0.0, 0.0],
                             seal_axis,
                             d4_r + 0.5,
@@ -305,7 +305,7 @@ pub fn insert_flat_head(raw: &Value) -> Result<Value, PluginError> {
                     // 榫面：环形凸榫 (D3+1 ~ D4, 高 5.0 mm)
                     annular_ring_op(
                         &body,
-                        "fh_t",
+                        "平盖榫面",
                         [base + sign * 0.5, 0.0, 0.0],
                         seal_axis,
                         d3_r + 1.0,
@@ -318,7 +318,7 @@ pub fn insert_flat_head(raw: &Value) -> Result<Value, PluginError> {
                     // 槽面：在端面内侧车出环形密封槽 (D3 ~ D2, 深 4.5 mm)
                     annular_ring_op(
                         &body,
-                        "fh_tg",
+                        "平盖榫槽",
                         [base + sign * 4.5, 0.0, 0.0],
                         seal_axis,
                         d3_r,
@@ -330,7 +330,7 @@ pub fn insert_flat_head(raw: &Value) -> Result<Value, PluginError> {
                 _ => {
                     annular_ring_op(
                         &body,
-                        "fh_rf",
+                        "平盖突面",
                         [base - sign * 0.5, 0.0, 0.0],
                         seal_axis,
                         0.0,
@@ -344,7 +344,7 @@ pub fn insert_flat_head(raw: &Value) -> Result<Value, PluginError> {
             if bolt_count > 0 {
                 cut_bolt_circle_pattern(
                     &body,
-                    &format!("FH_{comp_id}"),
+                    &format!("平盖螺栓孔_{comp_id}"),
                     [base, 0.0, 0.0],
                     [sign, 0.0, 0.0],
                     [0.0, 1.0, 0.0],
@@ -547,7 +547,7 @@ pub fn insert_dished_head(raw: &Value) -> Result<Value, PluginError> {
         &format!("HEAD_THA_DN{di:.0}"),
         &format!("{side_cn}碟形封头_DN{di:.0}"),
     )?;
-    let sk = format!("Sk_Dished_{_comp_id}");
+    let sk = format!("草图_碟形封头_{_comp_id}");
 
     // 过渡圆弧与球冠圆弧各用三次贝塞尔近似（与 EHA/EHS 同样的控制点写法），
     // 保证两段都是精确的圆弧近似；回转后表面连续，不会有多段线的同心环面。
