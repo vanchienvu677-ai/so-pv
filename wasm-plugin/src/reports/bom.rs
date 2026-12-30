@@ -1377,7 +1377,11 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                         match stype {
                             "skirt" => {
                                 let shell_od = f("shell_od_mm", di + 24.0);
-                                let len = f("skirt_length_mm", 2000.0);
+                                let len = att
+                                    .params
+                                    .get("skirt_cylinder_length_mm")
+                                    .and_then(Value::as_f64)
+                                    .unwrap_or_else(|| f("skirt_length_mm", 2000.0));
                                 let t_s = f("skirt_thickness_mm", 12.0);
                                 let br_w = f("base_ring_width_mm", 150.0);
                                 let br_t = f("base_ring_thickness_mm", 24.0);
@@ -2360,13 +2364,16 @@ pub fn build_bom(doc: &Document, include_fasteners: bool) -> Value {
                             ),
                         ),
                         "earthing_lug" => ("接地耳".to_string(), "50×50×8 (Ø12孔)".to_string()),
-                        "sight_glass" => (
-                            "带颈视镜".to_string(),
-                            format!(
-                                "DN{:.0}",
-                                att.params.get("dn").and_then(|v| v.as_f64()).unwrap_or(80.0)
-                            ),
-                        ),
+                        "sight_glass" => {
+                            let dn = att.params.get("dn").and_then(|v| v.as_f64()).unwrap_or(80.0);
+                            let rat = att.params.get("rating").and_then(|v| v.as_str()).unwrap_or("");
+                            let spec_txt = if rat.is_empty() {
+                                format!("DN{dn:.0}")
+                            } else {
+                                format!("DN{dn:.0} {rat}")
+                            };
+                            ("带颈视镜".to_string(), spec_txt)
+                        }
                         "level_gauge" => (
                             "液位计".to_string(),
                             format!(

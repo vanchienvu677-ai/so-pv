@@ -810,6 +810,16 @@ pub(super) fn build_lifting_lug(
             }
         }
         params.insert("lug_style".into(), json!(style));
+        if style == "SP" && !ctx.is_head {
+            let x_pad_start = x_abs - dims.pad_width_mm * 0.5;
+            let x_hole = x_pad_start + dims.pad_bottom_margin_mm + dims.hole_center_mm;
+            if x_hole < ctx.parent.slot.end_mm() - 20.0 {
+                params.insert(
+                    "clearance_warning".into(),
+                    json!("SP 吊耳销孔仍位于直筒段，耳板距筒壁较近可能导致卸扣穿装困难，建议移至上封头切线附近或改用 AX/HP"),
+                );
+            }
+        }
         params.insert("is_tailing".into(), json!(is_tailing));
         params.insert("lug_role".into(), json!(role_cn));
         params.insert("load_ton".into(), json!(load_t));

@@ -116,7 +116,17 @@ pub fn insert_head(raw: &Value) -> Result<Value, PluginError> {
     let id = doc.next_id("head");
     control::progress(0.15, &format!("创建封头 {id}：EHA DN{di:.0} × δ{t:.0}"));
 
-    let side_cn = if dir == "-X" { "左" } else { "右" };
+    let is_vertical = doc
+        .assembly()
+        .map(|a| a.orientation.eq_ignore_ascii_case("vertical"))
+        .unwrap_or(false);
+    let side_cn = if is_vertical {
+        if dir == "-X" { "下" } else { "上" }
+    } else if dir == "-X" {
+        "左"
+    } else {
+        "右"
+    };
     let (comp_id, comp_name, body) = create_component_named(
         &format!("HEAD_EHA_DN{di:.0}"),
         &format!("{side_cn}椭圆封头_DN{di:.0}"),
@@ -329,7 +339,17 @@ pub fn insert_spherical_head(raw: &Value) -> Result<Value, PluginError> {
 
     let id = doc.next_id("head");
     control::progress(0.15, &format!("创建球形封头 {id}：EHS DN{di:.0} × δ{t:.0}"));
-    let side_cn = if dir == "-X" { "左" } else { "右" };
+    let is_vertical = doc
+        .assembly()
+        .map(|a| a.orientation.eq_ignore_ascii_case("vertical"))
+        .unwrap_or(false);
+    let side_cn = if is_vertical {
+        if dir == "-X" { "下" } else { "上" }
+    } else if dir == "-X" {
+        "左"
+    } else {
+        "右"
+    };
     let (_comp_id, comp_name, body) = create_component_named(
         &format!("HEAD_EHS_DN{di:.0}"),
         &format!("{side_cn}半球形封头_DN{di:.0}"),

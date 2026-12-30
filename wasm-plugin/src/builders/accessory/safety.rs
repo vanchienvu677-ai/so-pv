@@ -20,7 +20,241 @@ struct MountNozzleStub {
     pair_base: [f64; 3],
     pair_thk: f64,
     stub_offset: f64,
+    valve_axis: [f64; 3],
+    valve_u: [f64; 3],
+    valve_v: [f64; 3],
+    is_elbow: bool,
+    elbow_reach: f64,
+    elbow_bend_r: f64,
     tools: Vec<String>,
+}
+
+fn norm3(v: [f64; 3]) -> [f64; 3] {
+    let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    if n > 1e-12 {
+        [v[0] / n, v[1] / n, v[2] / n]
+    } else {
+        [1.0, 0.0, 0.0]
+    }
+}
+
+fn rot_axis_angle(bx: [f64; 3], by: [f64; 3]) -> Option<([f64; 3], f64)> {
+    let x = norm3(bx);
+    let dot_xy = x[0] * by[0] + x[1] * by[1] + x[2] * by[2];
+    let y = norm3([
+        by[0] - dot_xy * x[0],
+        by[1] - dot_xy * x[1],
+        by[2] - dot_xy * x[2],
+    ]);
+    let z = [
+        x[1] * y[2] - x[2] * y[1],
+        x[2] * y[0] - x[0] * y[2],
+        x[0] * y[1] - x[1] * y[0],
+    ];
+    let cos_t = ((x[0] + y[1] + z[2] - 1.0) * 0.5).clamp(-1.0, 1.0);
+    let theta = cos_t.acos();
+    if theta < 1e-7 {
+        return None;
+    }
+    if PI - theta < 1e-4 {
+        let cols = [
+            [x[0] + 1.0, x[1], x[2]],
+            [y[0], y[1] + 1.0, y[2]],
+            [z[0], z[1], z[2] + 1.0],
+        ];
+        let best = cols
+            .into_iter()
+            .max_by(|a, b| {
+                let na = a[0] * a[0] + a[1] * a[1] + a[2] * a[2];
+                let nb = b[0] * b[0] + b[1] * b[1] + b[2] * b[2];
+                na.partial_cmp(&nb).unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .unwrap_or([0.0, 0.0, 1.0]);
+        return Some((norm3(best), 180.0));
+    }
+    let axis = norm3([y[2] - z[1], z[0] - x[2], x[1] - y[0]]);
+    Some((axis, theta.to_degrees()))
+}
+
+/// 立式容器筒壁侧壁安装安全阀/呼吸阀/阻火器时，用水平短接管 + 90° 解析圆环弯头将其转为严格竖直向上（+X，旋 -90° 后为 +Z）。
+#[allow(clippy::too_many_arguments)]
+fn build_vertical_elbow_stub(
+    bname: &str,
+    mount_base: [f64; 3],
+    d: [f64; 3],
+    pipe_r: f64,
+    flg_std: &catalog::FlangeDims,
+    gsk_r_out: f64,
+    gsk_r_in: f64,
+) -> Result<MountNozzleStub, PluginError> {
+    let flg_r = flg_std.od_mm * 0.5;
+    let flg_t = flg_std.thickness_mm.max(14.0);
+    let gsk_t = 4.5;
+    let reach = (flg_r + 65.0).max(105.0);
+    let bend_r = (pipe_r * 3.0).clamp(45.0, 140.0);
+    let valve_axis = [1.0, 0.0, 0.0];
+    let valve_u = d; // 排放口背离塔体朝径向外侧
+    let valve_v = [
+        valve_axis[1] * valve_u[2] - valve_axis[2] * valve_u[1],
+        valve_axis[2] * valve_u[0] - valve_axis[0] * valve_u[2],
+        valve_axis[0] * valve_u[1] - valve_axis[1] * valve_u[0],
+    ];
+
+    // 1) 水平容器侧厚壁加强管座（外径 pipe_r + 3.0，消除与同径 90° 弯头入口 360° 零角相切退化）
+    let stub_pipe = format!("{bname}_接管短节");
+    cmd(
+        "solid.cylinder",
+        json!({
+            "radius": pipe_r + 3.0,
+            "height": reach + 8.0,
+            "base": [
+                mount_base[0] - d[0] * 6.0,
+                mount_base[1] - d[1] * 6.0,
+                mount_base[2] - d[2] * 6.0,
+            ],
+            "axis": d,
+            "operation": "new",
+            "body_name": stub_pipe,
+        }),
+    )?;
+
+    // 2) 90° 解析圆环回转弯头：本地 (bend_r,0,0) 切向 +Y → (0,bend_r,0) 切向 -X；
+    //    平移至起点原点后旋转 (-X -> +X, +Y -> d)，使入口接水平短管末端，出口严格朝 +X 向上。
+    let sk_bend = format!("草图_转竖弯头_{bname}");
+    let elbow_b = format!("{bname}_转竖弯头");
+    cmd("sketch.create", json!({ "plane": "XZ", "name": sk_bend }))?;
+    cmd(
+        "sketch.arc.center_point",
+        json!({
+            "center": [bend_r, 0.0],
+            "start": [bend_r - pipe_r, 0.0],
+            "end": [bend_r + pipe_r, 0.0],
+            "clockwise": true,
+        }),
+    )?;
+    cmd(
+        "sketch.arc.center_point",
+        json!({
+            "center": [bend_r, 0.0],
+            "start": [bend_r + pipe_r, 0.0],
+            "end": [bend_r - pipe_r, 0.0],
+            "clockwise": true,
+        }),
+    )?;
+    cmd(
+        "solid.revolve",
+        json!({
+            "sketch": sk_bend,
+            "axis": { "type": "world", "axis": "Z" },
+            "angle": 90.0,
+            "profiles": "all",
+            "operation": "new",
+            "body_name": elbow_b,
+        }),
+    )?;
+    cmd(
+        "solid.move",
+        json!({
+            "bodies": [elbow_b],
+            "translate": [-bend_r, 0.0, 0.0],
+        }),
+    )?;
+    if let Some((ra, ang)) = rot_axis_angle([-1.0, 0.0, 0.0], d) {
+        cmd(
+            "solid.move",
+            json!({
+                "bodies": [elbow_b],
+                "origin": [0.0, 0.0, 0.0],
+                "axis": ra,
+                "angle": ang,
+            }),
+        )?;
+    }
+    let elbow_in = [
+        mount_base[0] + d[0] * reach,
+        mount_base[1] + d[1] * reach,
+        mount_base[2] + d[2] * reach,
+    ];
+    cmd(
+        "solid.move",
+        json!({
+            "bodies": [elbow_b],
+            "translate": elbow_in,
+        }),
+    )?;
+
+    // 3) 弯头顶面配对法兰 + 密封垫片（朝 +X 向上）
+    let elbow_out = [
+        elbow_in[0] + valve_axis[0] * bend_r + d[0] * bend_r,
+        elbow_in[1] + valve_axis[1] * bend_r + d[1] * bend_r,
+        elbow_in[2] + valve_axis[2] * bend_r + d[2] * bend_r,
+    ];
+    let stub_flg = format!("{bname}_配对法兰");
+    cmd(
+        "solid.cylinder",
+        json!({
+            "radius": flg_r,
+            "height": flg_t + 2.0,
+            "base": [
+                elbow_out[0] - valve_axis[0] * 2.0,
+                elbow_out[1] - valve_axis[1] * 2.0,
+                elbow_out[2] - valve_axis[2] * 2.0,
+            ],
+            "axis": valve_axis,
+            "operation": "new",
+            "body_name": stub_flg,
+        }),
+    )?;
+    let stub_gsk = format!("{bname}_密封垫片");
+    cmd(
+        "solid.cylinder",
+        json!({
+            "radius": gsk_r_out,
+            "height": gsk_t + 1.2,
+            "base": [
+                elbow_out[0] + valve_axis[0] * (flg_t - 0.6),
+                elbow_out[1] + valve_axis[1] * (flg_t - 0.6),
+                elbow_out[2] + valve_axis[2] * (flg_t - 0.6),
+            ],
+            "axis": valve_axis,
+            "operation": "new",
+            "body_name": stub_gsk,
+        }),
+    )?;
+    cmd(
+        "solid.cylinder",
+        json!({
+            "radius": gsk_r_in.max(4.0),
+            "height": gsk_t + 4.0,
+            "base": [
+                elbow_out[0] + valve_axis[0] * (flg_t - 2.0),
+                elbow_out[1] + valve_axis[1] * (flg_t - 2.0),
+                elbow_out[2] + valve_axis[2] * (flg_t - 2.0),
+            ],
+            "axis": valve_axis,
+            "operation": "cut",
+            "targets": [stub_gsk],
+        }),
+    )?;
+    let valve_base = [
+        elbow_out[0] + valve_axis[0] * (flg_t + gsk_t),
+        elbow_out[1] + valve_axis[1] * (flg_t + gsk_t),
+        elbow_out[2] + valve_axis[2] * (flg_t + gsk_t),
+    ];
+    let pair_thk = flg_t * 2.0 + gsk_t;
+    Ok(MountNozzleStub {
+        valve_base,
+        pair_base: elbow_out,
+        pair_thk,
+        stub_offset: flg_t + gsk_t,
+        valve_axis,
+        valve_u,
+        valve_v,
+        is_elbow: true,
+        elbow_reach: reach,
+        elbow_bend_r: bend_r,
+        tools: vec![stub_gsk, stub_flg, elbow_b, stub_pipe],
+    })
 }
 
 /// 为直接挂在容器壳体上的安全附件构建容器侧短接管与配对标准法兰（含金属缠绕垫片桥接），
@@ -30,6 +264,8 @@ fn build_mount_nozzle_stub(
     bname: &str,
     mount_base: [f64; 3],
     d: [f64; 3],
+    u: [f64; 3],
+    v: [f64; 3],
     pipe_r: f64,
     flg_std: &catalog::FlangeDims,
     gsk_r_out: f64,
@@ -102,6 +338,12 @@ fn build_mount_nozzle_stub(
         pair_base,
         pair_thk,
         stub_offset: stub_h + gsk_t,
+        valve_axis: d,
+        valve_u: u,
+        valve_v: v,
+        is_elbow: false,
+        elbow_reach: 0.0,
+        elbow_bend_r: 0.0,
         // 按自上而下依次物理接触顺序排列（stub_gsk 接 valve_base → stub_flg → stub_pipe），保证 Combine 全程单连通无警告
         tools: vec![stub_gsk, stub_flg, stub_pipe],
     })
@@ -155,10 +397,16 @@ pub(super) fn build_safety_valve(
             pair_base: mount_base,
             pair_thk: flg_in_std.thickness_mm,
             stub_offset: 0.0,
+            valve_axis: d,
+            valve_u: u,
+            valve_v: v,
+            is_elbow: false,
+            elbow_reach: 0.0,
+            elbow_bend_r: 0.0,
             tools: Vec::new(),
         }
-    } else {
-        build_mount_nozzle_stub(
+    } else if ctx.is_vertical && !ctx.is_head {
+        build_vertical_elbow_stub(
             &bname,
             mount_base,
             d,
@@ -167,12 +415,28 @@ pub(super) fn build_safety_valve(
             gsk_in_out,
             gsk_in_in,
         )?
+    } else {
+        build_mount_nozzle_stub(
+            &bname,
+            mount_base,
+            d,
+            u,
+            v,
+            in_r,
+            &flg_in_std,
+            gsk_in_out,
+            gsk_in_in,
+        )?
     };
-    let (valve_base, pair_base, pair_thk, stub_offset, stub_tools) = (
+    let radial_d = d;
+    let (valve_base, pair_base, pair_thk, stub_offset, d, u, v, stub_tools) = (
         stub.valve_base,
         stub.pair_base,
         stub.pair_thk,
         stub.stub_offset,
+        stub.valve_axis,
+        stub.valve_u,
+        stub.valve_v,
         stub.tools,
     );
     let pt = |dist: f64| {
@@ -502,22 +766,55 @@ pub(super) fn build_safety_valve(
                 "keep_tools": false,
             }),
         )?;
-        // 入口通道（自短接管底端贯通至阀腔）与侧出口通道
-        cmd(
-            "solid.cylinder",
-            json!({
-                "radius": in_bore_r,
-                "height": stub_offset + sv.inlet_to_center_mm + 16.0,
-                "base": [
-                    mount_base[0] - d[0] * 8.0,
-                    mount_base[1] - d[1] * 8.0,
-                    mount_base[2] - d[2] * 8.0,
-                ],
-                "axis": d,
-                "operation": "cut",
-                "targets": [bname],
-            }),
-        )?;
+        // 入口通道（弯头模式分两段切除水平短管与竖直出口；直装模式单段贯通）
+        if stub.is_elbow {
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": in_bore_r,
+                    "height": stub.elbow_reach + 10.0,
+                    "base": [
+                        mount_base[0] - radial_d[0] * 8.0,
+                        mount_base[1] - radial_d[1] * 8.0,
+                        mount_base[2] - radial_d[2] * 8.0,
+                    ],
+                    "axis": radial_d,
+                    "operation": "cut",
+                    "targets": [bname],
+                }),
+            )?;
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": in_bore_r,
+                    "height": stub_offset + sv.inlet_to_center_mm + stub.elbow_bend_r + 16.0,
+                    "base": [
+                        pair_base[0] - d[0] * 2.0,
+                        pair_base[1] - d[1] * 2.0,
+                        pair_base[2] - d[2] * 2.0,
+                    ],
+                    "axis": d,
+                    "operation": "cut",
+                    "targets": [bname],
+                }),
+            )?;
+        } else {
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": in_bore_r,
+                    "height": stub_offset + sv.inlet_to_center_mm + 16.0,
+                    "base": [
+                        mount_base[0] - d[0] * 8.0,
+                        mount_base[1] - d[1] * 8.0,
+                        mount_base[2] - d[2] * 8.0,
+                    ],
+                    "axis": d,
+                    "operation": "cut",
+                    "targets": [bname],
+                }),
+            )?;
+        }
         cmd(
             "solid.cylinder",
             json!({
@@ -661,16 +958,28 @@ pub(super) fn build_breather_or_arrestor(
             pair_base: mount_base,
             pair_thk: flg_t,
             stub_offset: 0.0,
+            valve_axis: d,
+            valve_u: u,
+            valve_v: v,
+            is_elbow: false,
+            elbow_reach: 0.0,
+            elbow_bend_r: 0.0,
             tools: Vec::new(),
         }
+    } else if ctx.is_vertical && !ctx.is_head {
+        build_vertical_elbow_stub(&bname, mount_base, d, pipe_r, &flg_std, g_out, g_in)?
     } else {
-        build_mount_nozzle_stub(&bname, mount_base, d, pipe_r, &flg_std, g_out, g_in)?
+        build_mount_nozzle_stub(&bname, mount_base, d, u, v, pipe_r, &flg_std, g_out, g_in)?
     };
-    let (valve_base, pair_base, pair_thk, stub_offset, stub_tools) = (
+    let radial_d = d;
+    let (valve_base, pair_base, pair_thk, stub_offset, d, u, v, stub_tools) = (
         stub.valve_base,
         stub.pair_base,
         stub.pair_thk,
         stub.stub_offset,
+        stub.valve_axis,
+        stub.valve_u,
+        stub.valve_v,
         stub.tools,
     );
     let pt = |dist: f64| {
@@ -902,27 +1211,65 @@ pub(super) fn build_breather_or_arrestor(
                 "keep_tools": false,
             }),
         )?;
-        // 贯通气体流道（自容器短接管底端贯通；呼吸阀保留顶部罩壳不穿顶，阻火器全通）
-        let bore_cut_h = if is_br {
-            stub_offset + rec.total_height_mm * 0.62
+        // 贯通气体流道（呼吸阀保留顶部罩壳不穿顶，阻火器全通；立式弯头模式分两段切除）
+        if stub.is_elbow {
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": bore_r,
+                    "height": stub.elbow_reach + 10.0,
+                    "base": [
+                        mount_base[0] - radial_d[0] * 8.0,
+                        mount_base[1] - radial_d[1] * 8.0,
+                        mount_base[2] - radial_d[2] * 8.0,
+                    ],
+                    "axis": radial_d,
+                    "operation": "cut",
+                    "targets": [bname],
+                }),
+            )?;
+            let vert_cut_h = if is_br {
+                stub_offset + rec.total_height_mm * 0.62
+            } else {
+                stub_offset + rec.total_height_mm + 16.0
+            };
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": bore_r,
+                    "height": vert_cut_h,
+                    "base": [
+                        pair_base[0] - d[0] * 2.0,
+                        pair_base[1] - d[1] * 2.0,
+                        pair_base[2] - d[2] * 2.0,
+                    ],
+                    "axis": d,
+                    "operation": "cut",
+                    "targets": [bname],
+                }),
+            )?;
         } else {
-            stub_offset + rec.total_height_mm + 16.0
-        };
-        cmd(
-            "solid.cylinder",
-            json!({
-                "radius": bore_r,
-                "height": bore_cut_h,
-                "base": [
-                    mount_base[0] - d[0] * 8.0,
-                    mount_base[1] - d[1] * 8.0,
-                    mount_base[2] - d[2] * 8.0,
-                ],
-                "axis": d,
-                "operation": "cut",
-                "targets": [bname],
-            }),
-        )?;
+            let bore_cut_h = if is_br {
+                stub_offset + rec.total_height_mm * 0.62
+            } else {
+                stub_offset + rec.total_height_mm + 16.0
+            };
+            cmd(
+                "solid.cylinder",
+                json!({
+                    "radius": bore_r,
+                    "height": bore_cut_h,
+                    "base": [
+                        mount_base[0] - d[0] * 8.0,
+                        mount_base[1] - d[1] * 8.0,
+                        mount_base[2] - d[2] * 8.0,
+                    ],
+                    "axis": d,
+                    "operation": "cut",
+                    "targets": [bname],
+                }),
+            )?;
+        }
         let n_b = flg_std.bolt_count.max(4) as usize;
         let hr_b = flg_std.bolt_hole_mm * 0.5;
         let bc_r = flg_std.bolt_circle_mm * 0.5;

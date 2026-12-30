@@ -295,7 +295,10 @@ pub(crate) fn patch_accessory(values: &Value, doc: Option<&Document>) -> Map<Str
         );
     }
     out.insert("dn".into(), Value::Object(dn_patch));
-    out.insert("lug_style".into(), json!({ "visible": atype == "lifting_lug" }));
+    out.insert("lug_style".into(), json!({
+        "visible": atype == "lifting_lug",
+        "hint": "HG/T 21574-2018：立式侧壁 SP 吊耳建议装于上封头切线附近以留足卸扣穿装净空，筒节中部请改用 AX/HP"
+    }));
     out.insert("load_ton".into(), json!({ "visible": atype == "lifting_lug" }));
     out.insert(
         "center_distance_mm".into(),
@@ -303,7 +306,7 @@ pub(crate) fn patch_accessory(values: &Value, doc: Option<&Document>) -> Map<Str
     );
     out.insert(
         "pn_bar".into(),
-        json!({ "visible": matches!(atype, "safety_valve" | "rupture_disc" | "spectacle_blind") }),
+        json!({ "visible": matches!(atype, "sight_glass" | "safety_valve" | "rupture_disc" | "spectacle_blind") }),
     );
     out.insert(
         "elbow_radius_kind".into(),

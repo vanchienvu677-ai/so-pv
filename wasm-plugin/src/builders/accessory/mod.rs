@@ -50,6 +50,10 @@ pub(super) struct AccessoryInput {
     #[serde(default)]
     pub pn_bar: Option<u32>,
     #[serde(default)]
+    pub pressure_rating: Option<String>,
+    #[serde(default)]
+    pub cut_opening: Option<bool>,
+    #[serde(default)]
     pub elbow_radius_kind: Option<String>,
     #[serde(default)]
     pub pipe_series: Option<String>,
@@ -82,6 +86,7 @@ pub(super) struct AccessoryCtx<'a> {
     pub parent: &'a ResolvedParent,
     pub is_head: bool,
     pub is_vertical: bool,
+    pub design_pressure_mpa: Option<f64>,
     pub x_abs: f64,
     pub r_out: f64,
     pub d: [f64; 3],
@@ -185,8 +190,53 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
             (0.0, x_surf, r_out, [sign, 0.0, 0.0], [x_surf, 0.0, 0.0])
         }
     } else {
-        let pos = input.axial_pos_mm.unwrap_or(parent.slot.length_mm * 0.5);
-        let x = resolve_axial_x(&parent.slot, &axial_ref, pos, "父筒节")?;
+        // SP 侧壁吊耳默认靠近上封头切线，使吊耳孔探出进入封头收口区留足卸扣穿装净空
+        let default_pos = if atype == "lifting_lug" && lug_style_early == "SP" {
+            (parent.slot.length_mm - 120.0).max(0.0)
+        } else {
+            parent.slot.length_mm * 0.5
+        };
+        let pos = input.axial_pos_mm.unwrap_or(default_pos);
+        // 钢直梯若父筒节挂有 -X 方向裙座，允许起步位置下探至裙座底部
+        let skirt_below_mm = if atype == "ladder" && axial_ref == "left_tl" {
+            doc.assembly()
+                .map(|a| {
+                    a.attachments
+                        .iter()
+                        .filter(|att| {
+                            att.kind == "vertical_support"
+                                && att.parent_id.as_deref() == Some(input.parent_id.as_str())
+                                && att
+                                    .params
+                                    .get("support_type")
+                                    .and_then(Value::as_str)
+                                    .map(|s| s.eq_ignore_ascii_case("skirt"))
+                                    .unwrap_or(false)
+                                && att
+                                    .params
+                                    .get("direction")
+                                    .and_then(Value::as_str)
+                                    .map(|s| s.eq_ignore_ascii_case("-X"))
+                                    .unwrap_or(true)
+                        })
+                        .filter_map(|att| att.params.get("skirt_length_mm").and_then(Value::as_f64))
+                        .fold(0.0_f64, f64::max)
+                })
+                .unwrap_or(0.0)
+        } else {
+            0.0
+        };
+        let x = if atype == "ladder" && skirt_below_mm > 0.0 && pos < 0.0 {
+            if pos < -skirt_below_mm {
+                return Err(invalid(
+                    "axial_pos_mm",
+                    format!("钢直梯起步位置不得低于裙座底部 -{skirt_below_mm:.0} mm"),
+                ));
+            }
+            parent.slot.start_mm + pos
+        } else {
+            resolve_axial_x(&parent.slot, &axial_ref, pos, "父筒节")?
+        };
         let r = di / 2.0 + t_shell;
         let dir = radial_dir(input.angle_deg);
         (pos, x, r, dir, [x, dir[1] * r, dir[2] * r])
@@ -233,6 +283,11 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         .assembly()
         .map(|a| a.orientation.eq_ignore_ascii_case("vertical"))
         .unwrap_or(false);
+    let design_pressure_mpa = doc
+        .tech_spec
+        .chambers
+        .first()
+        .and_then(|ch| ch.design_pressure_mpa);
     let ctx = AccessoryCtx {
         input: &input,
         atype: &atype,
@@ -240,6 +295,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         parent: &parent,
         is_head,
         is_vertical,
+        design_pressure_mpa,
         x_abs,
         r_out,
         d,
@@ -272,10 +328,29 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     };
 
     if !preview {
+        // 保护独立玻璃体（视镜玻璃/液位计玻璃），避免被统一金属材质赋值覆盖为钢材
+        let protected_glass: Vec<String> = params
+            .get("glass_body")
+            .and_then(|v| {
+                v.as_str()
+                    .map(|s| vec![s.to_string()])
+                    .or_else(|| {
+                        v.as_array().map(|arr| {
+                            arr.iter()
+                                .filter_map(Value::as_str)
+                                .map(str::to_string)
+                                .collect()
+                        })
+                    })
+            })
+            .unwrap_or_default();
         let mut all_bodies = vec![body.clone()];
         if let Some(arr) = params.get("sub_bodies").and_then(Value::as_array) {
             for s in arr.iter().filter_map(Value::as_str) {
-                if !s.is_empty() && !all_bodies.iter().any(|b| b == s) {
+                if !s.is_empty()
+                    && !protected_glass.iter().any(|g| g == s)
+                    && !all_bodies.iter().any(|b| b == s)
+                {
                     all_bodies.push(s.to_string());
                 }
             }
@@ -286,6 +361,14 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         )?;
     }
 
+    let cut_sg_opening = atype == "sight_glass"
+        && input.cut_opening.unwrap_or(true)
+        && !preview
+        && parent.body.is_some();
+    if cut_sg_opening {
+        params.insert("opening".into(), json!("cut"));
+    }
+
     params.insert("body".into(), json!(body));
     params.insert("component_name".into(), json!(comp_name));
 
@@ -294,11 +377,50 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         kind: atype.clone(),
         parent_id: Some(input.parent_id.clone()),
         component: Some(comp_name.clone()),
-        params,
+        params: params.clone(),
         extra: Map::new(),
     });
 
-    let (revision, _) = store::commit_or_preview(&mut doc)?;
+    let (mut revision, _) = store::commit_or_preview(&mut doc)?;
+
+    // 视镜正式提交后切回父壳体组件执行真实观察孔布尔开孔
+    if cut_sg_opening {
+        if let Some(ref pbody) = parent.body {
+            let cut_r = params
+                .get("view_radius_mm")
+                .and_then(Value::as_f64)
+                .unwrap_or_else(|| input.dn.unwrap_or(80.0) * 0.42);
+            let inward = (parent.thickness_mm + 80.0).min(parent.di_mm * 0.45).max(40.0);
+            let outward = 60.0;
+            let cut_feature = crate::reconcile::cut_parent_opening(
+                &parent.component,
+                Some(&comp_name),
+                json!({
+                    "radius": cut_r,
+                    "height": inward + outward,
+                    "base": [
+                        mount_base[0] - d[0] * inward,
+                        mount_base[1] - d[1] * inward,
+                        mount_base[2] - d[2] * inward,
+                    ],
+                    "axis": d,
+                    "operation": "cut",
+                    "targets": [pbody],
+                }),
+            )?;
+            if let Some(feature) = cut_feature {
+                if let Some(att) = doc
+                    .assembly_mut()
+                    .attachments
+                    .iter_mut()
+                    .find(|att| att.id == id)
+                {
+                    att.params.insert("opening_feature".into(), json!(feature));
+                    revision = store::save(&mut doc)?;
+                }
+            }
+        }
+    }
     Ok(json!({
         "ok": true,
         "preview": preview,

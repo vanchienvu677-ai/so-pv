@@ -37,44 +37,93 @@ pub(super) fn build_nameplate(
     }
     control::progress(0.2, &format!("创建铭牌及支架 {id}"));
     let (comp_id, cname, bname) = create_component("NAMEPLATE")?;
-    // TSG 21-2016 / NB/T 47015-2023：空心 U 形折弯槽钢式铭牌支架（4 mm 钢板托板 + 双支腿），而非实心铁墩
+    // TSG 21-2016 / NB/T 47015-2023：空心 U 形折弯槽钢式铭牌支架（4 mm 钢板托板 + 双支腿）。
+    // 卧式：140 沿轴向 X、100 沿切向 tang，双支腿在左右 X = x_abs ± 50；
+    // 立式（旋 -90° 后 X → +Z 向上）：横宽 140 沿切向 tang、竖高 100 沿 X，双支腿在左右切向 s = ±50，上下开口排水。
+    let plate_t = 4.0;
+    let tang = [0.0, d[2], -d[1]];
+    let (panel_half_t, panel_x_start, panel_x_len, leg_half_t) = if ctx.is_vertical {
+        (70.0, x_abs - 50.0, 100.0, 40.0)
+    } else {
+        (50.0, x_abs - 70.0, 140.0, 40.0)
+    };
     let r_np_in = if ctx.is_head {
         r_out - 2.0
     } else {
-        arc_chord_r(r_out, 40.0) - 2.5
+        arc_chord_r(r_out, if ctx.is_vertical { 50.0 } else { 40.0 }) - 2.5
     };
-    let plate_t = 4.0;
     // 1) 铭牌托板 + 铭牌面板主体（140×100×8，前 4 mm 为不锈钢铭牌、后 4 mm 为支架托板）
     extrude_radial_plate(
         &format!("草图_铭牌面板_{comp_id}"),
         r_out + standoff - plate_t,
         r_out + standoff + 4.0,
-        50.0,
+        panel_half_t,
         input.angle_deg,
-        x_abs - 70.0,
-        140.0,
+        panel_x_start,
+        panel_x_len,
         "new",
         &bname,
     )?;
     if !preview {
-        // 2) U 形双侧折弯空心支腿（宽 80 mm × 厚 4 mm，左右跨距 100 mm，中间镂空）
-        for (idx, x_leg) in [x_abs - 50.0, x_abs + 50.0 - plate_t].iter().enumerate() {
-            extrude_radial_plate(
-                &format!("草图_铭牌支脚_{comp_id}_{idx}"),
-                r_np_in,
-                r_out + standoff - plate_t + 1.0,
-                40.0,
-                input.angle_deg,
-                *x_leg,
-                plate_t,
-                "join",
-                &bname,
-            )?;
+        // 2) U 形双侧折弯空心支腿（宽 80 mm × 厚 4 mm，左右跨距 100 mm，中间镂空排水）
+        let neg_tang = [-tang[0], -tang[1], -tang[2]];
+        if ctx.is_vertical {
+            let leg_dist = (r_out + standoff - plate_t + 1.0) - r_np_in;
+            for (idx, s_leg) in [-50.0_f64, 50.0 - plate_t].iter().enumerate() {
+                let sk_leg = format!("草图_铭牌支脚_{comp_id}_{idx}");
+                // 右手系验证：(-tang) × [1,0,0] = +d（严格朝塔外挤出）
+                cmd(
+                    "sketch.create",
+                    json!({
+                        "plane": {
+                            "origin": [x_abs, d[1] * r_np_in, d[2] * r_np_in],
+                            "x_dir": neg_tang,
+                            "y_dir": [1.0, 0.0, 0.0],
+                        },
+                        "name": sk_leg,
+                    }),
+                )?;
+                cmd(
+                    "sketch.line",
+                    json!({
+                        "points": [
+                            [*s_leg, -leg_half_t],
+                            [*s_leg + plate_t, -leg_half_t],
+                            [*s_leg + plate_t, leg_half_t],
+                            [*s_leg, leg_half_t],
+                        ],
+                        "closed": true,
+                    }),
+                )?;
+                cmd(
+                    "solid.extrude",
+                    json!({
+                        "sketch": sk_leg,
+                        "distance": leg_dist.max(4.0),
+                        "direction": "positive",
+                        "operation": "join",
+                        "targets": [bname],
+                    }),
+                )?;
+            }
+        } else {
+            for (idx, x_leg) in [x_abs - 50.0, x_abs + 50.0 - plate_t].iter().enumerate() {
+                extrude_radial_plate(
+                    &format!("草图_铭牌支脚_{comp_id}_{idx}"),
+                    r_np_in,
+                    r_out + standoff - plate_t + 1.0,
+                    leg_half_t,
+                    input.angle_deg,
+                    *x_leg,
+                    plate_t,
+                    "join",
+                    &bname,
+                )?;
+            }
         }
         // 3) 凸起边框 + 四角铆钉（TSG 21-2016 / NB/T 47015-2023，单张 DXF 一次挤出，3 次调用）
-        let tang = [0.0, d[2], -d[1]];
         let mut np_dxf = String::new();
-        // 4 条边框条（宽 5 mm）
+        // 4 条边框条（宽 5 mm），草图坐标系始终为横向 140 × 竖向 100
         for &(x0, y0, x1, y1) in &[
             (-68.0_f64, -48.0_f64, 68.0_f64, -43.0_f64),
             (-68.0, 43.0, 68.0, 48.0),
@@ -101,13 +150,19 @@ pub(super) fn build_nameplate(
         }
         let sk_np = format!("草图_铭牌细部_{comp_id}");
         let dxf = format!("0\nSECTION\n2\nENTITIES\n{np_dxf}0\nENDSEC\n0\nEOF\n");
+        // 右手系验证：立式 (-tang) × [1,0,0] = +d；卧式 [1,0,0] × tang = +d（均严格朝塔外挤出）
+        let (np_x_dir, np_y_dir) = if ctx.is_vertical {
+            (neg_tang, [1.0, 0.0, 0.0])
+        } else {
+            ([1.0, 0.0, 0.0], tang)
+        };
         cmd(
             "sketch.create",
             json!({
                 "plane": {
                     "origin": [x_abs, d[1] * (r_out + standoff + 3.5), d[2] * (r_out + standoff + 3.5)],
-                    "x_dir": [1.0, 0.0, 0.0],
-                    "y_dir": tang,
+                    "x_dir": np_x_dir,
+                    "y_dir": np_y_dir,
                 },
                 "name": sk_np,
             }),
@@ -132,12 +187,121 @@ pub(super) fn build_nameplate(
         / 100.0;
     params.insert("standard".into(), json!("TSG 21-2016 / NB/T 47015-2023"));
     params.insert("standoff_mm".into(), json!(standoff));
+    params.insert("orientation_layout".into(), json!(if ctx.is_vertical { "vertical_drain" } else { "horizontal" }));
     params.insert("mass_kg".into(), json!(mass_kg));
     Ok((
         cname,
         bname,
         format!("TSG 21-2016 U形铭牌支架 H={standoff:.0} (含边框/铆钉)"),
     ))
+}
+
+/// 解析视镜螺栓规格文本（如 "M12" / "M16" / "M20"）为公称直径（mm）。
+fn parse_bolt_dia_mm(bolt_spec: &str) -> f64 {
+    bolt_spec
+        .trim()
+        .trim_start_matches(|c: char| !c.is_ascii_digit() && c != '.')
+        .parse::<f64>()
+        .unwrap_or(16.0)
+}
+
+/// 根据用户输入或容器设计压力匹配 NB/T 47017-2011 压力等级与完整标准记录。
+pub(super) fn resolve_sight_glass_spec(
+    dn: f64,
+    pressure_rating: Option<&str>,
+    pn_bar: Option<u32>,
+    design_pressure_mpa: Option<f64>,
+) -> Result<catalog::SightGlassSpec, PluginError> {
+    let explicit_rating: Option<String> = pressure_rating
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_ascii_uppercase().replace(' ', ""))
+        .or_else(|| {
+            pn_bar.map(|p| match p {
+                6 => "PN0.6".to_string(),
+                10 => "PN1.0".to_string(),
+                16 => "PN1.6".to_string(),
+                25 => "PN2.5".to_string(),
+                other => format!("PN{}", (other as f64) / 10.0),
+            })
+        });
+
+    if let Some(ref rat) = explicit_rating {
+        return crate::standards::accessory::find_sight_glass_spec("NB/T 47017-2011", dn, rat)
+            .ok_or_else(|| {
+                invalid(
+                    "pressure_rating",
+                    format!("NB/T 47017-2011 无 DN{dn:.0} {rat} 视镜规格，请核对公称直径与压力等级"),
+                )
+            });
+    }
+
+    let auto_rating = match design_pressure_mpa {
+        Some(p) if p > 1.6 => "PN2.5",
+        Some(p) if p > 1.0 => "PN1.6",
+        Some(p) if p > 0.6 => "PN1.0",
+        _ => "PN0.6",
+    };
+    if let Some(spec) =
+        crate::standards::accessory::find_sight_glass_spec("NB/T 47017-2011", dn, auto_rating)
+    {
+        return Ok(spec);
+    }
+    // 自动选档时若该 DN 最高档低于设计压力（如 DN200 最高 PN1.0 / DN150 最高 PN1.6），回退至该 DN 最高可用档
+    crate::standards::accessory::SIGHT_GLASS_SPECS
+        .iter()
+        .rfind(|r| (r.dn_mm - dn).abs() < 1e-6)
+        .copied()
+        .ok_or_else(|| {
+            invalid("dn", format!("NB/T 47017-2011 无 DN{dn:.0} 视镜规格"))
+        })
+}
+
+/// 带颈视镜精确轴向分层与止口几何参数（总高严格等于 `spec.total_height_mm`）。
+#[derive(Debug, Clone, Copy)]
+struct SightGlassLayout {
+    gsk_t: f64,
+    gap: f64,
+    recess_d: f64,
+    recess_r: f64,
+    view_r: f64,
+    h1_base: f64,
+    h2_cover: f64,
+    neck_h: f64,
+    bolt_dia: f64,
+}
+
+fn compute_sight_glass_layout(spec: &catalog::SightGlassSpec) -> SightGlassLayout {
+    let dn = spec.dn_mm;
+    let bolt_dia = parse_bolt_dia_mm(spec.bolt_spec);
+    let gsk_t = 3.0_f64;
+    let gap = 2.5_f64;
+    let recess_d = (spec.glass_thk_mm + 2.0 * gsk_t - gap).max(8.0);
+    // 底座法兰厚 h1 需满足止口凹槽底部 ≥12 mm 承压厚，且盲孔旋入深度 ≥1.25×d
+    let h1_base = (recess_d + 12.0).max(bolt_dia * 1.35 + 6.0);
+    let pn_bonus = if matches!(spec.rating, "PN1.6" | "PN2.5") {
+        2.0
+    } else {
+        0.0
+    };
+    let h2_cover = (14.0 + (dn - 50.0) * 0.065).clamp(14.0, 26.0).round() + pn_bonus;
+    let neck_h = (spec.total_height_mm - h1_base - gap - h2_cover).max(50.0);
+    let recess_r = (spec.glass_dia_mm * 0.5 + 1.0)
+        .min(spec.bolt_circle_mm * 0.5 - spec.bolt_hole_mm * 0.5 - 1.5);
+    let view_r = (spec.glass_dia_mm * 0.5 - 10.0)
+        .max(dn * 0.42)
+        .min(spec.pipe_od_mm * 0.5 - 5.0);
+    SightGlassLayout {
+        gsk_t,
+        gap,
+        recess_d,
+        recess_r,
+        view_r,
+        h1_base,
+        h2_cover,
+        neck_h,
+        bolt_dia,
+    }
 }
 
 pub(super) fn build_sight_glass(
@@ -154,36 +318,67 @@ pub(super) fn build_sight_glass(
 
     let dn = input.dn.unwrap_or(80.0);
     crate::standards::spec::validate_sight_glass_dn(dn)?;
-    let sdims = catalog::sight_glass_dims(dn).ok_or_else(|| {
-        crate::error::invalid("dn", format!("NB/T 47017-2011 表 4 无 DN{dn:.0} 视镜规格"))
-    })?;
-    control::progress(0.2, &format!("创建带颈视镜 {id}：NB/T 47017-2011 DN{dn:.0}"));
+    let spec = resolve_sight_glass_spec(
+        dn,
+        input.pressure_rating.as_deref(),
+        input.pn_bar,
+        ctx.design_pressure_mpa,
+    )?;
+    let lay = compute_sight_glass_layout(&spec);
+
+    control::progress(
+        0.2,
+        &format!(
+            "创建带颈视镜 {id}：NB/T 47017-2011 DN{dn:.0} {}",
+            spec.rating
+        ),
+    );
     let (_cid, cname, bname) = create_component(&format!("SIGHT_GLASS_DN{dn:.0}"))?;
     let base_pt = mount_base;
-    let flg_h = (sdims.total_height_mm - sdims.neck_height_mm).max(18.0);
+    let pt_at = |dist: f64| {
+        [
+            base_pt[0] + d[0] * dist,
+            base_pt[1] + d[1] * dist,
+            base_pt[2] + d[2] * dist,
+        ]
+    };
+
+    // 壳体内侧嵌入余量：消除圆筒曲面短节边缘月牙缝
+    let r_pipe_o = spec.pipe_od_mm * 0.5;
+    let neck_embed = if ctx.is_head {
+        ctx.parent.thickness_mm
+    } else {
+        let sag = if ctx.r_out > r_pipe_o {
+            ctx.r_out - (ctx.r_out * ctx.r_out - r_pipe_o * r_pipe_o).sqrt()
+        } else {
+            0.0
+        };
+        sag + ctx.parent.thickness_mm
+    };
+
+    // 1) 颈部短节（自嵌入处至底座法兰顶面内侧搭接 2 mm）
     cmd(
         "solid.cylinder",
         json!({
-            "radius": sdims.pipe_od_mm / 2.0,
-            "height": sdims.neck_height_mm + 2.0,
-            "base": base_pt,
+            "radius": r_pipe_o,
+            "height": lay.neck_h + neck_embed + 2.0,
+            "base": pt_at(-neck_embed),
             "axis": d,
             "operation": "new",
             "body_name": bname,
         }),
     )?;
+
+    let glass_body_name = format!("{bname}_视镜玻璃");
     if !preview {
-        let flg_b = format!("{bname}_法兰");
+        // 2) 底座法兰（单件厚度 h1_base，与短节合并）
+        let flg_b = format!("{bname}_底座法兰");
         cmd(
             "solid.cylinder",
             json!({
-                "radius": sdims.od_mm / 2.0,
-                "height": flg_h,
-                "base": [
-                    base_pt[0] + d[0] * sdims.neck_height_mm,
-                    base_pt[1] + d[1] * sdims.neck_height_mm,
-                    base_pt[2] + d[2] * sdims.neck_height_mm,
-                ],
+                "radius": spec.od_mm * 0.5,
+                "height": lay.h1_base,
+                "base": pt_at(lay.neck_h),
                 "axis": d,
                 "operation": "new",
                 "body_name": flg_b,
@@ -198,85 +393,119 @@ pub(super) fn build_sight_glass(
                 "keep_tools": false,
             }),
         )?;
-        // 视镜通孔视窗
+
+        let z_base_top = lay.neck_h + lay.h1_base;
+        let z_recess_bot = z_base_top - lay.recess_d;
+
+        // 3) 底座止口凹槽（容纳下垫片 + 标准玻璃片 + 上垫片下半）
         cmd(
             "solid.cylinder",
             json!({
-                "radius": (dn * 0.44).max(16.0),
-                "height": sdims.total_height_mm + 24.0,
-                "base": [
-                    base_pt[0] - d[0] * 10.0,
-                    base_pt[1] - d[1] * 10.0,
-                    base_pt[2] - d[2] * 10.0,
-                ],
+                "radius": lay.recess_r,
+                "height": lay.recess_d + 2.0,
+                "base": pt_at(z_recess_bot),
                 "axis": d,
                 "operation": "cut",
                 "targets": [bname],
             }),
         )?;
-        let pt_at = |dist: f64| {
-            [
-                base_pt[0] + d[0] * dist,
-                base_pt[1] + d[1] * dist,
-                base_pt[2] + d[2] * dist,
-            ]
-        };
-        let glass_r = (dn * 0.44).max(16.0);
-        let face = sdims.neck_height_mm + flg_h;
-        // 垫片环（玻璃与法兰之间，按 NB/T 47017 密封面止口宽度定位）
-        let (bolt_dia, bolt_hole) = if dn <= 80.0 {
-            (12.0, 14.0)
-        } else if dn <= 125.0 {
-            (16.0, 18.0)
-        } else {
-            (20.0, 22.0)
-        };
-        let gsk_r_out = ((sdims.bolt_circle_mm - bolt_hole - 4.0) * 0.5).max(glass_r + 12.0);
-        let gasket = format!("{bname}_垫片");
+
+        // 4) 视窗通孔（贯通颈短节与底座法兰）
         cmd(
             "solid.cylinder",
             json!({
-                "radius": gsk_r_out,
-                "height": 3.0,
-                "base": pt_at(face),
-                "axis": d,
-                "operation": "new",
-                "body_name": gasket,
-            }),
-        )?;
-        cmd(
-            "solid.cylinder",
-            json!({
-                "radius": glass_r,
-                "height": 8.0,
-                "base": pt_at(face - 2.0),
+                "radius": lay.view_r,
+                "height": z_base_top + neck_embed + 10.0,
+                "base": pt_at(-neck_embed - 6.0),
                 "axis": d,
                 "operation": "cut",
-                "targets": [gasket],
+                "targets": [bname],
             }),
         )?;
-        // 视镜玻璃（真实圆盘，嵌在密封面内）
-        let glass = format!("{bname}_视镜玻璃");
+
+        // 5) 下密封垫片（外径 = 玻璃外径，内径 = 视窗孔径，玻璃稳压于垫片密封面上）
+        let gsk_bot = format!("{bname}_下垫片");
         cmd(
             "solid.cylinder",
             json!({
-                "radius": glass_r,
-                "height": 8.0,
-                "base": pt_at(face + 1.0),
+                "radius": spec.glass_dia_mm * 0.5,
+                "height": lay.gsk_t,
+                "base": pt_at(z_recess_bot),
                 "axis": d,
                 "operation": "new",
-                "body_name": glass,
+                "body_name": gsk_bot,
             }),
         )?;
-        // 压盖法兰（环形，带中心视窗与标准螺栓孔）
-        let cover = format!("{bname}_压盖");
-        let cover_thk = (flg_h * 0.72).clamp(12.0, 22.0);
-        let cover_base = pt_at(face + 9.0);
         cmd(
             "solid.cylinder",
             json!({
-                "radius": sdims.od_mm / 2.0,
-                "height": cover_thk,
+                "radius": lay.view_r,
+                "height": lay.gsk_t + 6.0,
+                "base": pt_at(z_recess_bot - 3.0),
+                "axis": d,
+                "operation": "cut",
+                "targets": [gsk_bot],
+            }),
+        )?;
+
+        // 6) 独立透明视镜玻璃片（NB/T 47017 标准外径/厚度，绝不合入金属本体）
+        let z_glass_bot = z_recess_bot + lay.gsk_t;
+        cmd(
+            "solid.cylinder",
+            json!({
+                "radius": spec.glass_dia_mm * 0.5,
+                "height": spec.glass_thk_mm,
+                "base": pt_at(z_glass_bot),
+                "axis": d,
+                "operation": "new",
+                "body_name": glass_body_name,
+            }),
+        )?;
+        cmd(
+            "material.assign",
+            json!({
+                "bodies": [glass_body_name],
+                "material": "Glass",
+            }),
+        )?;
+        params.insert("glass_body".into(), json!(glass_body_name));
+        append_sub_bodies(params, vec![glass_body_name.clone()]);
+
+        // 7) 上密封垫片（夹在玻璃顶面与压盖底面之间，填满 2.5 mm 压紧微隙）
+        let z_gsk_top_bot = z_glass_bot + spec.glass_thk_mm;
+        let gsk_top_h = (z_base_top + lay.gap - z_gsk_top_bot).max(lay.gsk_t);
+        let gsk_top = format!("{bname}_上垫片");
+        cmd(
+            "solid.cylinder",
+            json!({
+                "radius": spec.glass_dia_mm * 0.5,
+                "height": gsk_top_h,
+                "base": pt_at(z_gsk_top_bot),
+                "axis": d,
+                "operation": "new",
+                "body_name": gsk_top,
+            }),
+        )?;
+        cmd(
+            "solid.cylinder",
+            json!({
+                "radius": lay.view_r,
+                "height": gsk_top_h + 6.0,
+                "base": pt_at(z_gsk_top_bot - 3.0),
+                "axis": d,
+                "operation": "cut",
+                "targets": [gsk_top],
+            }),
+        )?;
+
+        // 8) 压盖法兰（标准外径 D、视窗通孔 view_r、标准螺栓通孔）
+        let cover = format!("{bname}_压盖");
+        let cover_base = pt_at(z_base_top + lay.gap);
+        cmd(
+            "solid.cylinder",
+            json!({
+                "radius": spec.od_mm * 0.5,
+                "height": lay.h2_cover,
                 "base": cover_base,
                 "axis": d,
                 "operation": "new",
@@ -286,20 +515,17 @@ pub(super) fn build_sight_glass(
         cmd(
             "solid.cylinder",
             json!({
-                "radius": (glass_r * 0.82).max(10.0),
-                "height": cover_thk + 16.0,
-                "base": [
-                    cover_base[0] - d[0] * 8.0,
-                    cover_base[1] - d[1] * 8.0,
-                    cover_base[2] - d[2] * 8.0,
-                ],
+                "radius": lay.view_r,
+                "height": lay.h2_cover + 12.0,
+                "base": pt_at(z_base_top + lay.gap - 6.0),
                 "axis": d,
                 "operation": "cut",
                 "targets": [cover],
             }),
         )?;
-        let n_bolts = sdims.bolt_count.max(4);
-        let r_bc = sdims.bolt_circle_mm * 0.5;
+
+        let n_bolts = spec.bolt_count.max(4);
+        let r_bc = spec.bolt_circle_mm * 0.5;
         cut_bolt_ring(
             &cover,
             "视镜压盖",
@@ -308,38 +534,56 @@ pub(super) fn build_sight_glass(
             u,
             v,
             r_bc,
-            bolt_hole * 0.5,
+            spec.bolt_hole_mm * 0.5,
             n_bolts as usize,
-            cover_thk + 8.0,
+            lay.h2_cover + 4.0,
         )?;
-        cut_bolt_ring(
+        // 底座盲孔螺纹（自底座底面 +4 mm 起钻至顶面 +2 mm，不钻穿底座背面）
+        crate::core::cad_ops::cut_bolt_circle_pattern(
             &bname,
-            "视镜法兰",
-            pt_at(sdims.neck_height_mm),
+            "视镜底座盲孔",
+            pt_at(lay.neck_h),
             d,
             u,
             v,
             r_bc,
-            bolt_hole * 0.5,
-            n_bolts as usize,
-            flg_h + 6.0,
+            lay.bolt_dia * 0.5,
+            4.0,
+            lay.h1_base - 2.0,
+            n_bolts,
+            true,
         )?;
+
+        // 上下垫片与压盖合并为密封压紧体；压盖与底座间留真实垫片与玻璃夹层（不强行布尔融成铁疙瘩）
         cmd(
             "solid.combine",
             json!({
-                "target": bname,
-                "tools": [gasket, glass, cover],
+                "target": cover,
+                "tools": [gsk_top],
                 "operation": "join",
                 "touching": "one_body",
                 "keep_tools": false,
             }),
         )?;
-        // 标准双头螺柱 + GB/T 97.1 平垫圈 + GB/T 6170 正六角双螺母阵列（贯穿法兰与压盖）
-        let (_, nut_h) = hex_nut_dims_mm(bolt_dia);
-        let (_, washer_t) = washer_dims_mm(bolt_dia);
-        let stack_h = flg_h + 9.0 + cover_thk;
-        let stud_len = stack_h + 2.0 * (washer_t + nut_h) + 10.0;
-        let neck_pt = pt_at(sdims.neck_height_mm);
+        cmd(
+            "solid.combine",
+            json!({
+                "target": bname,
+                "tools": [gsk_bot],
+                "operation": "join",
+                "touching": "one_body",
+                "keep_tools": false,
+            }),
+        )?;
+        append_sub_bodies(params, vec![cover.clone()]);
+
+        // 9) 盲孔双头螺柱 + 仅前侧压盖外单枚平垫圈 + 单枚六角螺母（背面无螺母无垫圈，绝不切入颈管）
+        let (_, nut_h) = hex_nut_dims_mm(lay.bolt_dia);
+        let (_, washer_t) = washer_dims_mm(lay.bolt_dia);
+        let stud_start = 5.0;
+        let stud_top_rel = lay.h1_base + lay.gap + lay.h2_cover;
+        let stud_len = (stud_top_rel - stud_start) + washer_t + nut_h + 5.0;
+        let neck_pt = pt_at(lay.neck_h);
         let fasteners = add_stud_hex_nuts_ring(
             &bname,
             "视镜",
@@ -348,33 +592,37 @@ pub(super) fn build_sight_glass(
             u,
             v,
             r_bc,
-            bolt_dia,
-            -(washer_t + nut_h + 5.0),
+            lay.bolt_dia,
+            stud_start,
             stud_len,
-            &[-(washer_t + nut_h), stack_h + washer_t],
-            &[-washer_t, stack_h],
+            &[stud_top_rel + washer_t],
+            &[stud_top_rel],
             n_bolts,
             true,
         )?;
         append_sub_bodies(params, fasteners);
     }
-    let r_p_o = sdims.pipe_od_mm * 0.5;
-    let r_p_i = (r_p_o - 5.0).max(dn * 0.44);
-    let r_f_o = sdims.od_mm * 0.5;
-    let r_view = (dn * 0.45).max(12.0);
-    let cover_thk = (flg_h * 0.72).clamp(14.0, 26.0);
-    let vol_mm3 = std::f64::consts::PI
-        * ((r_p_o * r_p_o - r_p_i * r_p_i).max(0.0) * sdims.neck_height_mm
-            + (r_f_o * r_f_o - r_p_i * r_p_i).max(0.0) * flg_h
-            + (r_f_o * r_f_o - r_view * r_view).max(0.0) * cover_thk);
-    let mass_kg = (vol_mm3 * 1e-9 * 7850.0 * 1.15 * 10.0).round() / 10.0;
+
     params.insert("dn".into(), json!(dn));
-    params.insert("od_mm".into(), json!(sdims.od_mm));
-    params.insert("bolt_circle_mm".into(), json!(sdims.bolt_circle_mm));
-    params.insert("bolt_count".into(), json!(sdims.bolt_count));
-    params.insert("mass_kg".into(), json!(mass_kg));
+    params.insert("rating".into(), json!(spec.rating));
+    params.insert("od_mm".into(), json!(spec.od_mm));
+    params.insert("bolt_circle_mm".into(), json!(spec.bolt_circle_mm));
+    params.insert("bolt_count".into(), json!(spec.bolt_count));
+    params.insert("bolt_spec".into(), json!(spec.bolt_spec));
+    params.insert("glass_dia_mm".into(), json!(spec.glass_dia_mm));
+    params.insert("glass_thk_mm".into(), json!(spec.glass_thk_mm));
+    params.insert("view_radius_mm".into(), json!(lay.view_r));
+    params.insert("total_height_mm".into(), json!(spec.total_height_mm));
+    params.insert("mass_kg".into(), json!(spec.unit_weight_kg));
     params.insert("standard".into(), json!("NB/T 47017-2011"));
-    Ok((cname, bname, format!("视镜 DN{dn:.0}")))
+    Ok((
+        cname,
+        bname,
+        format!(
+            "NB/T 47017-2011 带颈视镜 DN{dn:.0} {} (玻璃Φ{:.0}×{:.0})",
+            spec.rating, spec.glass_dia_mm, spec.glass_thk_mm
+        ),
+    ))
 }
 
 pub(super) fn build_level_gauge(
@@ -664,7 +912,7 @@ pub(super) fn build_level_gauge(
             )?;
             let mut v_tools = vec![vcore, stem, hw, sp1, sp2];
             if vi == 1 {
-                // 上阀顶部（+up_dir）：放空接管 + 放空丝堵
+                // 上阀顶部（+up_dir）：放空接管 + 正六角放空丝堵
                 let vent_b = format!("{bname}_顶部放空管");
                 cmd(
                     "solid.cylinder",
@@ -678,13 +926,32 @@ pub(super) fn build_level_gauge(
                     }),
                 )?;
                 let plug_b = format!("{bname}_顶部丝堵");
+                let sk_plug = format!("草图_液位计丝堵_{bname}");
+                let hex_r = 12.7_f64; // 对边 S≈22 mm
+                let hex_pts: Vec<[f64; 2]> = (0..6)
+                    .map(|k| {
+                        let a = (k as f64) * std::f64::consts::PI / 3.0;
+                        [hex_r * a.cos(), hex_r * a.sin()]
+                    })
+                    .collect();
                 cmd(
-                    "solid.cylinder",
+                    "sketch.create",
                     json!({
-                        "radius": 13.0,
-                        "height": 10.0,
-                        "base": p_loc(r_col, uz + 44.0, 0.0),
-                        "axis": up_dir,
+                        "plane": {
+                            "origin": p_loc(r_col, uz + 44.0, 0.0),
+                            "x_dir": out_dir,
+                            "y_dir": side_dir,
+                        },
+                        "name": sk_plug,
+                    }),
+                )?;
+                cmd("sketch.line", json!({ "points": hex_pts, "closed": true }))?;
+                cmd(
+                    "solid.extrude",
+                    json!({
+                        "sketch": sk_plug,
+                        "distance": 12.0,
+                        "direction": "positive",
                         "operation": "new",
                         "body_name": plug_b,
                     }),
@@ -759,20 +1026,55 @@ pub(super) fn build_level_gauge(
             "new",
             &col_b,
         )?;
-        // 正面观察视窗槽（宽 18 mm、深 6 mm，位于 +out_dir 面）
+        // 正面观察视窗槽（>900 mm 自动分段并留 28 mm 金属加强筋）+ 独立 Glass 材质玻璃条
         let win_half = ((cdist - 84.0) * 0.5).max(24.0);
-        extrude_local_box(
-            &format!("草图_液位计视窗_{bname}"),
-            r_col + 11.0,
-            r_col + 21.0,
-            -win_half,
-            win_half,
-            -9.0,
-            9.0,
-            "cut",
-            &col_b,
+        let n_wins = if cdist > 1600.0 {
+            3usize
+        } else if cdist > 900.0 {
+            2usize
+        } else {
+            1usize
+        };
+        let win_rib = 28.0_f64;
+        let total_win_len = win_half * 2.0;
+        let seg_len = ((total_win_len - win_rib * ((n_wins - 1) as f64)) / (n_wins as f64)).max(24.0);
+        let mut glass_bodies: Vec<String> = Vec::new();
+        for wi in 0..n_wins {
+            let wu0 = -win_half + (wi as f64) * (seg_len + win_rib);
+            let wu1 = (wu0 + seg_len).min(win_half);
+            extrude_local_box(
+                &format!("草图_液位计视窗_{bname}_{wi}"),
+                r_col + 10.0,
+                r_col + 21.0,
+                wu0,
+                wu1,
+                -9.5,
+                9.5,
+                "cut",
+                &col_b,
+            )?;
+            let gb = format!("{bname}_液位玻璃{wi}");
+            extrude_local_box(
+                &format!("草图_液位计玻璃_{bname}_{wi}"),
+                r_col + 11.0,
+                r_col + 16.0,
+                wu0 + 0.5,
+                wu1 - 0.5,
+                -9.0,
+                9.0,
+                "new",
+                &gb,
+            )?;
+            glass_bodies.push(gb);
+        }
+        cmd(
+            "material.assign",
+            json!({ "bodies": glass_bodies, "material": "Glass" }),
         )?;
-        // 沿高度等距 U 形螺栓压紧盖板压条（每 ~150 mm 一组）
+        params.insert("glass_body".into(), json!(glass_bodies));
+        append_sub_bodies(params, glass_bodies);
+
+        // 沿高度等距 U 形螺栓压紧卡箍（仅包住背面与两侧，绝不遮挡正面玻璃板视窗）+ 视窗两侧螺栓凸耳
         let n_clamps = (((win_half * 2.0) / 150.0).round() as usize).clamp(2, 7);
         for ci in 0..n_clamps {
             let uc = if n_clamps == 1 {
@@ -780,19 +1082,34 @@ pub(super) fn build_level_gauge(
             } else {
                 -win_half * 0.88 + (win_half * 1.76) * (ci as f64) / ((n_clamps - 1) as f64)
             };
+            // 背面及两侧 U 形包箍（顶面止于 r_col + 14，低于玻璃外沿避免遮挡正面）
             extrude_local_box(
                 &format!("草图_液位计夹箍_{bname}_{ci}"),
-                r_col - 17.0,
-                r_col + 19.0,
-                uc - 7.0,
-                uc + 7.0,
+                r_col - 18.0,
+                r_col + 14.0,
+                uc - 6.0,
+                uc + 6.0,
                 -26.0,
                 26.0,
                 "join",
                 &col_b,
             )?;
+            // 视窗两侧压紧螺栓凸耳
+            for &(s0, s1) in &[(-25.0_f64, -14.0_f64), (14.0_f64, 25.0_f64)] {
+                extrude_local_box(
+                    &format!("草图_液位计压耳_{bname}_{ci}_{}", if s0 < 0.0 { 0 } else { 1 }),
+                    r_col + 13.0,
+                    r_col + 21.0,
+                    uc - 5.5,
+                    uc + 5.5,
+                    s0,
+                    s1,
+                    "join",
+                    &col_b,
+                )?;
+            }
         }
-        // 单侧刻度标尺板（仅装在 -side_dir 左侧，避开右侧手轮，绝不形成双侧对称翅片）
+        // 单侧刻度标尺板（仅装在 -side_dir 左侧，避开右侧手轮）+ 每 50 mm 刻度凹槽
         let scale_b = format!("{bname}_标尺板");
         let scale_half = (win_half + 10.0).min(cdist * 0.5 - 26.0).max(20.0);
         extrude_local_box(
@@ -806,6 +1123,50 @@ pub(super) fn build_level_gauge(
             "new",
             &scale_b,
         )?;
+        let mut tick_dxf = String::new();
+        let mut tu = -scale_half + 25.0;
+        while tu <= scale_half - 25.0 {
+            let s0 = -33.5_f64;
+            let s1 = -24.0_f64;
+            let u0 = tu - 1.0;
+            let u1 = tu + 1.0;
+            tick_dxf.push_str(&format!(
+                "0\nLINE\n8\n0\n10\n{u0:.4}\n20\n{s0:.4}\n11\n{u1:.4}\n21\n{s0:.4}\n\
+                 0\nLINE\n8\n0\n10\n{u1:.4}\n20\n{s0:.4}\n11\n{u1:.4}\n21\n{s1:.4}\n\
+                 0\nLINE\n8\n0\n10\n{u1:.4}\n20\n{s1:.4}\n11\n{u0:.4}\n21\n{s1:.4}\n\
+                 0\nLINE\n8\n0\n10\n{u0:.4}\n20\n{s1:.4}\n11\n{u0:.4}\n21\n{s0:.4}\n"
+            ));
+            tu += 50.0;
+        }
+        if !tick_dxf.is_empty() {
+            let sk_tick = format!("草图_液位计刻槽_{bname}");
+            let dxf = format!("0\nSECTION\n2\nENTITIES\n{tick_dxf}0\nENDSEC\n0\nEOF\n");
+            cmd(
+                "sketch.create",
+                json!({
+                    "plane": {
+                        "origin": p_loc(r_col + 13.8, 0.0, 0.0),
+                        "x_dir": up_dir,
+                        "y_dir": side_dir,
+                    },
+                    "name": sk_tick,
+                }),
+            )?;
+            cmd(
+                "sketch.insert_dxf",
+                json!({ "sketch": sk_tick, "text": dxf, "units": "mm", "fixed": true }),
+            )?;
+            cmd(
+                "solid.extrude",
+                json!({
+                    "sketch": sk_tick,
+                    "distance": 3.0,
+                    "direction": "positive",
+                    "operation": "cut",
+                    "targets": [scale_b],
+                }),
+            )?;
+        }
 
         // 按物理接触链依次合体（下接管→下法兰→下阀→表体→标尺→上阀→上法兰→上接管），保证全程单连通零警告
         let lg_tools = vec![
@@ -991,4 +1352,54 @@ pub(super) fn build_earthing_lug(
         bname,
         "HG/T 20675-1990 圆头接地板 50×50×6 (Ø12孔 + M10螺栓组件)".to_string(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sight_glass_resolves_pressure_rating_and_rejects_missing_explicit_combo() {
+        // 1.6 MPa 自动匹配 PN1.6
+        let sp = resolve_sight_glass_spec(80.0, None, None, Some(1.6)).unwrap();
+        assert_eq!(sp.rating, "PN1.6");
+        assert_eq!(sp.od_mm, 175.0);
+        assert_eq!(sp.bolt_circle_mm, 135.0);
+        assert_eq!(sp.bolt_count, 8);
+        assert_eq!(sp.bolt_spec, "M16");
+        assert_eq!(sp.glass_dia_mm, 100.0);
+        assert_eq!(sp.glass_thk_mm, 18.0);
+
+        // 显式指定不存在的 DN200 PN2.5 应报错
+        assert!(resolve_sight_glass_spec(200.0, Some("PN2.5"), None, None).is_err());
+        // 自动选档 DN200 面对 1.6 MPa 应回退至 DN200 最高可用档 PN1.0
+        let dn200 = resolve_sight_glass_spec(200.0, None, None, Some(1.6)).unwrap();
+        assert_eq!(dn200.rating, "PN1.0");
+    }
+
+    #[test]
+    fn sight_glass_layout_preserves_total_height_and_prevents_bolt_interference() {
+        for spec in crate::standards::accessory::SIGHT_GLASS_SPECS {
+            let lay = compute_sight_glass_layout(spec);
+            let total = lay.neck_h + lay.h1_base + lay.gap + lay.h2_cover;
+            assert!(
+                (total - spec.total_height_mm).abs() < 1e-6,
+                "DN{} {} 总高不一致: {total} vs {}",
+                spec.dn_mm,
+                spec.rating,
+                spec.total_height_mm
+            );
+            let bolt_hole_in = spec.bolt_circle_mm * 0.5 - spec.bolt_hole_mm * 0.5;
+            assert!(
+                lay.recess_r < bolt_hole_in - 1.0,
+                "DN{} {} 止口半径 {} 与螺栓孔内缘 {} 干涉",
+                spec.dn_mm,
+                spec.rating,
+                lay.recess_r,
+                bolt_hole_in
+            );
+            assert!(lay.view_r < spec.glass_dia_mm * 0.5 - 6.0);
+            assert!(lay.h1_base >= lay.recess_d + 12.0);
+        }
+    }
 }

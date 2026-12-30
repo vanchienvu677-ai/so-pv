@@ -207,7 +207,17 @@ pub fn insert_flat_head(raw: &Value) -> Result<Value, PluginError> {
         0.15,
         &format!("创建平盖封头 {id}：{fh_type} DN{di:.0} × δ{thk:.0} (K={k_factor:.2})"),
     );
-    let side_cn = if dir == "-X" { "左" } else { "右" };
+    let is_vertical = doc
+        .assembly()
+        .map(|a| a.orientation.eq_ignore_ascii_case("vertical"))
+        .unwrap_or(false);
+    let side_cn = if is_vertical {
+        if dir == "-X" { "下" } else { "上" }
+    } else if dir == "-X" {
+        "左"
+    } else {
+        "右"
+    };
     let (comp_id, comp_name, body) = create_component_named(
         &format!("HEAD_FLAT_DN{di:.0}"),
         &format!("{side_cn}平盖封头_DN{di:.0}"),
@@ -542,7 +552,17 @@ pub fn insert_dished_head(raw: &Value) -> Result<Value, PluginError> {
 
     let id = doc.next_id("head");
     control::progress(0.15, &format!("创建碟形封头 {id}：THA DN{di:.0} × δ{t:.0}"));
-    let side_cn = if dir == "-X" { "左" } else { "右" };
+    let is_vertical = doc
+        .assembly()
+        .map(|a| a.orientation.eq_ignore_ascii_case("vertical"))
+        .unwrap_or(false);
+    let side_cn = if is_vertical {
+        if dir == "-X" { "下" } else { "上" }
+    } else if dir == "-X" {
+        "左"
+    } else {
+        "右"
+    };
     let (_comp_id, comp_name, body) = create_component_named(
         &format!("HEAD_THA_DN{di:.0}"),
         &format!("{side_cn}碟形封头_DN{di:.0}"),

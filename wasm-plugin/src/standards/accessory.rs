@@ -175,6 +175,7 @@ pub fn lifting_lug_dims_for_series(
 }
 
 /// NB/T 47017-2011 表 4 压力容器视镜（DN50/80/100/125/150/200）1:1 尺寸表。
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy)]
 pub struct SightGlassDims {
     pub od_mm: f64,
@@ -186,6 +187,7 @@ pub struct SightGlassDims {
 }
 
 /// 按 NB/T 47017-2011 表 4 严格查表（未涵盖的 DN 返回 `None`，不静默回退）。
+#[allow(dead_code)]
 pub fn sight_glass_dims_checked(dn: f64) -> Option<SightGlassDims> {
     // (dn, D, K, G_neck_od, X_total, n_bolts, h1+h2_cover)
     // 注：DN200 按 NB/T 47017-2011 表 4 PN0.6 取 h1=20, h2=36 → 56 mm（PN1.0 为 h1=35, h2=36 → 71 mm）
@@ -211,6 +213,7 @@ pub fn sight_glass_dims_checked(dn: f64) -> Option<SightGlassDims> {
 }
 
 /// 按 NB/T 47017-2011 表 4 查表；未收录规格返回 `None`（禁止静默回退到其他 DN 尺寸）。
+#[allow(dead_code)]
 pub fn sight_glass_dims(dn: f64) -> Option<SightGlassDims> {
     sight_glass_dims_checked(dn)
 }

@@ -407,6 +407,32 @@ pub(crate) fn cut_bolt_circle_pattern(
     Ok(())
 }
 
+/// 从 `solid.extrude` / `solid.revolve` 等多轮廓建模返回值中收集全部新建实体名（保序去重）。
+/// 优先读取 `body`，再追加 `created_bodies` 数组中的全部非空名称；若仍为空则返回 `fallback`。
+pub(crate) fn collect_created_bodies(reply: &Value, fallback: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut push = |s: &str| {
+        let trimmed = s.trim();
+        if !trimmed.is_empty() && !out.iter().any(|existing| existing == trimmed) {
+            out.push(trimmed.to_string());
+        }
+    };
+    if let Some(body) = reply.get("body").and_then(Value::as_str) {
+        push(body);
+    }
+    if let Some(arr) = reply.get("created_bodies").and_then(Value::as_array) {
+        for item in arr {
+            if let Some(s) = item.as_str() {
+                push(s);
+            }
+        }
+    }
+    if out.is_empty() && !fallback.trim().is_empty() {
+        out.push(fallback.trim().to_string());
+    }
+    out
+}
+
 /// 从建模命令返回值中提取用于 `solid.pattern.circular` 等特征引用的标识。
 /// 优先读取 `feature`（兼容 SolidCraft 返回的无符号整数 ID 转文本及非空字符串），
 /// 避免数字 ID 短路跳过 `name` 而回退到可能重名的特征名（参见 solidcraft#15958）；
@@ -1404,8 +1430,9 @@ pub(crate) fn add_radial_gusset_ring(
 #[cfg(test)]
 mod fastener_tests {
     use super::{
-        align_x_rotation, chinese_component_tag, extract_feature_ref, hex_nut_dims_mm,
-        metric_thread_pitch_mm, nut_chamfer_envelope_xy, stud_meridian_profile_xy, washer_dims_mm,
+        align_x_rotation, chinese_component_tag, collect_created_bodies, extract_feature_ref,
+        hex_nut_dims_mm, metric_thread_pitch_mm, nut_chamfer_envelope_xy,
+        stud_meridian_profile_xy, washer_dims_mm,
     };
 
     #[test]
@@ -1474,6 +1501,31 @@ mod fastener_tests {
         assert!((ang_y - 90.0).abs() < 1e-6 && (ax_y[2] - 1.0).abs() < 1e-6);
         let (ax_z, ang_z) = align_x_rotation([0.0, 0.0, 1.0]).unwrap();
         assert!((ang_z - 90.0).abs() < 1e-6 && (ax_z[1] + 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn collect_created_bodies_deduplicates_and_falls_back() {
+        use serde_json::json;
+        assert_eq!(
+            collect_created_bodies(&json!({ "body": "主实体" }), "fallback"),
+            vec!["主实体"]
+        );
+        assert_eq!(
+            collect_created_bodies(
+                &json!({
+                    "body": "环0",
+                    "created_bodies": ["环0", "环1", "环2", "  ", "环1"]
+                }),
+                "fallback"
+            ),
+            vec!["环0", "环1", "环2"]
+        );
+        assert_eq!(
+            collect_created_bodies(&json!({ "created_bodies": ["格栅A", "格栅B"] }), "fallback"),
+            vec!["格栅A", "格栅B"]
+        );
+        assert_eq!(collect_created_bodies(&json!({}), "fallback"), vec!["fallback"]);
+        assert!(collect_created_bodies(&json!({}), "").is_empty());
     }
 
     #[test]

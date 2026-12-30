@@ -190,7 +190,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                         "sketch.insert_dxf",
                         json!({ "sketch": sk_dm, "text": dxf, "units": "mm", "fixed": true }),
                     )?;
-                    cmd(
+                    let rep_dm = cmd(
                         "solid.extrude",
                         json!({
                             "sketch": sk_dm,
@@ -201,7 +201,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                             "body_name": dm_b,
                         }),
                     )?;
-                    tools.push(dm_b);
+                    tools.extend(crate::core::cad_ops::collect_created_bodies(&rep_dm, &dm_b));
                 }
 
                 cmd(

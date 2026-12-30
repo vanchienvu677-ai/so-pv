@@ -462,7 +462,8 @@ pub fn attachment_mass_kg(att: &Attachment) -> f64 {
                         * 0.5;
                     let sk_len = att
                         .params
-                        .get("skirt_length_mm")
+                        .get("skirt_cylinder_length_mm")
+                        .or_else(|| att.params.get("skirt_length_mm"))
                         .and_then(|v| v.as_f64())
                         .unwrap_or(2000.0);
                     let sk_t = att

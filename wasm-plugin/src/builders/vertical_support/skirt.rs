@@ -55,10 +55,12 @@ pub(super) fn build_skirt(
         ));
     }
     let x0 = if dir == "+X" {
-        slot.end_mm()
+        slot.end_mm() + ctx.adjacent_head_h2_mm
     } else {
         slot.start_mm - sk_len
     };
+    // 裙座筒体高度扣除紧邻封头直边 h2（对接焊于封头直边底端，消除共面 Z-fighting），底面 x0 不变
+    let cyl_len = (sk_len - ctx.adjacent_head_h2_mm).max(200.0);
     control::progress(0.2, &format!("创建裙座 {id}：DN{di:.0} × H{sk_len:.0}"));
     let (comp_id, cname, bname) = create_component(&format!("SKIRT_DN{di:.0}"))?;
 
@@ -67,7 +69,7 @@ pub(super) fn build_skirt(
         "solid.cylinder",
         json!({
             "radius": r_out,
-            "height": sk_len,
+            "height": cyl_len,
             "base": [x0, 0.0, 0.0],
             "axis": [1.0, 0.0, 0.0],
             "operation": "new",
@@ -78,7 +80,7 @@ pub(super) fn build_skirt(
         "solid.cylinder",
         json!({
             "radius": (r_out - sk_thk).max(50.0),
-            "height": sk_len + 20.0,
+            "height": cyl_len + 20.0,
             "base": [x0 - 10.0, 0.0, 0.0],
             "axis": [1.0, 0.0, 0.0],
             "operation": "cut",
@@ -88,7 +90,7 @@ pub(super) fn build_skirt(
 
     if !preview {
         // 2) 基础环板 + 盖环板（地脚螺栓座）
-        let br_x = if dir == "+X" { x0 + sk_len - br_t } else { x0 };
+        let br_x = if dir == "+X" { x0 + cyl_len - br_t } else { x0 };
         let r_br_out = r_out + br_w * 0.7;
         let r_br_in = (r_out - sk_thk - br_w * 0.3).max(50.0);
         let br_body = format!("{bname}_基础环");
@@ -131,7 +133,7 @@ pub(super) fn build_skirt(
             .max(br_t + 60.0);
         let cap_t = chair.map(|c| c.cap_thickness_mm).unwrap_or(18.0);
         let cap_x = if dir == "+X" {
-            x0 + sk_len - chair_h
+            x0 + cyl_len - chair_h
         } else {
             x0 + chair_h - cap_t
         };
@@ -171,7 +173,7 @@ pub(super) fn build_skirt(
         // 环向均布地脚螺栓孔 + 垫板 + 筋板
         let r_bolt = r_out + br_w * 0.38;
         let rib_x0 = if dir == "+X" {
-            x0 + sk_len - chair_h
+            x0 + cyl_len - chair_h
         } else {
             x0 + br_t - 1.0
         };
@@ -298,8 +300,8 @@ pub(super) fn build_skirt(
         }
 
         // 3) 检查孔 SM（DN500 + 焊制加强套管，NB/T 47041-2014）与顶部 2×Ø80 排气孔 SV
-        if with_hole && sk_len >= 900.0 {
-            let hole_x = x0 + sk_len * 0.5;
+        if with_hole && cyl_len >= 900.0 {
+            let hole_x = x0 + cyl_len * 0.5;
             let sm_r_in = 250.0;
             let sm_wall = sk_thk.max(12.0);
             let sm_len: f64 = 160.0;
@@ -342,7 +344,7 @@ pub(super) fn build_skirt(
             let sv_x = if dir == "+X" {
                 x0 + 200.0
             } else {
-                x0 + sk_len - 200.0
+                x0 + cyl_len - 200.0
             };
             cmd(
                 "solid.cylinder",
@@ -358,6 +360,8 @@ pub(super) fn build_skirt(
         }
     }
     params.insert("skirt_length_mm".into(), json!(sk_len));
+    params.insert("skirt_cylinder_length_mm".into(), json!(cyl_len));
+    params.insert("skirt_head_h2_offset_mm".into(), json!(ctx.adjacent_head_h2_mm));
     params.insert("skirt_thickness_mm".into(), json!(sk_thk));
     params.insert("base_ring_width_mm".into(), json!(br_w));
     params.insert("base_ring_thickness_mm".into(), json!(br_t));

@@ -5,7 +5,7 @@ use super::AccessoryCtx;
 use crate::craft::plugin::control;
 use crate::craft::plugin::types::PluginError;
 use crate::error::invalid;
-use crate::core::cad_ops::create_component;
+use crate::core::cad_ops::{collect_created_bodies, create_component};
 use crate::core::pipeline::radial_dir;
 use crate::store::cmd;
 use serde_json::{json, Map, Value};
@@ -216,7 +216,7 @@ pub(super) fn build_platform(
             }
         }
 
-        // 3. 踢脚板（H=toeboard_h=100 mm，沿外缘）
+        // 3. 踢脚板（H=toeboard_h=100 mm，沿外缘）+ 非整圈两端封口护栏与端头踢脚板
         let kick_b = format!("{bname}_踢脚板");
         if full_ring {
             cmd(
@@ -269,7 +269,146 @@ pub(super) fn build_platform(
         }
         tools.push(kick_b);
 
-        // 4. 平台下部真实三角斜撑牛腿（径向-轴向平面内画直角三角形，沿切向拉伸 16 mm 厚）+ 环形阵列
+        // 非 360° 扇形平台两端封口护栏（内侧立柱 + 上下径向横杆 + 端头踢脚板）
+        if !full_ring {
+            let r_end_in = r_in + 25.0;
+            let end_rail_len = (post_r - r_end_in).max(50.0);
+            for (ei, &end_ang) in [a_start, a_start + arc_deg].iter().enumerate() {
+                let dr = radial_dir(end_ang);
+                // 内侧端头立柱
+                let ep = format!("{bname}_端头立柱{ei}");
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": sei_p.rail_tube_diameter_mm * 0.5,
+                        "height": rail_h,
+                        "base": pt3_at(x_abs + deck_t - 1.0, end_ang, r_end_in),
+                        "axis": [1.0, 0.0, 0.0],
+                        "operation": "new",
+                        "body_name": ep,
+                    }),
+                )?;
+                tools.push(ep);
+                // 端头顶部扶手与中间横杆（沿径向从 r_end_in 连通至外缘立柱 post_r）
+                for &(h_off, rad, tag) in &[
+                    (rail_h, 16.0, "端头扶手"),
+                    (rail_h * 0.5, 12.5, "端头横杆"),
+                ] {
+                    let er = format!("{bname}_{tag}{ei}");
+                    cmd(
+                        "solid.cylinder",
+                        json!({
+                            "radius": rad,
+                            "height": end_rail_len,
+                            "base": pt3_at(x_abs + deck_t + h_off, end_ang, r_end_in),
+                            "axis": dr,
+                            "operation": "new",
+                            "body_name": er,
+                        }),
+                    )?;
+                    tools.push(er);
+                }
+                // 端头踢脚板（厚 6 mm × 高 toeboard_h × 径向 r_in..r_ext）
+                let ek = format!("{bname}_端头踢脚板{ei}");
+                let sk_ek = format!("草图_端头踢脚板_{comp_id}_{ei}");
+                cmd(
+                    "sketch.create",
+                    json!({
+                        "plane": {
+                            "origin": pt3_at(x_abs + deck_t - 1.0, end_ang, r_in),
+                            "x_dir": dr,
+                            "y_dir": [1.0, 0.0, 0.0],
+                        },
+                        "name": sk_ek,
+                    }),
+                )?;
+                let radial_w = (r_ext - r_in).max(50.0);
+                cmd(
+                    "sketch.line",
+                    json!({
+                        "points": [
+                            [0.0, 0.0],
+                            [radial_w, 0.0],
+                            [radial_w, toeboard_h],
+                            [0.0, toeboard_h],
+                        ],
+                        "closed": true,
+                    }),
+                )?;
+                cmd(
+                    "solid.extrude",
+                    json!({
+                        "sketch": sk_ek,
+                        "distance": 6.0,
+                        "start_offset": -3.0,
+                        "direction": "positive",
+                        "operation": "new",
+                        "body_name": ek,
+                    }),
+                )?;
+                tools.push(ek);
+            }
+        }
+
+        // 3b. 走道板内外缘包边裙边/角钢（沿走道板下方延伸 65 mm，提升视觉与结构刚度）
+        for &(r_edge_in, r_edge_out, tag) in &[
+            (r_ext - 8.0, r_ext, "外包边框"),
+            (r_in, r_in + 8.0, "内包边框"),
+        ] {
+            let rim_b = format!("{bname}_{tag}");
+            if full_ring {
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": r_edge_out,
+                        "height": 65.0,
+                        "base": [x_abs - 64.0, 0.0, 0.0],
+                        "axis": [1.0, 0.0, 0.0],
+                        "operation": "new",
+                        "body_name": rim_b,
+                    }),
+                )?;
+                cmd(
+                    "solid.cylinder",
+                    json!({
+                        "radius": r_edge_in,
+                        "height": 85.0,
+                        "base": [x_abs - 74.0, 0.0, 0.0],
+                        "axis": [1.0, 0.0, 0.0],
+                        "operation": "cut",
+                        "targets": [rim_b],
+                    }),
+                )?;
+            } else {
+                let segs = ((arc_deg / 15.0).ceil() as usize).clamp(4, 24);
+                let mut rpts = Vec::with_capacity((segs + 1) * 2);
+                for i in 0..=segs {
+                    let ang = a_start + arc_deg * (i as f64) / (segs as f64);
+                    rpts.push(yz_at(ang, r_edge_out));
+                }
+                for i in (0..=segs).rev() {
+                    let ang = a_start + arc_deg * (i as f64) / (segs as f64);
+                    rpts.push(yz_at(ang, r_edge_in));
+                }
+                let sk_rim = format!("草图_{tag}_{comp_id}");
+                cmd("sketch.create", json!({ "plane": "YZ", "name": sk_rim }))?;
+                cmd("sketch.line", json!({ "points": rpts, "closed": true }))?;
+                cmd(
+                    "solid.extrude",
+                    json!({
+                        "sketch": sk_rim,
+                        "distance": 65.0,
+                        "start_offset": x_abs - 64.0,
+                        "direction": "positive",
+                        "operation": "new",
+                        "body_name": rim_b,
+                    }),
+                )?;
+            }
+            tools.push(rim_b);
+        }
+
+        // 4. 平台下部加强型牛腿托架（16 mm 三角腹板 + 顶缘支撑翼板 + 壳体贴壁立垫板）+ 环形阵列
         let brk0_ang = if n_brackets == 1 {
             input.angle_deg
         } else {
@@ -312,6 +451,90 @@ pub(super) fn build_platform(
                 "direction": "positive",
                 "operation": "new",
                 "body_name": bb0,
+            }),
+        )?;
+        // 顶缘水平支撑翼板（径向 brk_r0..brk_r0+brk_reach，切向宽 64 mm，厚 10 mm，紧贴走道板底面）
+        let flg_top = format!("{bname}_托架翼板0");
+        let sk_ft = format!("草图_托架翼板_{comp_id}_0");
+        cmd(
+            "sketch.create",
+            json!({
+                "plane": {
+                    "origin": [x_abs - 10.0, d_brk[1] * brk_r0, d_brk[2] * brk_r0],
+                    "x_dir": [0.0, d_brk[1], d_brk[2]],
+                    "y_dir": [1.0, 0.0, 0.0],
+                },
+                "name": sk_ft,
+            }),
+        )?;
+        cmd(
+            "sketch.line",
+            json!({
+                "points": [
+                    [0.0, 0.0],
+                    [brk_reach, 0.0],
+                    [brk_reach, 11.0],
+                    [0.0, 11.0],
+                ],
+                "closed": true,
+            }),
+        )?;
+        cmd(
+            "solid.extrude",
+            json!({
+                "sketch": sk_ft,
+                "distance": 64.0,
+                "start_offset": -32.0,
+                "direction": "positive",
+                "operation": "new",
+                "body_name": flg_top,
+            }),
+        )?;
+        // 壳体贴壁立垫板（径向 brk_r0-2..brk_r0+10，轴向 x_abs-350..x_abs+2，切向宽 100 mm）
+        let wall_pad = format!("{bname}_托架垫板0");
+        let sk_wp = format!("草图_托架垫板_{comp_id}_0");
+        cmd(
+            "sketch.create",
+            json!({
+                "plane": {
+                    "origin": [x_abs, d_brk[1] * brk_r0, d_brk[2] * brk_r0],
+                    "x_dir": [0.0, d_brk[1], d_brk[2]],
+                    "y_dir": [1.0, 0.0, 0.0],
+                },
+                "name": sk_wp,
+            }),
+        )?;
+        cmd(
+            "sketch.line",
+            json!({
+                "points": [
+                    [-2.0, -350.0],
+                    [10.0, -350.0],
+                    [10.0, 2.0],
+                    [-2.0, 2.0],
+                ],
+                "closed": true,
+            }),
+        )?;
+        cmd(
+            "solid.extrude",
+            json!({
+                "sketch": sk_wp,
+                "distance": 100.0,
+                "start_offset": -50.0,
+                "direction": "positive",
+                "operation": "new",
+                "body_name": wall_pad,
+            }),
+        )?;
+        cmd(
+            "solid.combine",
+            json!({
+                "target": bb0,
+                "tools": [flg_top, wall_pad],
+                "operation": "join",
+                "touching": "one_body",
+                "keep_tools": false,
             }),
         )?;
         tools.push(bb0.clone());
@@ -432,9 +655,8 @@ pub(super) fn build_ladder(
     };
 
     // 1. 左、右双梯梁（SEI 60×10 扁钢截面，单张 YZ 草图一次挤出，仅 3 次调用）
-    // Preview 模式无 file 命令组权限，禁止调用 sketch.insert_dxf（拒绝会毒化整次事务），
-    // 故 preview 下改用原生 sketch.line，正式提交走高速 DXF 单次挤出。
-    if preview {
+    let mut extra_rails: Vec<String> = Vec::new();
+    let main_rail = if preview {
         let sk_r = format!("草图_爬梯边梁_{cid}");
         cmd("sketch.create", json!({ "plane": "YZ", "name": sk_r }))?;
         for &side in &[-half_w, half_w] {
@@ -447,7 +669,7 @@ pub(super) fn build_ladder(
             let pts: Vec<[f64; 2]> = corners.iter().map(|c| [c[1], c[2]]).collect();
             cmd("sketch.line", json!({ "points": pts, "closed": true }))?;
         }
-        cmd(
+        let rep_rail = cmd(
             "solid.extrude",
             json!({
                 "sketch": sk_r,
@@ -458,6 +680,12 @@ pub(super) fn build_ladder(
                 "body_name": bname,
             }),
         )?;
+        let rail_bodies = collect_created_bodies(&rep_rail, &bname);
+        let head = rail_bodies.first().cloned().unwrap_or_else(|| bname.clone());
+        if rail_bodies.len() > 1 {
+            extra_rails.extend(rail_bodies.into_iter().skip(1));
+        }
+        head
     } else {
         let mut rail_dxf = String::new();
         for &side in &[-half_w, half_w] {
@@ -482,7 +710,7 @@ pub(super) fn build_ladder(
             "sketch.insert_dxf",
             json!({ "sketch": sk_r, "text": dxf_wrap(&rail_dxf), "units": "mm", "fixed": true }),
         )?;
-        cmd(
+        let rep_rail = cmd(
             "solid.extrude",
             json!({
                 "sketch": sk_r,
@@ -493,13 +721,22 @@ pub(super) fn build_ladder(
                 "body_name": bname,
             }),
         )?;
-    }
+        let rail_bodies = collect_created_bodies(&rep_rail, &bname);
+        let head = rail_bodies.first().cloned().unwrap_or_else(|| bname.clone());
+        if rail_bodies.len() > 1 {
+            extra_rails.extend(rail_bodies.into_iter().skip(1));
+        }
+        head
+    };
+    let bname = main_rail;
 
     if !preview {
-        let mut tools: Vec<String> = Vec::new();
+        let mut conn_bodies: Vec<String> = Vec::new();
+        let mut hoop_bodies: Vec<String> = Vec::new();
+        let mut cv_bodies: Vec<String> = Vec::new();
 
-        // 2. 全数量 Ø20 踏棍（GB 4053.1-2025 / SEI D-CV510901C-2024，300 mm 步距）：单张 DXF 一次挤出（50次→3次）
-        {
+        // 2. 全数量 Ø20 踏棍（GB 4053.1-2025 / SEI D-CV510901C-2024，300 mm 步距）：单张 DXF 一次挤出
+        let rung_bodies = {
             let mut rung_dxf = String::new();
             let rr = sei_l.rung_diameter_mm * 0.5;
             for i in 0..rung_count {
@@ -523,7 +760,7 @@ pub(super) fn build_ladder(
                 "sketch.insert_dxf",
                 json!({ "sketch": sk_rg, "text": dxf_wrap(&rung_dxf), "units": "mm", "fixed": true }),
             )?;
-            cmd(
+            let rep_rung = cmd(
                 "solid.extrude",
                 json!({
                     "sketch": sk_rg,
@@ -533,11 +770,11 @@ pub(super) fn build_ladder(
                     "body_name": rb,
                 }),
             )?;
-            tools.push(rb);
-        }
+            collect_created_bodies(&rep_rung, &rb)
+        };
 
-        // 3. 撑脚拉杆（每 1500 mm 一对，首尾必设）：单张 DXF 一次挤出（20次→3次）
-        {
+        // 3. 撑脚拉杆（每 1500 mm 一对，首尾必设）：单张 DXF 一次挤出
+        let tie_bodies = {
             let n_ties = ((len / 1500.0).ceil() as usize + 1).clamp(2, 10);
             let mut tie_dxf = String::new();
             for i in 0..n_ties {
@@ -565,7 +802,7 @@ pub(super) fn build_ladder(
                 "sketch.insert_dxf",
                 json!({ "sketch": sk_t, "text": dxf_wrap(&tie_dxf), "units": "mm", "fixed": true }),
             )?;
-            cmd(
+            let rep_tie = cmd(
                 "solid.extrude",
                 json!({
                     "sketch": sk_t,
@@ -575,8 +812,8 @@ pub(super) fn build_ladder(
                     "body_name": tb,
                 }),
             )?;
-            tools.push(tb);
-        }
+            collect_created_bodies(&rep_tie, &tb)
+        };
 
         // 4. GB 4053.1-2025 / SEI D-CV510901C-2024 Ø700 安全护笼：
         // 顶圈上沿严格平齐平台栏杆顶高（x_abs + len + top_handrail_h），立杆不超伸；
@@ -603,7 +840,7 @@ pub(super) fn build_ladder(
                 "sketch.insert_dxf",
                 json!({ "sketch": sk_cv, "text": dxf_wrap(&cv_dxf), "units": "mm", "fixed": true }),
             )?;
-            cmd(
+            let rep_cv = cmd(
                 "solid.extrude",
                 json!({
                     "sketch": sk_cv,
@@ -614,7 +851,7 @@ pub(super) fn build_ladder(
                     "body_name": cv_b,
                 }),
             )?;
-            tools.push(cv_b);
+            cv_bodies = collect_created_bodies(&rep_cv, &cv_b);
 
             // 4b) 全部水平护笼圈（50×6 扁钢，间距 900 mm，首圈底平 x_c0、顶圈顶平 x_c1）：单张 XY 草图一次回转 190°
             let n_hoops = ((cage_h / sei_c.hoop_spacing_mm).ceil() as usize + 1).clamp(2, 24);
@@ -632,23 +869,25 @@ pub(super) fn build_ladder(
                 "sketch.insert_dxf",
                 json!({ "sketch": sk_ch, "text": dxf_wrap(&ch_dxf), "units": "mm", "fixed": true }),
             )?;
-            cmd(
+            let rep_ch = cmd(
                 "solid.revolve",
                 json!({
                     "sketch": sk_ch,
                     "axis": { "type": "world", "axis": "X" },
-                    "angle": 190.0,
+                    "angle": 184.0,
                     "symmetric": true,
                     "profiles": "all",
                     "operation": "new",
                     "body_name": ch_b,
                 }),
             )?;
+            hoop_bodies = collect_created_bodies(&rep_ch, &ch_b);
+            // 同步旋转并平移全部多轮廓水平护笼圈，避免第 2~N 道环滞留在原点
             if input.angle_deg.abs() > 1e-6 {
                 cmd(
                     "solid.move",
                     json!({
-                        "bodies": [ch_b],
+                        "bodies": hoop_bodies,
                         "origin": [0.0, 0.0, 0.0],
                         "axis": [1.0, 0.0, 0.0],
                         "angle": -input.angle_deg,
@@ -658,27 +897,26 @@ pub(super) fn build_ladder(
             cmd(
                 "solid.move",
                 json!({
-                    "bodies": [ch_b],
+                    "bodies": hoop_bodies,
                     "translate": [0.0, d[1] * r_center, d[2] * r_center],
                 }),
             )?;
-            tools.push(ch_b);
 
-            // 4c) 护笼水平圈与梯框/出口扶手左右连接扁钢（50×6，自梯框边柱延伸至 Ø700 护笼环，每圈均稳固收口）
+            // 4c) 护笼水平圈与梯框/出口扶手左右连接扁钢（48×6，上下内缩 1 mm 打破与水平环顶底面共面，切向收至 r_cage 避免相切）
             let mut conn_dxf = String::new();
             for h in 0..n_hoops {
                 let xh = hoop_x0 + (hoop_x1 - hoop_x0) * (h as f64) / ((n_hoops - 1) as f64);
                 conn_dxf.push_str(&dxf_rect(
-                    xh - 25.0,
-                    -(r_cage + 3.0),
-                    xh + 25.0,
-                    -(half_w - 5.0),
+                    xh - 24.0,
+                    -r_cage,
+                    xh + 24.0,
+                    -(half_w - 6.0),
                 ));
                 conn_dxf.push_str(&dxf_rect(
-                    xh - 25.0,
-                    half_w - 5.0,
-                    xh + 25.0,
-                    r_cage + 3.0,
+                    xh - 24.0,
+                    half_w - 6.0,
+                    xh + 24.0,
+                    r_cage,
                 ));
             }
             let sk_cc = format!("草图_护笼连接_{cid}");
@@ -698,7 +936,7 @@ pub(super) fn build_ladder(
                 "sketch.insert_dxf",
                 json!({ "sketch": sk_cc, "text": dxf_wrap(&conn_dxf), "units": "mm", "fixed": true }),
             )?;
-            cmd(
+            let rep_cc = cmd(
                 "solid.extrude",
                 json!({
                     "sketch": sk_cc,
@@ -708,19 +946,44 @@ pub(super) fn build_ladder(
                     "body_name": cc_b,
                 }),
             )?;
-            tools.push(cc_b);
+            conn_bodies = collect_created_bodies(&rep_cc, &cc_b);
         }
 
-        cmd(
-            "solid.combine",
-            json!({
-                "target": bname,
-                "tools": tools,
-                "operation": "join",
-                "touching": "one_body",
-                "keep_tools": false,
-            }),
-        )?;
+        // 分步按物理连通顺序稳健合并，避免 70+ 实体一次性 union_all 触发 SMLib 拓扑冲突
+        // 第一步：梯子本体（左梯梁 + 踏棍 + 右梯梁 + 撑脚）
+        let mut frame_tools: Vec<String> = Vec::new();
+        frame_tools.extend(rung_bodies);
+        frame_tools.extend(extra_rails);
+        frame_tools.extend(tie_bodies);
+        frame_tools.retain(|name| name != &bname);
+        if !frame_tools.is_empty() {
+            cmd(
+                "solid.combine",
+                json!({
+                    "target": bname,
+                    "tools": frame_tools,
+                    "operation": "join",
+                    "touching": "one_body",
+                    "keep_tools": false,
+                }),
+            )?;
+        }
+        // 第二步：护笼组件依次合入（连接扁钢 → 水平护笼环 → 护笼竖筋）
+        for mut group in [conn_bodies, hoop_bodies, cv_bodies] {
+            group.retain(|name| name != &bname);
+            if !group.is_empty() {
+                cmd(
+                    "solid.combine",
+                    json!({
+                        "target": bname,
+                        "tools": group,
+                        "operation": "join",
+                        "touching": "one_body",
+                        "keep_tools": false,
+                    }),
+                )?;
+            }
+        }
     }
 
     let top_handrail_h = crate::standards::data::vcad_platform_data::gb4053_rail_height_mm(x_abs + len);

@@ -73,6 +73,8 @@ pub(super) struct VerticalSupportCtx<'a> {
     pub t_shell: f64,
     pub r_out: f64,
     pub x_abs: f64,
+    /// 裙座对接侧紧邻封头的直边高度（mm），无紧邻曲面封头时为 0
+    pub adjacent_head_h2_mm: f64,
     pub preview: bool,
 }
 
@@ -92,7 +94,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
     }
 
     let mut doc = store::open(input.if_revision)?;
-    let (slot, di, t_shell) = {
+    let (slot, di, t_shell, adjacent_head_h2_mm) = {
         let assembly = doc.assembly().cloned().unwrap_or_default();
         let slots =
             topology::layout(&assembly.main_components).map_err(|e| invalid("assembly", e))?;
@@ -132,7 +134,42 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         } else {
             d
         };
-        (slot, di, t)
+        let sk_dir = input
+            .direction
+            .as_deref()
+            .unwrap_or("-X")
+            .to_ascii_uppercase();
+        let target_seam = if sk_dir == "+X" {
+            slot.end_mm()
+        } else {
+            slot.start_mm
+        };
+        // 查找紧贴裙座接缝端的曲面封头直边高度 h2，消除裙座顶缘与封头直边的共面 Z-fighting
+        let adj_h2 = assembly
+            .main_components
+            .iter()
+            .filter(|mc| {
+                matches!(
+                    mc.kind.as_str(),
+                    "elliptical_head" | "spherical_head" | "dished_head"
+                )
+            })
+            .filter_map(|mc| {
+                let s = slots.iter().find(|sl| sl.id == mc.id)?;
+                let seam_match = if sk_dir == "+X" {
+                    (s.start_mm - target_seam).abs() < 1.0
+                } else {
+                    (s.end_mm() - target_seam).abs() < 1.0
+                };
+                if seam_match {
+                    mc.params.get("straight_flange_mm").and_then(Value::as_f64)
+                } else {
+                    None
+                }
+            })
+            .next()
+            .unwrap_or(0.0);
+        (slot, di, t, adj_h2)
     };
 
     let r_out = di / 2.0 + t_shell;
@@ -164,6 +201,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         t_shell,
         r_out,
         x_abs,
+        adjacent_head_h2_mm,
         preview,
     };
 

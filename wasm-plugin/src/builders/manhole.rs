@@ -67,8 +67,14 @@ struct ManholeInput {
     if_revision: Option<u64>,
 }
 
-/// 生成垂直于 axis 的右手正交基 (u, v)，满足 u × v = axis，且 u 取水平切向。
-fn ortho_basis(axis: [f64; 3]) -> ([f64; 3], [f64; 3]) {
+/// 生成垂直于 axis 的右手正交基 (u, v)，满足 u × v = axis。
+/// 立式容器筒壁侧面安装时，取 v = +X（旋 -90° 后为竖直向上 +Z），u 为水平切向（铰链在 3/9 点钟水平侧开）。
+fn ortho_basis_for(axis: [f64; 3], is_vertical: bool) -> ([f64; 3], [f64; 3]) {
+    if is_vertical && axis[0].abs() < 0.9 {
+        let v = [1.0, 0.0, 0.0];
+        let u = normalize3([0.0, -axis[2], axis[1]]);
+        return (u, v);
+    }
     let horiz = if axis[0].abs() < 0.9 {
         [1.0, 0.0, 0.0]
     } else {
@@ -88,6 +94,11 @@ fn ortho_basis(axis: [f64; 3]) -> ([f64; 3], [f64; 3]) {
         axis[0] * u[1] - axis[1] * u[0],
     ];
     (u, v)
+}
+
+#[inline]
+fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
 /// 在 (u, axis) 平面内加一块带外端圆弧头的耳板/支承板，厚度沿 v 方向。
@@ -125,19 +136,20 @@ fn add_hinge_lug(
     let yc = (y0 + y1) * 0.5;
     let r_head = ((y1 - y0) * 0.5).max(8.0);
     let xc = (x1 - r_head).max(x0 + 4.0);
-    let mut pts = vec![[x0, y0], [xc, y0]];
-    for i in 1..6 {
-        let th = -std::f64::consts::FRAC_PI_2 + (i as f64) * std::f64::consts::PI / 6.0;
-        pts.push([xc + r_head * th.cos(), yc + r_head * th.sin()]);
-    }
-    pts.push([xc, y1]);
-    pts.push([x0, y1]);
+    // 使用原生解析圆弧绘制光滑外圆弧耳头（消除多段折线棱角）
+    cmd("sketch.line", json!({ "points": [[x0, y0], [xc, y0]] }))?;
+    cmd(
+        "sketch.arc.center_point",
+        json!({
+            "center": [xc, yc],
+            "start": [xc, y0],
+            "end": [xc, y1],
+            "clockwise": false,
+        }),
+    )?;
     cmd(
         "sketch.line",
-        json!({
-            "points": pts,
-            "closed": true,
-        }),
+        json!({ "points": [[xc, y1], [x0, y1], [x0, y0]] }),
     )?;
     cmd(
         "solid.extrude",
@@ -611,23 +623,30 @@ fn add_stepped_flange_lug(
     )?;
     let x_step = (x_edge + 3.0).min(pin_x - r_head * 0.2);
     let y_bot = y_flange_lo.min(pin_y - r_head);
-    let mut pts = vec![
-        [x_root, y_bot],
-        [pin_x, pin_y - r_head],
-    ];
-    for i in 1..6 {
-        let th = -std::f64::consts::FRAC_PI_2 + (i as f64) * std::f64::consts::PI / 6.0;
-        pts.push([pin_x + r_head * th.cos(), pin_y + r_head * th.sin()]);
-    }
-    pts.push([pin_x, pin_y + r_head]);
-    pts.push([x_step, pin_y + r_head]);
-    pts.push([x_step, y_flange_hi]);
-    pts.push([x_root, y_flange_hi]);
+    // 使用原生解析圆弧绘制光滑半圆耳头
+    cmd(
+        "sketch.line",
+        json!({ "points": [[x_root, y_bot], [pin_x, pin_y - r_head]] }),
+    )?;
+    cmd(
+        "sketch.arc.center_point",
+        json!({
+            "center": [pin_x, pin_y],
+            "start": [pin_x, pin_y - r_head],
+            "end": [pin_x, pin_y + r_head],
+            "clockwise": false,
+        }),
+    )?;
     cmd(
         "sketch.line",
         json!({
-            "points": pts,
-            "closed": true,
+            "points": [
+                [pin_x, pin_y + r_head],
+                [x_step, pin_y + r_head],
+                [x_step, y_flange_hi],
+                [x_root, y_flange_hi],
+                [x_root, y_bot],
+            ],
         }),
     )?;
     cmd(
@@ -716,7 +735,15 @@ fn add_four_lug_hinge(
         )?;
     }
 
-    let pin_len = 2.0 * half_l + 24.0;
+    // 销轴 + +v 端扁圆销头 + -v 端紧贴垫圈与底部开口销（零悬空）
+    let washer_r = (pin_r * 1.85).min(r_head - 1.0);
+    let washer_t = 3.0;
+    let head_r = (pin_r * 1.45).min(r_head - 1.0);
+    let head_t = (pin_r * 0.55).clamp(5.0, 9.0);
+    let cotter_r = (pin_r * 0.22).clamp(2.0, 3.5);
+    let cotter_len = pin_r * 3.0;
+    let pin_bot_off = -(half_l + washer_t + cotter_r * 3.0 + 3.0);
+    let pin_len = (half_l + head_t * 0.5) - pin_bot_off;
     let pin_pt = [
         base_pt[0] + u[0] * hinge_u + axis[0] * cover_mid,
         base_pt[1] + u[1] * hinge_u + axis[1] * cover_mid,
@@ -728,40 +755,65 @@ fn add_four_lug_hinge(
             "radius": pin_r,
             "height": pin_len,
             "base": [
-                pin_pt[0] - v[0] * (pin_len * 0.5),
-                pin_pt[1] - v[1] * (pin_len * 0.5),
-                pin_pt[2] - v[2] * (pin_len * 0.5),
+                pin_pt[0] + v[0] * pin_bot_off,
+                pin_pt[1] + v[1] * pin_bot_off,
+                pin_pt[2] + v[2] * pin_bot_off,
             ],
             "axis": v,
             "operation": "join",
             "targets": [body],
         }),
     )?;
-    // 销轴两端标准垫圈（紧贴外侧盖板耳板外表面）
-    let washer_r = (pin_r * 1.85).min(r_head - 1.0);
-    let washer_t = 3.0;
-    for sgn in [-1.0_f64, 1.0_f64] {
-        let w_start = if sgn > 0.0 {
-            half_l + 0.5
-        } else {
-            -(half_l + 0.5 + washer_t)
-        };
-        cmd(
-            "solid.cylinder",
-            json!({
-                "radius": washer_r,
-                "height": washer_t,
-                "base": [
-                    pin_pt[0] + v[0] * w_start,
-                    pin_pt[1] + v[1] * w_start,
-                    pin_pt[2] + v[2] * w_start,
-                ],
-                "axis": v,
-                "operation": "join",
-                "targets": [body],
-            }),
-        )?;
-    }
+    // +v 端扁圆销头（紧贴上耳板外表面 +half_l）
+    cmd(
+        "solid.cylinder",
+        json!({
+            "radius": head_r,
+            "height": head_t,
+            "base": [
+                pin_pt[0] + v[0] * half_l,
+                pin_pt[1] + v[1] * half_l,
+                pin_pt[2] + v[2] * half_l,
+            ],
+            "axis": v,
+            "operation": "join",
+            "targets": [body],
+        }),
+    )?;
+    // -v 端标准平垫圈（紧贴下耳板外表面 -half_l，消除 0.5 mm 悬空）
+    let w_start = -(half_l + washer_t);
+    cmd(
+        "solid.cylinder",
+        json!({
+            "radius": washer_r,
+            "height": washer_t,
+            "base": [
+                pin_pt[0] + v[0] * w_start,
+                pin_pt[1] + v[1] * w_start,
+                pin_pt[2] + v[2] * w_start,
+            ],
+            "axis": v,
+            "operation": "join",
+            "targets": [body],
+        }),
+    )?;
+    // -v 端开口销（紧贴垫圈下表面）
+    let cotter_v = -(half_l + washer_t + cotter_r);
+    cmd(
+        "solid.cylinder",
+        json!({
+            "radius": cotter_r,
+            "height": cotter_len,
+            "base": [
+                pin_pt[0] + v[0] * cotter_v - u[0] * (cotter_len * 0.5),
+                pin_pt[1] + v[1] * cotter_v - u[1] * (cotter_len * 0.5),
+                pin_pt[2] + v[2] * cotter_v - u[2] * (cotter_len * 0.5),
+            ],
+            "axis": u,
+            "operation": "join",
+            "targets": [body],
+        }),
+    )?;
     Ok(())
 }
 
@@ -827,8 +879,16 @@ fn add_three_lug_hinge(
         cover_lug_t,
     )?;
 
+    // 销轴 + +v 端扁圆销头 + -v 端紧贴垫圈与底部开口销（零悬空）
     let outer_half = v_off + lug_t * 0.5;
-    let pin_len = 2.0 * outer_half + 18.0;
+    let washer_r = (pin_r * 1.8).min(r_head - 1.0);
+    let washer_t = 2.5;
+    let head_r = (pin_r * 1.45).min(r_head - 1.0);
+    let head_t = (pin_r * 0.55).clamp(5.0, 9.0);
+    let cotter_r = (pin_r * 0.22).clamp(2.0, 3.5);
+    let cotter_len = pin_r * 3.0;
+    let pin_bot_off = -(outer_half + washer_t + cotter_r * 3.0 + 3.0);
+    let pin_len = (outer_half + head_t * 0.5) - pin_bot_off;
     let pin_pt = [
         base_pt[0] + u[0] * hinge_u + axis[0] * cover_mid,
         base_pt[1] + u[1] * hinge_u + axis[1] * cover_mid,
@@ -840,39 +900,62 @@ fn add_three_lug_hinge(
             "radius": pin_r,
             "height": pin_len,
             "base": [
-                pin_pt[0] - v[0] * (pin_len * 0.5),
-                pin_pt[1] - v[1] * (pin_len * 0.5),
-                pin_pt[2] - v[2] * (pin_len * 0.5),
+                pin_pt[0] + v[0] * pin_bot_off,
+                pin_pt[1] + v[1] * pin_bot_off,
+                pin_pt[2] + v[2] * pin_bot_off,
             ],
             "axis": v,
             "operation": "join",
             "targets": [body],
         }),
     )?;
-    let washer_r = (pin_r * 1.8).min(r_head - 1.0);
-    let washer_t = 2.5;
-    for sgn in [-1.0_f64, 1.0_f64] {
-        let w_start = if sgn > 0.0 {
-            outer_half + 0.5
-        } else {
-            -(outer_half + 0.5 + washer_t)
-        };
-        cmd(
-            "solid.cylinder",
-            json!({
-                "radius": washer_r,
-                "height": washer_t,
-                "base": [
-                    pin_pt[0] + v[0] * w_start,
-                    pin_pt[1] + v[1] * w_start,
-                    pin_pt[2] + v[2] * w_start,
-                ],
-                "axis": v,
-                "operation": "join",
-                "targets": [body],
-            }),
-        )?;
-    }
+    cmd(
+        "solid.cylinder",
+        json!({
+            "radius": head_r,
+            "height": head_t,
+            "base": [
+                pin_pt[0] + v[0] * outer_half,
+                pin_pt[1] + v[1] * outer_half,
+                pin_pt[2] + v[2] * outer_half,
+            ],
+            "axis": v,
+            "operation": "join",
+            "targets": [body],
+        }),
+    )?;
+    let w_start = -(outer_half + washer_t);
+    cmd(
+        "solid.cylinder",
+        json!({
+            "radius": washer_r,
+            "height": washer_t,
+            "base": [
+                pin_pt[0] + v[0] * w_start,
+                pin_pt[1] + v[1] * w_start,
+                pin_pt[2] + v[2] * w_start,
+            ],
+            "axis": v,
+            "operation": "join",
+            "targets": [body],
+        }),
+    )?;
+    let cotter_v = -(outer_half + washer_t + cotter_r);
+    cmd(
+        "solid.cylinder",
+        json!({
+            "radius": cotter_r,
+            "height": cotter_len,
+            "base": [
+                pin_pt[0] + v[0] * cotter_v - u[0] * (cotter_len * 0.5),
+                pin_pt[1] + v[1] * cotter_v - u[1] * (cotter_len * 0.5),
+                pin_pt[2] + v[2] * cotter_v - u[2] * (cotter_len * 0.5),
+            ],
+            "axis": u,
+            "operation": "join",
+            "targets": [body],
+        }),
+    )?;
     Ok(())
 }
 
@@ -1128,7 +1211,11 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
         t_parent
     };
 
-    let (u, v) = ortho_basis(axis);
+    let is_vertical = doc
+        .assembly()
+        .map(|a| a.orientation.eq_ignore_ascii_case("vertical"))
+        .unwrap_or(false);
+    let (u, v) = ortho_basis_for(axis, is_vertical);
 
     let mut fastener_bodies: Vec<String> = Vec::new();
     if is_elliptical_21526 {
@@ -1913,8 +2000,13 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                             base_pt[1] + u[1] * hinge_u + axis[1] * anchor_z,
                             base_pt[2] + u[2] * hinge_u + axis[2] * anchor_z,
                         ];
-                        let side_mounted = axis[2].abs() < 0.85;
-                        let up_dir = if side_mounted { [0.0, 0.0, 1.0] } else { axis };
+                        let world_up = if is_vertical {
+                            [1.0, 0.0, 0.0]
+                        } else {
+                            [0.0, 0.0, 1.0]
+                        };
+                        let side_mounted = dot3(axis, world_up).abs() < 0.85;
+                        let up_dir = if side_mounted { world_up } else { axis };
 
                         let sleeve_base = [
                             anchor_pt[0] - up_dir[0] * (sleeve_h * 0.5),
@@ -1955,15 +2047,22 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                             500.0
                         };
                         if side_mounted {
-                            let cover_world_z = base_pt[2] + axis[2] * cover_mid;
-                            let post_top_z = cover_world_z + davit_h3;
-                            let post_total_h = (post_top_z - sleeve_base[2]).max(sleeve_h + 120.0);
-                            let arm_start =
-                                [anchor_pt[0], anchor_pt[1], sleeve_base[2] + post_total_h];
+                            let cover_pt = pt_along(cover_mid);
+                            let cover_h = dot3(cover_pt, up_dir);
+                            let sleeve_h_proj = dot3(sleeve_base, up_dir);
+                            let post_top_h = cover_h + davit_h3;
+                            let post_total_h = (post_top_h - sleeve_h_proj).max(sleeve_h + 120.0);
+                            let target_top_h = sleeve_h_proj + post_total_h;
+                            let anchor_h = dot3(anchor_pt, up_dir);
+                            let arm_start = [
+                                anchor_pt[0] + up_dir[0] * (target_top_h - anchor_h),
+                                anchor_pt[1] + up_dir[1] * (target_top_h - anchor_h),
+                                anchor_pt[2] + up_dir[2] * (target_top_h - anchor_h),
+                            ];
                             let arm_end = [
-                                base_pt[0] + axis[0] * cover_mid,
-                                base_pt[1] + axis[1] * cover_mid,
-                                arm_start[2],
+                                cover_pt[0] + up_dir[0] * (target_top_h - cover_h),
+                                cover_pt[1] + up_dir[1] * (target_top_h - cover_h),
+                                cover_pt[2] + up_dir[2] * (target_top_h - cover_h),
                             ];
                             let dx = arm_end[0] - arm_start[0];
                             let dy = arm_end[1] - arm_start[1];
@@ -1983,14 +2082,19 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                                 arm_r,
                                 arm_r,
                             )?;
-                            let eye_bottom_z = cover_world_z + flange_od * 0.5 - 15.0;
-                            let eye_h = (arm_end[2] - eye_bottom_z).max(40.0);
+                            let eye_bottom_h = cover_h + flange_od * 0.5 - 15.0;
+                            let eye_h = (target_top_h - eye_bottom_h).max(40.0);
+                            let eye_base = [
+                                arm_end[0] - up_dir[0] * eye_h,
+                                arm_end[1] - up_dir[1] * eye_h,
+                                arm_end[2] - up_dir[2] * eye_h,
+                            ];
                             cmd(
                                 "solid.cylinder",
                                 json!({
                                     "radius": (arm_r * 0.55).max(8.0),
                                     "height": eye_h,
-                                    "base": [arm_end[0], arm_end[1], eye_bottom_z],
+                                    "base": eye_base,
                                     "axis": up_dir,
                                     "operation": "join",
                                     "targets": [body],
@@ -2199,7 +2303,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                                 axis,
                                 v,
                                 bar_len_mm,
-                                height_mm,
+                                height_mm.max(57.0),
                                 leg_r_mm,
                             )?;
                         }
@@ -2227,7 +2331,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                             neg_u,
                             v,
                             bar_len_mm,
-                            height_mm + extra_len,
+                            height_mm.max(55.0) + extra_len,
                             leg_r_mm,
                         )?;
                     }
@@ -2261,7 +2365,7 @@ pub fn insert(raw: &Value) -> Result<Value, PluginError> {
                             axis,
                             v,
                             bar_len_mm,
-                            height_mm,
+                            height_mm.max(57.0),
                             leg_r_mm,
                         )?;
                     }
@@ -2499,6 +2603,25 @@ mod tests {
             let got = post_base[i] + rotated[i];
             let want = post_base[i] + post_dir[i] * 520.0 + arm_dir[i] * 391.7;
             assert!((got - want).abs() < 1e-6, "axis {i}: got={got} want={want}");
+        }
+    }
+
+    #[test]
+    fn ortho_basis_for_vertical_side_keeps_pin_axis_upward() {
+        for axis in [[0.0, 1.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.6, -0.8]] {
+            let (u, v) = ortho_basis_for(axis, true);
+            // 立式旋 -90° 前，v 必须严格沿 +X（旋后世界竖直向上 +Z）
+            assert_eq!(v, [1.0, 0.0, 0.0]);
+            // 验证右手正交：u × v == axis
+            let cross = [
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0],
+            ];
+            for i in 0..3 {
+                assert!((cross[i] - axis[i]).abs() < 1e-6);
+            }
+            assert!(dot3(u, axis).abs() < 1e-6);
         }
     }
 }
