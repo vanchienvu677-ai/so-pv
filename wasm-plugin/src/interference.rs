@@ -1470,4 +1470,84 @@ mod tests {
         assert!(rep.issues.iter().any(|i| i.kind == "rubber_lining_no_flange_turnover"));
         assert!(rep.issues.iter().any(|i| i.kind == "rubber_lining_small_nozzle"));
     }
+
+    #[test]
+    fn cross_parent_adjacent_nozzles_are_checked() {
+        let mut doc = Document::default();
+        let a = doc.assembly_mut();
+        a.main_components.push(MainComponent {
+            id: "shell_1".into(),
+            kind: "shell".into(),
+            component: "筒节1".into(),
+            params: json!({
+                "diameter_mm": 1600.0,
+                "nominal_thickness_mm": 12.0,
+                "length_mm": 2000.0
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: Map::new(),
+        });
+        a.main_components.push(MainComponent {
+            id: "head_2".into(),
+            kind: "elliptical_head".into(),
+            component: "右封头".into(),
+            params: json!({
+                "diameter_mm": 1600.0,
+                "nominal_thickness_mm": 12.0,
+                "straight_flange_mm": 40.0,
+                "direction": "+X"
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: Map::new(),
+        });
+        a.attachments.push(Attachment {
+            id: "noz_s".into(),
+            kind: "nozzle_manhole".into(),
+            parent_id: Some("shell_1".into()),
+            component: Some("NOZZLE_N1".into()),
+            params: json!({
+                "tag": "N1",
+                "dn": 100.0,
+                "pipe_od_mm": 114.3,
+                "flange_od_mm": 215.0,
+                "angle_deg": 0.0,
+                "axial_pos_mm": 1960.0,
+                "axial_ref": "left_tl",
+                "projection_mm": 200.0
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: Map::new(),
+        });
+        a.attachments.push(Attachment {
+            id: "noz_h".into(),
+            kind: "nozzle_manhole".into(),
+            parent_id: Some("head_2".into()),
+            component: Some("NOZZLE_N2".into()),
+            params: json!({
+                "tag": "N2",
+                "dn": 100.0,
+                "pipe_od_mm": 114.3,
+                "flange_od_mm": 215.0,
+                "angle_deg": 0.0,
+                "radial_offset_mm": 780.0,
+                "projection_mm": 200.0
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+            extra: Map::new(),
+        });
+        let rep = analyze(&doc, &CheckOptions::default());
+        assert!(
+            rep.issues.iter().any(|i| i.items.contains(&"N1".to_string()) && i.items.contains(&"N2".to_string())),
+            "跨主构件相邻管口应触发干涉/净距告警，实际 issues={:?}",
+            rep.issues
+        );
+    }
 }

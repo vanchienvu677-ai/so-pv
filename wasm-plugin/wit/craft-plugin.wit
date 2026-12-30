@@ -1,3 +1,5 @@
+// 来源说明：当前为 438 行历史副本，落后于 SolidCraft 0.77 上游（678 行，缺 control.usage / ui-v2 / screen@0.1）。
+// 后续如需引入剩余预算动态降级或按钮 enabled 绑定，再同步上游并切换 panel-dialog-plugin-v2 世界。
 package craft:plugin@0.2.0;
 
 // Capabilities are sets of the interfaces in this file. A plugin names the ones it needs in its

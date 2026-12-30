@@ -109,3 +109,49 @@ pub(crate) fn build_drawing_sheet(doc: &Document, params: &Value) -> Value {
         "markdown": full_markdown,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schema::Chamber;
+    use serde_json::Map;
+
+    #[test]
+    fn multi_chamber_outputs_all_chambers_table() {
+        let mut doc = Document::default();
+        doc.tech_spec.vessel_tag = "E-101".into();
+        doc.tech_spec.vessel_name = "管壳式换热器".into();
+        for (id, name, p, t, med) in [
+            ("c1", "壳程", 1.6, 150.0, "冷却水"),
+            ("c2", "管程", 2.5, 220.0, "工艺气"),
+        ] {
+            doc.tech_spec.chambers.push(Chamber {
+                id: id.into(),
+                name: name.into(),
+                vessel_category: "II".into(),
+                design_pressure_mpa: Some(p),
+                work_pressure_mpa: None,
+                design_temp_c: Some(t),
+                medium: Some(med.into()),
+                medium_group: Some("second".into()),
+                toxicity_hazard: None,
+                corrosion_allowance_mm: Some(2.0),
+                weld_efficiency: Some(0.85),
+                ndt_method: None,
+                ndt_ratio_pct: None,
+                ndt_grade: None,
+                pwht: None,
+                test_medium: Some("water".into()),
+                test_position: None,
+                test_pressure_mpa: None,
+                extra: Map::new(),
+            });
+        }
+        let sheet = build_drawing_sheet(&doc, &json!({}));
+        let md = sheet["tech_spec_markdown"].as_str().unwrap();
+        assert!(md.contains("各压力腔参数明细"));
+        assert!(md.contains("壳程"));
+        assert!(md.contains("管程"));
+        assert!(md.contains("工艺气"));
+    }
+}
