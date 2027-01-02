@@ -71,6 +71,17 @@ fn is_cs_like(cat: QuoteBomCategory) -> bool {
     matches!(cat, QuoteBomCategory::Cs)
 }
 
+/// 按报价归类统一累加重量或面积，确保 CS / SS304 / PP(PPH/PE) / FRP 全部进入汇总。
+fn accumulate_by_cat(sum: &mut BomSummary, cat: QuoteBomCategory, weight_kg: f64, area_m2: f64) {
+    match cat {
+        QuoteBomCategory::Cs => sum.cs_net_kg += weight_kg,
+        QuoteBomCategory::Ss304 => sum.ss304_kg += weight_kg,
+        QuoteBomCategory::Pp => sum.pp_m2 += area_m2,
+        QuoteBomCategory::Frp => sum.frp_m2 += area_m2,
+        _ => {}
+    }
+}
+
 fn tube_kg_per_m(od: f64, thk: f64, rho: f64) -> f64 {
     PI * (od - thk).max(0.0) * thk * (rho / 1_000_000.0)
 }
@@ -82,9 +93,20 @@ pub fn compute_basin_bom(b: &BasinSpec) -> BasinBomReport {
     let mut rows = Vec::new();
     let mut sum = BomSummary::default();
 
-    // 1. 底板
+    // 提前取出泥斗，用于扣减底板开口面积
+    let hoppers = b.hoppers();
+    let hopper_opening_m2: f64 = hoppers
+        .iter()
+        .map(|hp| {
+            let [wx, wy] = hp.inner_opening_at_z_offset(0.0);
+            wx * wy / 1_000_000.0
+        })
+        .sum();
+
+    // 1. 底板（带泥斗时扣减泥斗内腔开口面积）
     let bot_area = b.length_mm * b.width_mm / 1_000_000.0;
-    let bot_wt = bot_area * (b.bottom_thk_mm / 1000.0) * rho;
+    let bot_net_area = (bot_area - hopper_opening_m2).max(0.0);
+    let bot_wt = bot_net_area * (b.bottom_thk_mm / 1000.0) * rho;
     rows.push(BomRow {
         item_no: "B1.1".into(),
         part_name: "槽体底板".into(),
@@ -93,12 +115,16 @@ pub fn compute_basin_bom(b: &BasinSpec) -> BasinBomReport {
         qty: 1.0,
         unit: "项".into(),
         weight_kg: r1(bot_wt),
-        area_m2: r2(bot_area),
+        area_m2: r2(bot_net_area),
         engineering_group: EngineeringGroup::Shell.as_label().into(),
         quote_category: shell_cat.as_code().into(),
-        source_note: "物理公式实算".into(),
+        source_note: if hopper_opening_m2 > 0.0 {
+            "物理公式实算(已扣泥斗开口)".into()
+        } else {
+            "物理公式实算".into()
+        },
     });
-    if is_cs_like(shell_cat) { sum.cs_net_kg += bot_wt; } else if shell_cat == QuoteBomCategory::Ss304 { sum.ss304_kg += bot_wt; }
+    accumulate_by_cat(&mut sum, shell_cat, bot_wt, bot_net_area);
 
     // 2. 四周边壁（强制 2*(L+W)*H 全周闭合）
     let wall_area = 2.0 * (b.length_mm + b.width_mm) * b.height_mm / 1_000_000.0;
@@ -116,7 +142,7 @@ pub fn compute_basin_bom(b: &BasinSpec) -> BasinBomReport {
         quote_category: shell_cat.as_code().into(),
         source_note: "强制全周闭合核算".into(),
     });
-    if is_cs_like(shell_cat) { sum.cs_net_kg += wall_wt; } else if shell_cat == QuoteBomCategory::Ss304 { sum.ss304_kg += wall_wt; }
+    accumulate_by_cat(&mut sum, shell_cat, wall_wt, wall_area);
 
     // 3. 可拆密闭平顶盖
     if let TopStyle::RemovableFlatCover { flange_width_mm, thk_mm } = b.top_style {
@@ -135,7 +161,7 @@ pub fn compute_basin_bom(b: &BasinSpec) -> BasinBomReport {
             quote_category: shell_cat.as_code().into(),
             source_note: "含顶盖法兰宽边".into(),
         });
-        if is_cs_like(shell_cat) { sum.cs_net_kg += cov_wt; } else if shell_cat == QuoteBomCategory::Ss304 { sum.ss304_kg += cov_wt; }
+        accumulate_by_cat(&mut sum, shell_cat, cov_wt, cov_area);
     }
 
     // 4. 横/纵/折流隔板（精确扣除过水缺口/方孔面积）
@@ -168,18 +194,19 @@ pub fn compute_basin_bom(b: &BasinSpec) -> BasinBomReport {
             quote_category: shell_cat.as_code().into(),
             source_note: "已扣除过水缺口/开孔".into(),
         });
-        if is_cs_like(shell_cat) { sum.cs_net_kg += part_wt_total; } else if shell_cat == QuoteBomCategory::Ss304 { sum.ss304_kg += part_wt_total; }
+        accumulate_by_cat(&mut sum, shell_cat, part_wt_total, part_area_total);
     }
 
-    // 5. 四棱台斜壁泥斗
-    let hoppers = b.hoppers();
+    // 5. 四棱台斜壁泥斗（逐座按自身材质归类汇总）
     let mut hopper_area_total = 0.0;
     if !hoppers.is_empty() {
         let mut h_wt = 0.0;
         for hp in hoppers {
             let a = hp.side_area_m2();
+            let wt_i = a * (hp.thk_mm / 1000.0) * material_density_kg_m3(&hp.material);
             hopper_area_total += a;
-            h_wt += a * (hp.thk_mm / 1000.0) * material_density_kg_m3(&hp.material);
+            h_wt += wt_i;
+            accumulate_by_cat(&mut sum, shell_quote_cat(&hp.material), wt_i, a);
         }
         rows.push(BomRow {
             item_no: "B1.5".into(),
@@ -194,7 +221,6 @@ pub fn compute_basin_bom(b: &BasinSpec) -> BasinBomReport {
             quote_category: shell_quote_cat(&hoppers[0].material).as_code().into(),
             source_note: "精确四棱台斜高解析公式".into(),
         });
-        if is_cs_like(shell_quote_cat(&hoppers[0].material)) { sum.cs_net_kg += h_wt; }
     }
 
     // 6. 外加劲肋与顶部圈梁
@@ -224,7 +250,7 @@ pub fn compute_basin_bom(b: &BasinSpec) -> BasinBomReport {
             quote_category: shell_cat.as_code().into(),
             source_note: "pv-standards 国标米重实算".into(),
         });
-        if is_cs_like(shell_cat) { sum.cs_net_kg += stiff_wt; } else if shell_cat == QuoteBomCategory::Ss304 { sum.ss304_kg += stiff_wt; }
+        accumulate_by_cat(&mut sum, shell_cat, stiff_wt, 0.0);
     }
 
     // 7. 支承钢结构（高架底座 / 矮支腿）
@@ -344,7 +370,7 @@ pub fn compute_basin_bom(b: &BasinSpec) -> BasinBomReport {
             quote_category: shell_cat.as_code().into(),
             source_note: "逐口按国标管法兰表核算".into(),
         });
-        if is_cs_like(shell_cat) { sum.cs_net_kg += n_wt; } else if shell_cat == QuoteBomCategory::Ss304 { sum.ss304_kg += n_wt; }
+        accumulate_by_cat(&mut sum, shell_cat, n_wt, 0.0);
     }
 
     // 10. 工艺内件（7 类通用内件全部实算）
@@ -488,7 +514,7 @@ pub fn compute_basin_bom(b: &BasinSpec) -> BasinBomReport {
                     quote_category: cat.as_code().into(),
                     source_note: "实面积计算".into(),
                 });
-                if is_cs_like(cat) { sum.cs_net_kg += w; }
+                accumulate_by_cat(&mut sum, cat, w, a);
             }
         }
     }
@@ -520,12 +546,12 @@ pub fn compute_basin_bom(b: &BasinSpec) -> BasinBomReport {
             let cov_h = ln.coverage_height_mm.unwrap_or(b.height_mm).min(b.height_mm);
             let lin_wall_area = 2.0 * (b.length_mm + b.width_mm) * cov_h / 1_000_000.0;
             let wrap_area = 2.0 * (b.length_mm + b.width_mm) * ln.top_wrap_mm / 1_000_000.0;
-            let real_area = bot_area + lin_wall_area + part_area_total * 2.0 + hopper_area_total * 0.2 + wrap_area;
+            let real_area = bot_net_area + lin_wall_area + part_area_total * 2.0 + hopper_area_total + wrap_area;
             let wt = real_area * (ln.thickness_mm / 1000.0) * ln.kind.density_kg_m3();
             rows.push(BomRow {
                 item_no: "L1.1".into(),
                 part_name: format!("{:.1}mm {}", ln.thickness_mm, ln.kind.as_label()),
-                spec: format!("底+四壁+隔板双面+泥斗斜壁增量+外翻{:.0}mm", ln.top_wrap_mm),
+                spec: format!("底净面积+四壁+隔板双面+泥斗斜壁+外翻{:.0}mm", ln.top_wrap_mm),
                 material: ln.kind.as_label().into(),
                 qty: r1(real_area),
                 unit: "m²".into(),
@@ -661,8 +687,11 @@ mod tests {
             for br in &rep.basins {
                 assert!(!br.bom_rows.is_empty());
                 assert!(
-                    br.summary.cs_total_kg > 0.0 || br.summary.ss304_kg > 0.0,
-                    "样板 {} 总重应大于 0",
+                    br.summary.cs_total_kg > 0.0
+                        || br.summary.ss304_kg > 0.0
+                        || br.summary.pp_m2 > 0.0
+                        || br.summary.frp_m2 > 0.0,
+                    "样板 {} 总工程量应大于 0",
                     info.id
                 );
             }
@@ -677,10 +706,53 @@ mod tests {
         let rep = compute_project_bom(&doc);
         assert_eq!(rep.summary.agitator_sets, 5);
         assert_eq!(rep.summary.scraper_sets, 2);
-        // 物理实算衬胶面积应接近实图（R-01 ~134m², S-01 ~170m²+）
-        assert!(rep.summary.lining_m2 > 290.0 && rep.summary.lining_m2 < 360.0, "lining={}", rep.summary.lining_m2);
+        // 物理实算衬胶面积（底净面积 + 四壁 + 隔板双面 + 泥斗斜壁全面积 + 外翻边）
+        assert!(rep.summary.lining_m2 > 340.0 && rep.summary.lining_m2 < 410.0, "lining={}", rep.summary.lining_m2);
         assert!(rep.summary.frame_kg > 2500.0 && rep.summary.frame_kg < 9000.0, "frame={}", rep.summary.frame_kg);
         assert!(rep.summary.pp_m2 > 40.0 && rep.summary.pp_m2 < 80.0, "pp={}", rep.summary.pp_m2);
         assert!(rep.summary.frp_m2 > 18.0 && rep.summary.frp_m2 < 23.0, "frp={}", rep.summary.frp_m2);
+    }
+
+    #[test]
+    fn pph_shell_and_ss304_hopper_bom_accuracy() {
+        let mut doc = preset_by_id("neutralization_basin", DetailLevel::Standard).unwrap();
+        doc.basins[0].material = "PPH".into();
+        let rep = compute_project_bom(&doc);
+        let pph_bot = rep.basins[0]
+            .bom_rows
+            .iter()
+            .find(|r| r.item_no == "B1.1")
+            .unwrap();
+        // PPH 密度 910 kg/m³，远低于碳钢 7850 kg/m³
+        let b = &doc.basins[0];
+        let expected_bot = (b.length_mm * b.width_mm / 1_000_000.0) * (b.bottom_thk_mm / 1000.0) * 910.0;
+        assert!((pph_bot.weight_kg - expected_bot).abs() < 1.0, "bot={} exp={}", pph_bot.weight_kg, expected_bot);
+        assert!(rep.summary.pp_m2 > 0.0);
+
+        // 验证带泥斗底板已扣开口，且不锈钢泥斗/挡板计入 ss304_kg
+        let mut sed = preset_by_id("inclined_plate_sed_basin", DetailLevel::Standard).unwrap();
+        let sb = &mut sed.basins[0];
+        let full_bot_m2 = sb.length_mm * sb.width_mm / 1_000_000.0;
+        if let BottomStyle::HopperArray { hoppers } = &mut sb.bottom_style {
+            for hp in hoppers {
+                hp.material = "S30408".into();
+            }
+        }
+        sb.internals.push(WaterInternalSpec::Baffle {
+            id: "b_ss".into(),
+            x_mm: 500.0,
+            y_range_mm: [0.0, 1000.0],
+            z_range_mm: [0.0, 1000.0],
+            thickness_mm: 6.0,
+            material: "S30408".into(),
+        });
+        let srep = compute_project_bom(&sed);
+        let sed_bot = srep.basins[0]
+            .bom_rows
+            .iter()
+            .find(|r| r.item_no == "B1.1")
+            .unwrap();
+        assert!(sed_bot.area_m2 < full_bot_m2, "底板面积 {} 应小于整张 {}", sed_bot.area_m2, full_bot_m2);
+        assert!(srep.summary.ss304_kg > 100.0, "ss304={}", srep.summary.ss304_kg);
     }
 }

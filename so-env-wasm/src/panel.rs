@@ -154,39 +154,74 @@ pub fn refresh_hint(msg: &str) -> Result<(), PluginError> {
 }
 
 pub fn refresh_with_doc(doc: &EnvProjectDoc) -> Result<(), PluginError> {
+    let _ = ui::clear_data(PANEL_ID);
     let bom = compute_project_bom(doc);
+    let mut summary_parts = vec![format!(
+        "{}：{} 座槽体",
+        doc.project_name,
+        doc.basins.len()
+    )];
+    if bom.summary.cs_total_kg > 0.0 {
+        summary_parts.push(format!("碳钢 {:.1} kg", bom.summary.cs_total_kg));
+    }
+    if bom.summary.ss304_kg > 0.0 {
+        summary_parts.push(format!("不锈钢 {:.1} kg", bom.summary.ss304_kg));
+    }
+    if bom.summary.pp_m2 > 0.0 {
+        summary_parts.push(format!("PP {:.1} m²", bom.summary.pp_m2));
+    }
+    if bom.summary.frp_m2 > 0.0 {
+        summary_parts.push(format!("FRP {:.1} m²", bom.summary.frp_m2));
+    }
+    summary_parts.push(format!("底座 {:.1} kg", bom.summary.frame_kg));
+    summary_parts.push(format!("衬里 {:.1} m²", bom.summary.lining_m2));
+    summary_parts.push(format!(
+        "{} 搅拌 / {} 刮泥",
+        bom.summary.agitator_sets, bom.summary.scraper_sets
+    ));
+
     let mut data = vec![Datum {
         path: "/status/message".into(),
-        value: Cell::Text(format!(
-            "{}：{} 座槽体 | 碳钢 {:.1} kg | 底座 {:.1} kg | 衬里 {:.1} m² | {} 搅拌 / {} 刮泥",
-            doc.project_name,
-            doc.basins.len(),
-            bom.summary.cs_total_kg,
-            bom.summary.frame_kg,
-            bom.summary.lining_m2,
-            bom.summary.agitator_sets,
-            bom.summary.scraper_sets
-        )),
+        value: Cell::Text(summary_parts.join(" | ")),
     }];
-    let rows_json = serde_json::json!(doc
-        .basins
-        .iter()
-        .zip(bom.basins.iter())
-        .map(|(b, br)| serde_json::json!({
-            "id": b.id,
-            "tag": b.tag,
-            "name": b.name,
-            "size": format!("{:.0}×{:.0}×{:.0}", b.length_mm, b.width_mm, b.height_mm),
-            "material": b.material,
-            "cs_kg": br.summary.cs_total_kg,
-            "frame_kg": br.summary.frame_kg,
-            "lining_m2": br.summary.lining_m2
-        }))
-        .collect::<Vec<_>>());
-    data.push(Datum {
-        path: "/rows".into(),
-        value: Cell::Text(rows_json.to_string()),
-    });
+    // 按 SolidCraft Table 规范逐行逐格写入 /rows/{idx}/{col}
+    for (idx, (b, br)) in doc.basins.iter().zip(bom.basins.iter()).enumerate() {
+        data.push(Datum {
+            path: format!("/rows/{idx}/id"),
+            value: Cell::Text(b.id.clone()),
+        });
+        data.push(Datum {
+            path: format!("/rows/{idx}/tag"),
+            value: Cell::Text(b.tag.clone()),
+        });
+        data.push(Datum {
+            path: format!("/rows/{idx}/name"),
+            value: Cell::Text(b.name.clone()),
+        });
+        data.push(Datum {
+            path: format!("/rows/{idx}/size"),
+            value: Cell::Text(format!(
+                "{:.0}×{:.0}×{:.0}",
+                b.length_mm, b.width_mm, b.height_mm
+            )),
+        });
+        data.push(Datum {
+            path: format!("/rows/{idx}/material"),
+            value: Cell::Text(b.material.clone()),
+        });
+        data.push(Datum {
+            path: format!("/rows/{idx}/cs_kg"),
+            value: Cell::Number(br.summary.cs_total_kg),
+        });
+        data.push(Datum {
+            path: format!("/rows/{idx}/frame_kg"),
+            value: Cell::Number(br.summary.frame_kg),
+        });
+        data.push(Datum {
+            path: format!("/rows/{idx}/lining_m2"),
+            value: Cell::Number(br.summary.lining_m2),
+        });
+    }
     let _ = ui::set_data(PANEL_ID, &data);
     Ok(())
 }

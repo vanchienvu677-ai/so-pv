@@ -6,20 +6,25 @@ pub mod frame;
 pub mod internals;
 pub mod nozzle_access;
 
-use crate::cad::create_and_activate_component;
+use crate::cad::{activate_root, create_and_activate_component, delete_component_best_effort};
 use crate::craft::plugin::types::PluginError;
 use env_schema::{BasinSpec, DetailLevel};
 
-/// 一键完整构建单座箱式容器/水处理池及其全部支承、内件、动设备、接管与通行附件。
-pub fn build_full_basin(b: &BasinSpec, detail: DetailLevel) -> Result<(), PluginError> {
-    let comp_name = format!(
-        "{}_{}_{:.0}x{:.0}x{:.0}",
-        b.tag,
-        b.name,
-        b.length_mm,
-        b.width_mm,
-        b.origin_mm[2] + b.height_mm
-    );
+/// 生成稳定的槽体组件名称（用于增量重建与删除精确同步）。
+pub fn canonical_component_name(b: &BasinSpec) -> String {
+    format!("{}_{}", b.tag, b.name)
+}
+
+/// 原子构建/重建单座箱式容器/水处理池及其全部支承、内件、动设备、接管与通行附件。
+pub fn build_full_basin(b: &mut BasinSpec, detail: DetailLevel) -> Result<(), PluginError> {
+    let comp_name = canonical_component_name(b);
+    if let Some(old_name) = b.component_name.as_deref() {
+        delete_component_best_effort(old_name)?;
+    }
+    // 防重：确保同名旧组件已清除
+    delete_component_best_effort(&comp_name)?;
+    b.component_name = Some(comp_name.clone());
+
     create_and_activate_component(&comp_name)?;
 
     // 1. 支承结构（高架底座 / 矮支腿）
@@ -43,5 +48,11 @@ pub fn build_full_basin(b: &BasinSpec, detail: DetailLevel) -> Result<(), Plugin
 
     // 若泥斗存在，最后再次确保底板与底衬在泥斗内腔处已贯通
     basin::cut_hopper_openings_in_floor(b)?;
+    activate_root()?;
     Ok(())
+}
+
+/// 增量修改槽体参数后执行整槽原子重建。
+pub fn rebuild_basin(b: &mut BasinSpec, detail: DetailLevel) -> Result<(), PluginError> {
+    build_full_basin(b, detail)
 }

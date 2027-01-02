@@ -230,6 +230,9 @@ impl LiningKind {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BasinSpec {
     pub id: String,
+    /// SolidCraft 画布中对应的组件名（向后兼容旧 JSON）
+    #[serde(default)]
+    pub component_name: Option<String>,
     /// 设备位号（如 `T-01`、`R-101`、`S-01`）
     pub tag: String,
     /// 设备中文名称

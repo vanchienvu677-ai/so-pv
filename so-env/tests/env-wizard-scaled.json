@@ -1,0 +1,20 @@
+{
+  "entry": "env-wizard",
+  "params": {
+    "preset": "neutralization_basin",
+    "length_mm": 2400,
+    "width_mm": 1500,
+    "height_mm": 1800,
+    "material": "PPH",
+    "build_geometry": true
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "check_ok": true,
+        "warnings": 0
+      }
+    }
+  }
+}

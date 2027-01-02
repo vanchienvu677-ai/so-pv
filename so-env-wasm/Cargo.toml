@@ -1,6 +1,6 @@
 [package]
 name = "so-env-wasm"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "so-env 湖阳环保非标箱槽与水处理装备 SolidCraft 插件"
 

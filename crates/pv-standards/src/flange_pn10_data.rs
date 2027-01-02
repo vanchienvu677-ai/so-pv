@@ -45,10 +45,15 @@ pub const PIPE_TABLE: &[PipeSpec] = &[
     PipeSpec { dn: 200, od_mm: 219.0, wall_mm: 6.0, weight_kg_per_m: 31.52 },
     PipeSpec { dn: 250, od_mm: 273.0, wall_mm: 7.0, weight_kg_per_m: 45.91 },
     PipeSpec { dn: 300, od_mm: 325.0, wall_mm: 8.0, weight_kg_per_m: 62.54 },
+    PipeSpec { dn: 350, od_mm: 377.0, wall_mm: 8.0, weight_kg_per_m: 72.80 },
+    PipeSpec { dn: 400, od_mm: 426.0, wall_mm: 8.0, weight_kg_per_m: 82.47 },
 ];
 
 pub const PN10_FLANGE_TABLE: &[Pn10FlangeSpec] = &[
+    Pn10FlangeSpec { dn: 25, od_mm: 115.0, pcd_mm: 85.0, thickness_mm: 16.0, bolt_count: 4, bolt_hole_mm: 14.0, bolt_size_mm: 12.0, rf_od_mm: 68.0, weight_kg: 1.00 },
+    Pn10FlangeSpec { dn: 40, od_mm: 150.0, pcd_mm: 110.0, thickness_mm: 18.0, bolt_count: 4, bolt_hole_mm: 18.0, bolt_size_mm: 16.0, rf_od_mm: 88.0, weight_kg: 2.00 },
     Pn10FlangeSpec { dn: 50, od_mm: 160.0, pcd_mm: 125.0, thickness_mm: 16.0, bolt_count: 4, bolt_hole_mm: 18.0, bolt_size_mm: 16.0, rf_od_mm: 102.0, weight_kg: 2.35 },
+    Pn10FlangeSpec { dn: 65, od_mm: 185.0, pcd_mm: 145.0, thickness_mm: 20.0, bolt_count: 8, bolt_hole_mm: 18.0, bolt_size_mm: 16.0, rf_od_mm: 122.0, weight_kg: 3.00 },
     Pn10FlangeSpec { dn: 80, od_mm: 195.0, pcd_mm: 160.0, thickness_mm: 18.0, bolt_count: 8, bolt_hole_mm: 18.0, bolt_size_mm: 16.0, rf_od_mm: 138.0, weight_kg: 3.60 },
     Pn10FlangeSpec { dn: 100, od_mm: 215.0, pcd_mm: 180.0, thickness_mm: 18.0, bolt_count: 8, bolt_hole_mm: 18.0, bolt_size_mm: 16.0, rf_od_mm: 158.0, weight_kg: 4.10 },
     Pn10FlangeSpec { dn: 125, od_mm: 245.0, pcd_mm: 210.0, thickness_mm: 20.0, bolt_count: 8, bolt_hole_mm: 18.0, bolt_size_mm: 16.0, rf_od_mm: 188.0, weight_kg: 5.55 },
@@ -56,6 +61,8 @@ pub const PN10_FLANGE_TABLE: &[Pn10FlangeSpec] = &[
     Pn10FlangeSpec { dn: 200, od_mm: 335.0, pcd_mm: 295.0, thickness_mm: 24.0, bolt_count: 8, bolt_hole_mm: 22.0, bolt_size_mm: 20.0, rf_od_mm: 268.0, weight_kg: 10.60 },
     Pn10FlangeSpec { dn: 250, od_mm: 390.0, pcd_mm: 350.0, thickness_mm: 26.0, bolt_count: 12, bolt_hole_mm: 22.0, bolt_size_mm: 20.0, rf_od_mm: 320.0, weight_kg: 14.30 },
     Pn10FlangeSpec { dn: 300, od_mm: 440.0, pcd_mm: 400.0, thickness_mm: 26.0, bolt_count: 12, bolt_hole_mm: 22.0, bolt_size_mm: 20.0, rf_od_mm: 370.0, weight_kg: 16.90 },
+    Pn10FlangeSpec { dn: 350, od_mm: 505.0, pcd_mm: 460.0, thickness_mm: 28.0, bolt_count: 16, bolt_hole_mm: 22.0, bolt_size_mm: 20.0, rf_od_mm: 430.0, weight_kg: 20.50 },
+    Pn10FlangeSpec { dn: 400, od_mm: 565.0, pcd_mm: 515.0, thickness_mm: 32.0, bolt_count: 16, bolt_hole_mm: 26.0, bolt_size_mm: 24.0, rf_od_mm: 482.0, weight_kg: 27.50 },
 ];
 
 pub fn find_pipe_spec(dn: u32) -> Option<PipeSpec> {
@@ -69,14 +76,22 @@ pub fn find_pn10_flange(dn: u32) -> Option<Pn10FlangeSpec> {
 /// 常见工程材料密度（kg/m³）。
 pub fn material_density_kg_m3(material: &str) -> f64 {
     let m = material.trim().to_ascii_uppercase();
-    if m.contains("316") || m.contains("S316") {
+    if m.contains("S22053") || m.contains("2205") {
+        7800.0
+    } else if m.contains("316") || m.contains("S316") {
         7980.0
     } else if m.contains("304") || m.contains("S304") || m.contains("06CR19NI10") {
         7930.0
     } else if m.contains("FRP") || material.contains("玻璃钢") {
         1800.0
-    } else if m == "PP" || material.contains("聚丙烯") {
+    } else if m == "PP" || m == "PPH" || m.starts_with("PP-") || material.contains("聚丙烯") {
         910.0
+    } else if m == "PE" || m == "HDPE" || m == "UHMWPE" || material.contains("聚乙烯") {
+        950.0
+    } else if m == "PO" {
+        920.0
+    } else if m.contains("PTFE") || material.contains("四氟") {
+        2200.0
     } else if material.contains("橡胶") || m.contains("IIR") || m.contains("NR") {
         1250.0
     } else {
@@ -96,7 +111,20 @@ mod tests {
         assert_eq!(f200.bolt_count, 8);
         let p150 = find_pipe_spec(150).unwrap();
         assert_eq!(p150.od_mm, 159.0);
+        // 新增口径核验
+        for dn in [25, 40, 65, 350, 400] {
+            assert!(find_pn10_flange(dn).is_some(), "缺少 PN10 法兰 DN{dn}");
+        }
+        assert!(find_pipe_spec(350).is_some());
+        assert!(find_pipe_spec(400).is_some());
+        // 材质密度核验
         assert_eq!(material_density_kg_m3("Q235B"), 7850.0);
         assert_eq!(material_density_kg_m3("S30408"), 7930.0);
+        assert_eq!(material_density_kg_m3("S22053"), 7800.0);
+        assert_eq!(material_density_kg_m3("PPH"), 910.0);
+        assert_eq!(material_density_kg_m3("PP"), 910.0);
+        assert_eq!(material_density_kg_m3("PE"), 950.0);
+        assert_eq!(material_density_kg_m3("PO"), 920.0);
+        assert_eq!(material_density_kg_m3("PTFE"), 2200.0);
     }
 }

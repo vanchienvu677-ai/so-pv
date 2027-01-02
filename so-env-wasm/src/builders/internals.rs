@@ -115,7 +115,8 @@ pub fn build_internals(b: &BasinSpec) -> Result<(), PluginError> {
                             break;
                         }
                         let notch_c = [nx, cy, zt];
-                        let _ = crate::store::cmd(
+                        let tmp_name = format!("__tmp_notch_{k}_{ni}");
+                        crate::store::cmd(
                             "solid.box",
                             serde_json::json!({
                                 "center": notch_c,
@@ -123,36 +124,46 @@ pub fn build_internals(b: &BasinSpec) -> Result<(), PluginError> {
                                 "width": width_mm + 24.0,
                                 "height": 60.0,
                                 "operation": "new_body",
-                                "body_name": "__tmp_notch"
+                                "body_name": tmp_name
                             }),
-                        );
-                        let _ = crate::store::cmd(
-                            "solid.move",
-                            serde_json::json!({
-                                "bodies": ["__tmp_notch"],
-                                "origin": notch_c,
-                                "axis": [0.0, 1.0, 0.0],
-                                "angle": "45 deg"
-                            }),
-                        );
-                        let _ = crate::store::cmd(
-                            "solid.combine",
-                            serde_json::json!({
-                                "target": format!("{}_{}_槽{}壁A", b.tag, id, k),
-                                "tools": ["__tmp_notch"],
-                                "operation": "cut",
-                                "keep_tools": true
-                            }),
-                        );
-                        let _ = crate::store::cmd(
-                            "solid.combine",
-                            serde_json::json!({
-                                "target": format!("{}_{}_槽{}壁B", b.tag, id, k),
-                                "tools": ["__tmp_notch"],
-                                "operation": "cut",
-                                "keep_tools": false
-                            }),
-                        );
+                        )?;
+                        let cut_step = (|| -> Result<(), PluginError> {
+                            crate::store::cmd(
+                                "solid.move",
+                                serde_json::json!({
+                                    "bodies": [tmp_name],
+                                    "origin": notch_c,
+                                    "axis": [0.0, 1.0, 0.0],
+                                    "angle": "45 deg"
+                                }),
+                            )?;
+                            crate::store::cmd(
+                                "solid.combine",
+                                serde_json::json!({
+                                    "target": format!("{}_{}_槽{}壁A", b.tag, id, k),
+                                    "tools": [tmp_name],
+                                    "operation": "cut",
+                                    "keep_tools": true
+                                }),
+                            )?;
+                            crate::store::cmd(
+                                "solid.combine",
+                                serde_json::json!({
+                                    "target": format!("{}_{}_槽{}壁B", b.tag, id, k),
+                                    "tools": [tmp_name],
+                                    "operation": "cut",
+                                    "keep_tools": false
+                                }),
+                            )?;
+                            Ok(())
+                        })();
+                        if let Err(err) = cut_step {
+                            let _ = crate::store::cmd(
+                                "selection.delete",
+                                serde_json::json!({ "bodies": [tmp_name] }),
+                            );
+                            return Err(err);
+                        }
                     }
                 }
                 let refs: Vec<&str> = parts.iter().map(String::as_str).collect();

@@ -1,7 +1,7 @@
 {
   "id": "so-env",
   "name": "湖阳环保非标槽与水处理",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "min_host_version": "0.66.0",
   "description": "面向环保水处理、湿法冶金、化工防腐、电镀酸洗的通用参数化箱式容器与非标槽体设计平台（支持多格室/四棱台泥斗/高架底座/7类内件/跨梁搅拌/中心及行车式刮泥机/自动真通孔/防漏物理算量BOM）",
   "capabilities": [
@@ -150,10 +150,11 @@
         "name": "env-insert-stiffener-grid",
         "effect": "edit",
         "job": true,
+        "dialog_hook": true,
         "input_schema": {
           "type": "object",
           "properties": {
-            "basin_tag": { "type": "string", "title": "目标槽位号" },
+            "basin_tag": { "type": "string", "title": "目标槽位号", "x-solidcraft-choices": "hook" },
             "vertical_steel": { "type": "string", "title": "竖肋型钢", "default": "[14a" },
             "vertical_spacing_mm": { "type": "number", "title": "竖肋间距(mm)", "default": 1000 },
             "horizontal_steel": { "type": "string", "title": "腰梁型钢", "default": "L75x6" },
@@ -166,16 +167,17 @@
         "name": "env-insert-skid-frame",
         "effect": "edit",
         "job": true,
+        "dialog_hook": true,
         "input_schema": {
           "type": "object",
           "properties": {
-            "basin_tag": { "type": "string", "title": "目标槽位号" },
+            "basin_tag": { "type": "string", "title": "目标槽位号", "x-solidcraft-choices": "hook" },
             "support_type": { "type": "string", "title": "支承型式", "enum": ["elevated_skid", "leg_frame"], "default": "elevated_skid" },
             "height_mm": { "type": "number", "title": "支承高度(mm)", "default": 1700 },
             "beam_steel": { "type": "string", "title": "底梁/支腿型钢", "default": "I20a" },
-            "column_od_mm": { "type": "number", "title": "管柱外径(mm)", "default": 159 },
-            "column_rows": { "type": "integer", "title": "柱排数", "default": 4 },
-            "brace_steel": { "type": "string", "title": "斜撑型钢", "default": "L63x6" },
+            "column_od_mm": { "type": "number", "title": "管柱外径(mm)", "default": 159, "x-solidcraft-visible-when": { "field": "support_type", "eq": "elevated_skid" } },
+            "column_rows": { "type": "integer", "title": "柱排数", "default": 4, "x-solidcraft-visible-when": { "field": "support_type", "eq": "elevated_skid" } },
+            "brace_steel": { "type": "string", "title": "斜撑型钢", "default": "L63x6", "x-solidcraft-visible-when": { "field": "support_type", "eq": "elevated_skid" } },
             "build_geometry": { "type": "boolean", "default": true }
           }
         }
@@ -184,10 +186,11 @@
         "name": "env-insert-lining",
         "effect": "edit",
         "job": true,
+        "dialog_hook": true,
         "input_schema": {
           "type": "object",
           "properties": {
-            "basin_tag": { "type": "string", "title": "目标槽位号" },
+            "basin_tag": { "type": "string", "title": "目标槽位号", "x-solidcraft-choices": "hook" },
             "lining_kind": { "type": "string", "title": "衬里类型", "enum": ["pre_vulc_butyl", "hot_vulc_butyl", "pe", "po", "ptfe", "glass_flake", "epoxy"], "default": "pre_vulc_butyl" },
             "thickness_mm": { "type": "number", "title": "厚度(mm)", "default": 3 },
             "top_wrap_mm": { "type": "number", "title": "外翻边(mm)", "default": 50 },
@@ -199,15 +202,20 @@
         "name": "env-insert-agitator-beam",
         "effect": "edit",
         "job": true,
+        "dialog_hook": true,
         "input_schema": {
           "type": "object",
           "properties": {
-            "basin_tag": { "type": "string", "title": "目标槽位号" },
+            "basin_tag": { "type": "string", "title": "目标槽位号", "x-solidcraft-choices": "hook" },
             "mount": { "type": "string", "title": "安装方式", "enum": ["top_beam", "side_entry"], "default": "top_beam" },
             "impeller": { "type": "string", "title": "桨型", "enum": ["pitched_blade", "turbine", "propeller", "anchor"], "default": "pitched_blade" },
             "center_x_mm": { "type": "number", "title": "中心X(mm)" },
             "center_y_mm": { "type": "number", "title": "中心Y(mm)" },
-            "beam_axis": { "type": "string", "enum": ["X", "Y"], "default": "Y" },
+            "beam_axis": { "type": "string", "title": "跨梁方向", "enum": ["X", "Y"], "default": "Y", "x-solidcraft-visible-when": { "field": "mount", "eq": "top_beam" } },
+            "beam_steel": { "type": "string", "title": "跨梁型钢", "default": "[12.6", "x-solidcraft-visible-when": { "field": "mount", "eq": "top_beam" } },
+            "bottom_clearance_mm": { "type": "number", "title": "底隙(mm)", "default": 350, "x-solidcraft-visible-when": { "field": "mount", "eq": "top_beam" } },
+            "side_face": { "type": "string", "title": "侧入安装面", "enum": ["-X", "+X", "-Y", "+Y"], "default": "-X", "x-solidcraft-visible-when": { "field": "mount", "eq": "side_entry" } },
+            "side_z_mm": { "type": "number", "title": "侧入标高Z(mm)", "default": 900, "x-solidcraft-visible-when": { "field": "mount", "eq": "side_entry" } },
             "motor_kw": { "type": "number", "title": "功率(kW)", "default": 7.5 },
             "shaft_od_mm": { "type": "number", "title": "轴径(mm)", "default": 89 },
             "impeller_od_mm": { "type": "number", "title": "桨径(mm)", "default": 1000 },
@@ -220,10 +228,11 @@
         "name": "env-insert-scraper",
         "effect": "edit",
         "job": true,
+        "dialog_hook": true,
         "input_schema": {
           "type": "object",
           "properties": {
-            "basin_tag": { "type": "string", "title": "目标槽位号" },
+            "basin_tag": { "type": "string", "title": "目标槽位号", "x-solidcraft-choices": "hook" },
             "scraper_kind": { "type": "string", "title": "型式", "enum": ["center_drive", "bridge_traveling"], "default": "center_drive" },
             "center_x_mm": { "type": "number", "title": "中心X(mm)" },
             "center_y_mm": { "type": "number", "title": "中心Y(mm)" },
@@ -237,10 +246,11 @@
         "name": "env-insert-internal",
         "effect": "edit",
         "job": true,
+        "dialog_hook": true,
         "input_schema": {
           "type": "object",
           "properties": {
-            "basin_tag": { "type": "string", "title": "目标槽位号" },
+            "basin_tag": { "type": "string", "title": "目标槽位号", "x-solidcraft-choices": "hook" },
             "kind": {
               "type": "string",
               "title": "内件类型",
@@ -251,8 +261,10 @@
             "x_end_mm": { "type": "number", "title": "止 X(mm)" },
             "y_start_mm": { "type": "number", "title": "起 Y(mm)" },
             "y_end_mm": { "type": "number", "title": "止 Y(mm)" },
-            "z_mm": { "type": "number", "title": "标高 Z(mm)" },
-            "panels": { "type": "integer", "title": "格栅分块", "default": 2 },
+            "z_mm": { "type": "number", "title": "标高 Z(mm)", "x-solidcraft-visible-when": { "field": "kind", "in": ["perforated_pipe", "packing_grid"] } },
+            "y_mm": { "type": "number", "title": "盘管贴壁 Y(mm)", "default": 200, "x-solidcraft-visible-when": { "field": "kind", "eq": "heating_coil" } },
+            "pipe_od_mm": { "type": "number", "title": "盘管外径(mm)", "default": 48, "x-solidcraft-visible-when": { "field": "kind", "eq": "heating_coil" } },
+            "panels": { "type": "integer", "title": "格栅分块", "default": 2, "x-solidcraft-visible-when": { "field": "kind", "eq": "frp_grating" } },
             "build_geometry": { "type": "boolean", "default": true }
           }
         }
@@ -260,10 +272,12 @@
       {
         "name": "env-insert-nozzle",
         "effect": "edit",
+        "job": true,
+        "dialog_hook": true,
         "input_schema": {
           "type": "object",
           "properties": {
-            "basin_tag": { "type": "string", "title": "目标槽位号" },
+            "basin_tag": { "type": "string", "title": "目标槽位号", "x-solidcraft-choices": "hook" },
             "tag": { "type": "string", "title": "位号", "default": "进水" },
             "face": { "type": "string", "title": "宿主面", "enum": ["-X", "+X", "-Y", "+Y", "-Z", "+Z"], "default": "-X" },
             "dn": { "type": "integer", "title": "DN", "default": 150 },
@@ -281,10 +295,11 @@
         "name": "env-insert-access",
         "effect": "edit",
         "job": true,
+        "dialog_hook": true,
         "input_schema": {
           "type": "object",
           "properties": {
-            "basin_tag": { "type": "string", "title": "目标槽位号" },
+            "basin_tag": { "type": "string", "title": "目标槽位号", "x-solidcraft-choices": "hook" },
             "with_walkway": { "type": "boolean", "title": "含走道板", "default": false },
             "with_ladder": { "type": "boolean", "title": "含直梯", "default": true },
             "with_cage": { "type": "boolean", "title": "含护笼", "default": true },
@@ -313,10 +328,11 @@
       {
         "name": "env-delete",
         "effect": "edit",
+        "dialog_hook": true,
         "input_schema": {
           "type": "object",
           "properties": {
-            "basin_tag": { "type": "string", "title": "删除槽位号" }
+            "basin_tag": { "type": "string", "title": "删除槽位号", "x-solidcraft-choices": "hook" }
           }
         }
       }

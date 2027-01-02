@@ -19,6 +19,7 @@ echo "=== 2/5 编译 so-env-wasm (wasm32-unknown-unknown --release)"
 
 echo "=== 3/5 组件化"
 cp "$ROOT/manifest/plugin.json" "$ROOT/plugin.json"
+python3 "$ROOT/tests/manifest_rust_sync.py"
 wasm-tools component new \
   "$WS/../.build/so-pv/wasm32-unknown-unknown/release/so_env_wasm.wasm" \
   -o "$ROOT/plugin.wasm"
@@ -30,7 +31,7 @@ cp -R "$ROOT/layouts" "$ROOT/tests" "$STAGE/"
 "$CLI" plugin check "$STAGE"
 "$CLI" plugin test "$STAGE" --require-cases
 
-echo "=== 5/5 打包 dist/so-env-0.1.0.zip（不含 tests/ 与缓存）"
+echo "=== 5/5 打包 dist/so-env-<version>.zip（不含 tests/ 与缓存）"
 mkdir -p "$ROOT/dist"
 python3 - "$ROOT" "$STAGE" <<'PY'
 import json, pathlib, sys, zipfile

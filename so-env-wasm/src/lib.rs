@@ -1,4 +1,4 @@
-//! `so-env`（湖阳环保非标箱槽与水处理装备）SolidCraft Wasm 插件入口（v0.1.0）。
+//! `so-env`（湖阳环保非标箱槽与水处理装备）SolidCraft Wasm 插件入口（v0.1.1）。
 //!
 //! 共 16 个通用入口（16/32，留 50% 余量），覆盖：
 //! - 工程与向导：`env-init`、`env-wizard`（6 套全行业通用样板）、`env-ws-enter`、`env-refresh`；
@@ -96,12 +96,219 @@ fn env_init(params: &Value) -> Result<Value, PluginError> {
     }))
 }
 
+/// 单槽尺寸覆写时等比缩放全部子件坐标与范围，避免子件穿出槽外。
+fn scale_basin_children(b: &mut BasinSpec, old_l: f64, old_w: f64, old_h: f64) {
+    let sx = b.length_mm / old_l.max(1.0);
+    let sy = b.width_mm / old_w.max(1.0);
+    let sz = b.height_mm / old_h.max(1.0);
+    if (sx - 1.0).abs() < 1e-6 && (sy - 1.0).abs() < 1e-6 && (sz - 1.0).abs() < 1e-6 {
+        return;
+    }
+
+    for pt in &mut b.partitions {
+        if pt.normal_axis.eq_ignore_ascii_case("X") {
+            pt.position_mm *= sx;
+            pt.span_mm = [pt.span_mm[0] * sy, pt.span_mm[1] * sy];
+        } else {
+            pt.position_mm *= sy;
+            pt.span_mm = [pt.span_mm[0] * sx, pt.span_mm[1] * sx];
+        }
+        if let Some(h) = pt.height_mm.as_mut() {
+            *h *= sz;
+        }
+    }
+
+    if let BottomStyle::HopperArray { hoppers } = &mut b.bottom_style {
+        for hp in hoppers {
+            hp.center_xy_mm = [hp.center_xy_mm[0] * sx, hp.center_xy_mm[1] * sy];
+            let tx = (hp.top_size_mm[0] * sx).max(400.0);
+            let ty = (hp.top_size_mm[1] * sy).max(400.0);
+            hp.top_size_mm = [tx, ty];
+            let bx = (hp.bot_size_mm[0] * sx).min((tx - 200.0).max(160.0)).max(160.0);
+            let by = (hp.bot_size_mm[1] * sy).min((ty - 200.0).max(160.0)).max(160.0);
+            hp.bot_size_mm = [bx, by];
+            let min_depth = ((tx - bx).max(ty - by) * 0.5).max(300.0);
+            hp.depth_mm = (hp.depth_mm * sz).max(min_depth);
+        }
+    }
+
+    if let Some(sg) = &mut b.stiffener_grid {
+        for el in &mut sg.horizontal_elevations_mm {
+            *el *= sz;
+        }
+    }
+
+    match &mut b.support {
+        SupportSpec::ElevatedSkid(sk) => {
+            for x in &mut sk.column_xs_mm {
+                *x *= sx;
+            }
+        }
+        SupportSpec::LegFrame { leg_xs_mm, .. } => {
+            for x in leg_xs_mm {
+                *x *= sx;
+            }
+        }
+        _ => {}
+    }
+
+    let max_imp = (b.length_mm.min(b.width_mm) * 0.7).max(200.0);
+    for ag in &mut b.agitators {
+        ag.center_xy_mm = [ag.center_xy_mm[0] * sx, ag.center_xy_mm[1] * sy];
+        let bs = if ag.beam_axis.eq_ignore_ascii_case("X") { sx } else { sy };
+        ag.beam_span_mm = [ag.beam_span_mm[0] * bs, ag.beam_span_mm[1] * bs];
+        if let Some(z) = ag.side_z_mm.as_mut() {
+            *z *= sz;
+        }
+        ag.impeller_od_mm = (ag.impeller_od_mm * sx.min(sy)).min(max_imp);
+    }
+
+    for sc in &mut b.scrapers {
+        sc.center_xy_mm = [sc.center_xy_mm[0] * sx, sc.center_xy_mm[1] * sy];
+        sc.baffle_cyl_z_mm = [sc.baffle_cyl_z_mm[0] * sz, sc.baffle_cyl_z_mm[1] * sz];
+        if let Some(tr) = sc.travel_x_range_mm.as_mut() {
+            *tr = [tr[0] * sx, tr[1] * sx];
+        }
+    }
+
+    for it in &mut b.internals {
+        match it {
+            WaterInternalSpec::InclinedPlate {
+                x_range_mm,
+                y_range_mm,
+                z_bottom_mm,
+                plate_height_mm,
+                avoid_center_xy_mm,
+                ..
+            } => {
+                *x_range_mm = [x_range_mm[0] * sx, x_range_mm[1] * sx];
+                *y_range_mm = [y_range_mm[0] * sy, y_range_mm[1] * sy];
+                *z_bottom_mm *= sz;
+                *plate_height_mm = (*plate_height_mm * sz).max(200.0);
+                if let Some(ac) = avoid_center_xy_mm.as_mut() {
+                    *ac = [ac[0] * sx, ac[1] * sy];
+                }
+            }
+            WaterInternalSpec::WeirTrough {
+                x_range_mm,
+                y_centers_mm,
+                z_top_mm,
+                ..
+            } => {
+                *x_range_mm = [x_range_mm[0] * sx, x_range_mm[1] * sx];
+                for yc in y_centers_mm {
+                    *yc *= sy;
+                }
+                *z_top_mm *= sz;
+            }
+            WaterInternalSpec::FrpGrating {
+                x_range_mm,
+                y_range_mm,
+                shaft_holes,
+                ..
+            } => {
+                *x_range_mm = [x_range_mm[0] * sx, x_range_mm[1] * sx];
+                *y_range_mm = [y_range_mm[0] * sy, y_range_mm[1] * sy];
+                for sh in shaft_holes {
+                    sh[0] *= sx;
+                    sh[1] *= sy;
+                }
+            }
+            WaterInternalSpec::PerforatedPipe {
+                x_range_mm,
+                y_range_mm,
+                z_mm,
+                ..
+            }
+            | WaterInternalSpec::PackingGrid {
+                x_range_mm,
+                y_range_mm,
+                z_mm,
+                ..
+            } => {
+                *x_range_mm = [x_range_mm[0] * sx, x_range_mm[1] * sx];
+                *y_range_mm = [y_range_mm[0] * sy, y_range_mm[1] * sy];
+                *z_mm *= sz;
+            }
+            WaterInternalSpec::HeatingCoil {
+                x_range_mm,
+                y_mm,
+                z_range_mm,
+                ..
+            } => {
+                *x_range_mm = [x_range_mm[0] * sx, x_range_mm[1] * sx];
+                *y_mm *= sy;
+                *z_range_mm = [z_range_mm[0] * sz, z_range_mm[1] * sz];
+            }
+            WaterInternalSpec::Baffle {
+                x_mm,
+                y_range_mm,
+                z_range_mm,
+                ..
+            } => {
+                *x_mm *= sx;
+                *y_range_mm = [y_range_mm[0] * sy, y_range_mm[1] * sy];
+                *z_range_mm = [z_range_mm[0] * sz, z_range_mm[1] * sz];
+            }
+        }
+    }
+
+    for nz in &mut b.nozzles {
+        let [x, y, z] = nz.center_mm;
+        nz.center_mm = match nz.face.as_str() {
+            "-X" => [0.0, y * sy, z * sz],
+            "+X" => [b.length_mm, y * sy, z * sz],
+            "-Y" => [x * sx, 0.0, z * sz],
+            "+Y" => [x * sx, b.width_mm, z * sz],
+            "-Z" => [x * sx, y * sy, 0.0],
+            "+Z" => [x * sx, y * sy, b.height_mm],
+            _ => [x * sx, y * sy, z * sz],
+        };
+    }
+
+    if let Some(acc) = &mut b.access {
+        if let Some(wr) = acc.walkway_rect_mm.as_mut() {
+            *wr = [wr[0] * sx, wr[1] * sx, wr[2] * sy, wr[3] * sy];
+        }
+        acc.ladder_offset_mm *= sy;
+        for bi in acc
+            .extra_blocked_y_minus
+            .iter_mut()
+            .chain(acc.extra_blocked_y_plus.iter_mut())
+        {
+            bi.start_mm *= sx;
+            bi.end_mm *= sx;
+            if let Some(tz) = bi.bridge_top_z_offset_mm.as_mut() {
+                *tz *= sz;
+            }
+        }
+    }
+}
+
 fn env_wizard(params: &Value) -> Result<Value, PluginError> {
     let preset_id = params
         .get("preset")
         .and_then(|v| v.as_str())
         .unwrap_or("react_and_sed_suite");
     let detail = parse_detail_level(params);
+
+    let build_geometry = params
+        .get("build_geometry")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+
+    // 清理上一工程的旧槽体组件，避免切换样板时画布残留
+    if build_geometry {
+        if let Ok(Some(prev)) = store::load_doc() {
+            for pb in &prev.basins {
+                let cname = pb
+                    .component_name
+                    .clone()
+                    .unwrap_or_else(|| builders::canonical_component_name(pb));
+                let _ = cad::delete_component_best_effort(&cname);
+            }
+        }
+    }
 
     let mut doc = preset_by_id(preset_id, detail).ok_or_else(|| {
         store::invalid(
@@ -122,9 +329,10 @@ fn env_wizard(params: &Value) -> Result<Value, PluginError> {
             }
         }
     }
-    // 支持按比例缩放或覆写单槽尺寸（多槽样板不强制统一覆盖）
+    // 支持按比例缩放单槽尺寸（联动隔板/搅拌/内件/接管/走道）
     if doc.basins.len() == 1 {
         let b = &mut doc.basins[0];
+        let (old_l, old_w, old_h) = (b.length_mm, b.width_mm, b.height_mm);
         if let Some(l) = params.get("length_mm").and_then(|v| v.as_f64()) {
             b.length_mm = l.max(600.0);
         }
@@ -134,20 +342,18 @@ fn env_wizard(params: &Value) -> Result<Value, PluginError> {
         if let Some(h) = params.get("height_mm").and_then(|v| v.as_f64()) {
             b.height_mm = h.max(600.0);
         }
+        scale_basin_children(b, old_l, old_w, old_h);
     }
 
-    let build_geometry = params
-        .get("build_geometry")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(true);
     if build_geometry {
-        for b in &doc.basins {
+        for b in &mut doc.basins {
             builders::build_full_basin(b, detail)?;
         }
         cad::activate_root()?;
     }
 
     store::save_doc(&mut doc)?;
+    let _ = panel::refresh_with_doc(&doc);
     let bom = compute_project_bom(&doc);
     let chk = check_project(&doc);
     Ok(json!({
@@ -174,7 +380,17 @@ fn env_ws_enter(params: &Value) -> Result<Value, PluginError> {
     }))
 }
 
-fn env_refresh() -> Result<Value, PluginError> {
+fn env_refresh(params: &Value) -> Result<Value, PluginError> {
+    // design.changed 监听器只有 1M fuel 预算，禁止读取 storage.get 或全量算量
+    if params.get("design").is_some() {
+        let msg = "设计已更改 · 点工具栏「刷新」更新环保非标槽统计";
+        let _ = panel::refresh_hint(msg);
+        return Ok(json!({
+            "ok": true,
+            "mode": "hint",
+            "status": { "message": msg }
+        }));
+    }
     let doc = store::load_doc()?;
     let msg = match &doc {
         Some(d) => {
@@ -192,6 +408,7 @@ fn env_refresh() -> Result<Value, PluginError> {
     };
     Ok(json!({
         "ok": true,
+        "mode": "full",
         "status": { "message": msg }
     }))
 }
@@ -255,8 +472,9 @@ fn env_insert_basin(params: &Value) -> Result<Value, PluginError> {
         _ => TopStyle::Open,
     };
 
-    let basin = BasinSpec {
+    let mut basin = BasinSpec {
         id: format!("basin_{idx}"),
+        component_name: None,
         tag: tag.clone(),
         name,
         origin_mm: [0.0, oy, oz],
@@ -280,18 +498,17 @@ fn env_insert_basin(params: &Value) -> Result<Value, PluginError> {
     };
 
     if params.get("build_geometry").and_then(|v| v.as_bool()).unwrap_or(true) {
-        cad::create_and_activate_component(&format!("{}_{}", basin.tag, basin.name))?;
-        builders::basin::build_basin_shell(&basin)?;
-        builders::basin::cut_hopper_openings_in_floor(&basin)?;
-        cad::activate_root()?;
+        builders::build_full_basin(&mut basin, doc.detail_level)?;
     }
     doc.basins.push(basin);
     store::save_doc(&mut doc)?;
+    let _ = panel::refresh_with_doc(&doc);
     Ok(json!({ "ok": true, "tag": tag, "basin_count": doc.basins.len() }))
 }
 
 fn env_insert_stiffener_grid(params: &Value) -> Result<Value, PluginError> {
     let mut doc = ensure_doc()?;
+    let detail = doc.detail_level;
     let b = find_basin_mut(&mut doc, params)?;
     let sg = StiffenerGridSpec {
         vertical_steel: params.get("vertical_steel").and_then(|v| v.as_str()).unwrap_or("[14a").to_string(),
@@ -302,10 +519,11 @@ fn env_insert_stiffener_grid(params: &Value) -> Result<Value, PluginError> {
     };
     b.stiffener_grid = Some(sg);
     if params.get("build_geometry").and_then(|v| v.as_bool()).unwrap_or(true) {
-        builders::frame::build_stiffener_grid(b)?;
+        builders::rebuild_basin(b, detail)?;
     }
     let tag = b.tag.clone();
     store::save_doc(&mut doc)?;
+    let _ = panel::refresh_with_doc(&doc);
     Ok(json!({ "ok": true, "tag": tag }))
 }
 
@@ -339,15 +557,17 @@ fn env_insert_skid_frame(params: &Value) -> Result<Value, PluginError> {
         });
     }
     if params.get("build_geometry").and_then(|v| v.as_bool()).unwrap_or(true) {
-        builders::frame::build_support(b, detail)?;
+        builders::rebuild_basin(b, detail)?;
     }
     let tag = b.tag.clone();
     store::save_doc(&mut doc)?;
+    let _ = panel::refresh_with_doc(&doc);
     Ok(json!({ "ok": true, "tag": tag, "height_mm": h }))
 }
 
 fn env_insert_lining(params: &Value) -> Result<Value, PluginError> {
     let mut doc = ensure_doc()?;
+    let detail = doc.detail_level;
     let b = find_basin_mut(&mut doc, params)?;
     let kind = match params.get("lining_kind").and_then(|v| v.as_str()).unwrap_or("pre_vulc_butyl") {
         "hot_vulc_butyl" => LiningKind::HotVulcButylRubber,
@@ -366,16 +586,18 @@ fn env_insert_lining(params: &Value) -> Result<Value, PluginError> {
         coverage_height_mm: None,
     });
     if params.get("build_geometry").and_then(|v| v.as_bool()).unwrap_or(true) {
-        builders::basin::build_lining(b)?;
+        builders::rebuild_basin(b, detail)?;
     }
     let bom = env_schema::compute_basin_bom(b);
     let tag = b.tag.clone();
     store::save_doc(&mut doc)?;
+    let _ = panel::refresh_with_doc(&doc);
     Ok(json!({ "ok": true, "tag": tag, "lining_area_m2": bom.summary.lining_m2 }))
 }
 
 fn env_insert_agitator_beam(params: &Value) -> Result<Value, PluginError> {
     let mut doc = ensure_doc()?;
+    let detail = doc.detail_level;
     let b = find_basin_mut(&mut doc, params)?;
     let id = format!("ag_{}", b.agitators.len() + 1);
     let cx = params.get("center_x_mm").and_then(|v| v.as_f64()).unwrap_or(b.length_mm * 0.5);
@@ -410,15 +632,17 @@ fn env_insert_agitator_beam(params: &Value) -> Result<Value, PluginError> {
         side_z_mm: params.get("side_z_mm").and_then(|v| v.as_f64()),
     });
     if params.get("build_geometry").and_then(|v| v.as_bool()).unwrap_or(true) {
-        builders::equipment::build_agitators(b)?;
+        builders::rebuild_basin(b, detail)?;
     }
     let cnt = b.agitators.len();
     store::save_doc(&mut doc)?;
+    let _ = panel::refresh_with_doc(&doc);
     Ok(json!({ "ok": true, "agitator_count": cnt }))
 }
 
 fn env_insert_scraper(params: &Value) -> Result<Value, PluginError> {
     let mut doc = ensure_doc()?;
+    let detail = doc.detail_level;
     let b = find_basin_mut(&mut doc, params)?;
     let kind = if params.get("scraper_kind").and_then(|v| v.as_str()) == Some("bridge_traveling") {
         ScraperKind::BridgeTraveling
@@ -442,15 +666,17 @@ fn env_insert_scraper(params: &Value) -> Result<Value, PluginError> {
     };
     b.scrapers.push(sc);
     if params.get("build_geometry").and_then(|v| v.as_bool()).unwrap_or(true) {
-        builders::equipment::build_scrapers(b)?;
+        builders::rebuild_basin(b, detail)?;
     }
     let cnt = b.scrapers.len();
     store::save_doc(&mut doc)?;
+    let _ = panel::refresh_with_doc(&doc);
     Ok(json!({ "ok": true, "scraper_count": cnt }))
 }
 
 fn env_insert_internal(params: &Value) -> Result<Value, PluginError> {
     let mut doc = ensure_doc()?;
+    let detail = doc.detail_level;
     let b = find_basin_mut(&mut doc, params)?;
     let kind = params.get("kind").and_then(|v| v.as_str()).unwrap_or("inclined_plate");
     let id = format!("{kind}_{}", b.internals.len() + 1);
@@ -532,10 +758,11 @@ fn env_insert_internal(params: &Value) -> Result<Value, PluginError> {
     };
     b.internals.push(item);
     if params.get("build_geometry").and_then(|v| v.as_bool()).unwrap_or(true) {
-        builders::internals::build_internals(b)?;
+        builders::rebuild_basin(b, detail)?;
     }
     let cnt = b.internals.len();
     store::save_doc(&mut doc)?;
+    let _ = panel::refresh_with_doc(&doc);
     Ok(json!({ "ok": true, "kind": kind, "internal_count": cnt }))
 }
 
@@ -570,15 +797,17 @@ fn env_insert_nozzle(params: &Value) -> Result<Value, PluginError> {
     };
     b.nozzles.push(nz);
     if params.get("build_geometry").and_then(|v| v.as_bool()).unwrap_or(true) {
-        builders::nozzle_access::build_nozzles(b, detail)?;
+        builders::rebuild_basin(b, detail)?;
     }
     let cnt = b.nozzles.len();
     store::save_doc(&mut doc)?;
+    let _ = panel::refresh_with_doc(&doc);
     Ok(json!({ "ok": true, "nozzle_count": cnt }))
 }
 
 fn env_insert_access(params: &Value) -> Result<Value, PluginError> {
     let mut doc = ensure_doc()?;
+    let detail = doc.detail_level;
     let b = find_basin_mut(&mut doc, params)?;
     let with_walkway = params.get("with_walkway").and_then(|v| v.as_bool()).unwrap_or(false);
     b.access = Some(BasinAccessSpec {
@@ -600,10 +829,11 @@ fn env_insert_access(params: &Value) -> Result<Value, PluginError> {
         extra_blocked_y_plus: Vec::new(),
     });
     if params.get("build_geometry").and_then(|v| v.as_bool()).unwrap_or(true) {
-        builders::nozzle_access::build_access(b)?;
+        builders::rebuild_basin(b, detail)?;
     }
     let tag = b.tag.clone();
     store::save_doc(&mut doc)?;
+    let _ = panel::refresh_with_doc(&doc);
     Ok(json!({ "ok": true, "tag": tag }))
 }
 
@@ -655,10 +885,28 @@ fn env_delete(params: &Value) -> Result<Value, PluginError> {
         .or_else(|| params.get("basin_tag"))
         .and_then(|v| v.as_str())
         .unwrap_or("");
+    let to_remove: Vec<String> = doc
+        .basins
+        .iter()
+        .filter(|b| b.id == target || b.tag == target)
+        .map(|b| {
+            b.component_name
+                .clone()
+                .unwrap_or_else(|| builders::canonical_component_name(b))
+        })
+        .collect();
+    for cname in &to_remove {
+        cad::delete_component_best_effort(cname)?;
+    }
     let before = doc.basins.len();
     doc.basins.retain(|b| b.id != target && b.tag != target);
     store::save_doc(&mut doc)?;
-    Ok(json!({ "ok": true, "removed": before.saturating_sub(doc.basins.len()), "remaining": doc.basins.len() }))
+    let _ = panel::refresh_with_doc(&doc);
+    Ok(json!({
+        "ok": true,
+        "removed": before.saturating_sub(doc.basins.len()),
+        "remaining": doc.basins.len()
+    }))
 }
 
 impl Guest for SoEnv {
@@ -668,7 +916,7 @@ impl Guest for SoEnv {
             "env-init" => env_init(&val)?,
             "env-wizard" => env_wizard(&val)?,
             "env-ws-enter" => env_ws_enter(&val)?,
-            "env-refresh" => env_refresh()?,
+            "env-refresh" => env_refresh(&val)?,
             "env-insert-basin" => env_insert_basin(&val)?,
             "env-insert-stiffener-grid" => env_insert_stiffener_grid(&val)?,
             "env-insert-skid-frame" => env_insert_skid_frame(&val)?,
@@ -707,8 +955,54 @@ impl ui_provider::Guest for SoEnv {
 }
 
 impl dialog_provider::Guest for SoEnv {
-    fn update_fields(_entry: String, _values: String) -> Result<String, PluginError> {
-        Ok("{}".into())
+    fn update_fields(entry: String, values: String) -> Result<String, PluginError> {
+        let needs_basin = matches!(
+            entry.as_str(),
+            "env-insert-stiffener-grid"
+                | "env-insert-skid-frame"
+                | "env-insert-lining"
+                | "env-insert-agitator-beam"
+                | "env-insert-scraper"
+                | "env-insert-internal"
+                | "env-insert-nozzle"
+                | "env-insert-access"
+                | "env-delete"
+        );
+        if !needs_basin {
+            return Ok("{}".into());
+        }
+        let Ok(Some(doc)) = store::load_doc() else {
+            return Ok("{}".into());
+        };
+        if doc.basins.is_empty() {
+            return Ok("{}".into());
+        }
+        let choices: Vec<Value> = doc
+            .basins
+            .iter()
+            .map(|b| {
+                json!({
+                    "const": b.tag,
+                    "title": format!("{} — {}", b.tag, b.name)
+                })
+            })
+            .collect();
+        let cur = serde_json::from_str::<Value>(&values)
+            .ok()
+            .and_then(|v| v.get("basin_tag").and_then(|t| t.as_str()).map(String::from))
+            .unwrap_or_default();
+        let cur_valid = !cur.is_empty() && doc.basins.iter().any(|b| b.tag == cur || b.id == cur);
+        let mut patch = json!({
+            "basin_tag": {
+                "choices": choices
+            }
+        });
+        if !cur_valid {
+            if let Some(last) = doc.basins.last() {
+                patch["basin_tag"]["default"] = json!(last.tag);
+            }
+        }
+        Ok(patch.to_string())
     }
 }
 

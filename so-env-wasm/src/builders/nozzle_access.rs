@@ -77,14 +77,29 @@ pub fn build_nozzles(b: &BasinSpec, detail: DetailLevel) -> Result<(), PluginErr
             }
         }
 
-        // 对非泥斗底的宿主壁/顶盖执行真通孔布尔切割（泥斗底已在 bottom 开方口）
+        // 对非泥斗底的宿主壁/顶盖执行真通孔布尔切割（仅当有可拆密闭顶盖时才切 +Z 面）
         let is_hopper_nozzle = nz.face == "-Z" && !b.hoppers().is_empty();
-        if nz.cut_opening && !is_hopper_nozzle {
+        let has_top_cover = matches!(b.top_style, env_schema::TopStyle::RemovableFlatCover { .. });
+        let should_cut = nz.cut_opening && !is_hopper_nozzle && (nz.face != "+Z" || has_top_cover);
+        if should_cut {
+            let cut_depth = (b.wall_thk_mm + b.bottom_thk_mm + 40.0).max(60.0);
             let refs: Vec<&str> = targets.iter().map(String::as_str).collect();
-            let _ = cut_cylinder(cut_base, axis, id, 45.0, &refs);
+            cut_cylinder(cut_base, axis, id, cut_depth, &refs)?;
         }
     }
     Ok(())
+}
+
+/// 根据走道板实际矩形动态计算端面护栏的 Y 向起止范围（消除硬编码 1800）。
+fn walkway_y_span(acc: &env_schema::BasinAccessSpec, w: f64) -> (f64, f64) {
+    if let Some([_, _, wy0, wy1]) = acc.walkway_rect_mm {
+        let a = wy0.clamp(0.0, w);
+        let b = wy1.clamp(0.0, w);
+        if b - a >= 100.0 {
+            return (a, b);
+        }
+    }
+    (0.0, w)
 }
 
 /// 将区间 `[0, total]` 减去所有 `blocked`（左右各留 `5 mm` 间隙），得到安全踢脚板分段列表。
@@ -177,11 +192,8 @@ pub fn build_access(b: &BasinSpec) -> Result<(), PluginError> {
             }
             "-X" => {
                 let x = ox + 24.0;
-                let (y0, y1) = if b.access.as_ref().and_then(|a| a.walkway_rect_mm).is_some() {
-                    (oy + 1800.0, oy + w)
-                } else {
-                    (oy, oy + w)
-                };
+                let (wy0, wy1) = walkway_y_span(acc, w);
+                let (y0, y1) = (oy + wy0, oy + wy1);
                 let ln = (y1 - y0).max(400.0);
                 let n_posts = ((ln / 1000.0).round() as usize).max(2);
                 for i in 0..=n_posts {
@@ -201,7 +213,7 @@ pub fn build_access(b: &BasinSpec) -> Result<(), PluginError> {
             "+X" => {
                 // 若有直梯则自动在梯口处留敞口门洞，并在每段两端补立柱与踢脚板
                 let x = ox + l - 24.0;
-                let (wy0, wy1) = if acc.walkway_rect_mm.is_some() { (1800.0, w) } else { (0.0, w) };
+                let (wy0, wy1) = walkway_y_span(acc, w);
                 let door_blocks = if acc.ladder_edge.as_deref() == Some("+X") {
                     vec![BlockedInterval {
                         start_mm: acc.ladder_offset_mm - 300.0,

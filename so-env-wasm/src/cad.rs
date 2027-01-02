@@ -39,6 +39,39 @@ pub fn create_and_activate_component(name: &str) -> Result<(), PluginError> {
     Ok(())
 }
 
+/// 按名称删除旧组件（预检 `component.list`，不存在或已被用户手动删除则跳过）。
+pub fn delete_component_best_effort(name: &str) -> Result<(), PluginError> {
+    if name.trim().is_empty() {
+        return Ok(());
+    }
+    activate_root()?;
+    if let Ok(list) = cmd(
+        "component.list",
+        json!({ "compact": true, "bodies": false }),
+    ) {
+        if let Some(comps) = list.get("components").and_then(serde_json::Value::as_array) {
+            let exists = comps.iter().any(|c| {
+                c.get("name").and_then(serde_json::Value::as_str) == Some(name)
+                    || c.as_str() == Some(name)
+            });
+            if !exists {
+                return Ok(());
+            }
+        }
+    }
+    match cmd("component.delete", json!({ "component": name })) {
+        Ok(_) => Ok(()),
+        Err(err) => {
+            let msg = format!("{err:?}").to_ascii_lowercase();
+            if msg.contains("no component") || msg.contains("not found") {
+                Ok(())
+            } else {
+                Err(err)
+            }
+        }
+    }
+}
+
 /// 赋不透明 PBR 外观（忽略轻微错误，保证几何构建不因上色失败回滚）。
 pub fn paint_opaque(bodies: &[&str], color: &str, metallic: f64, roughness: f64) {
     if bodies.is_empty() {

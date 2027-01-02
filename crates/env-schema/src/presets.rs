@@ -57,6 +57,7 @@ pub fn list_presets() -> Vec<PresetInfo> {
 pub fn preset_multi_stage_react_tank(origin_y_mm: f64) -> BasinSpec {
     BasinSpec {
         id: "react_01".into(),
+        component_name: None,
         tag: "R-01".into(),
         name: "多格室反应槽".into(),
         origin_mm: [0.0, origin_y_mm, 1700.0],
@@ -220,6 +221,7 @@ pub fn preset_inclined_plate_sed_basin(origin_y_mm: f64) -> BasinSpec {
 
     BasinSpec {
         id: "sed_01".into(),
+        component_name: None,
         tag: "S-01".into(),
         name: "高效斜板沉淀池".into(),
         origin_mm: [0.0, origin_y_mm, 1700.0],
@@ -495,6 +497,7 @@ pub fn preset_react_and_sed_suite() -> EnvProjectDoc {
 pub fn preset_neutralization_basin() -> BasinSpec {
     BasinSpec {
         id: "neut_01".into(),
+        component_name: None,
         tag: "T-01".into(),
         name: "酸碱中和调节池".into(),
         origin_mm: [0.0, 0.0, 0.0],
@@ -604,6 +607,7 @@ pub fn preset_neutralization_basin() -> BasinSpec {
 pub fn preset_pickling_heating_tank() -> BasinSpec {
     BasinSpec {
         id: "pick_01".into(),
+        component_name: None,
         tag: "P-01".into(),
         name: "酸洗加热槽".into(),
         origin_mm: [0.0, 0.0, 450.0],
@@ -685,6 +689,7 @@ pub fn preset_pickling_heating_tank() -> BasinSpec {
 pub fn preset_aeration_filter_basin() -> BasinSpec {
     BasinSpec {
         id: "baf_01".into(),
+        component_name: None,
         tag: "F-01".into(),
         name: "曝气生物滤池".into(),
         origin_mm: [0.0, 0.0, 0.0],
