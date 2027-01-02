@@ -1,0 +1,19 @@
+{
+  "entry": "pv-catalog-lookup",
+  "description": "按型号查询 GB/T 706 热轧型钢（I20a）参数",
+  "params": {
+    "kind": "structural_steel",
+    "designation": "I20a"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "kind": "structural_steel",
+        "record": {
+          "designation": "I20a"
+        }
+      }
+    }
+  }
+}

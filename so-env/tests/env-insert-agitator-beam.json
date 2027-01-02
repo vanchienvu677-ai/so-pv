@@ -1,0 +1,9 @@
+{
+  "entry": "env-insert-agitator-beam",
+  "params": {
+    "motor_kw": 5.5
+  },
+  "expect": {
+    "error": "invalid_input"
+  }
+}

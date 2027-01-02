@@ -213,20 +213,116 @@
       },
       "standard": {
         "type": "string",
-        "title": "手孔标准",
-        "default": "HG/T 21530-2014",
+        "title": "执行标准",
+        "description": "留空按类别默认：手孔 HG/T 21530-2014、管法兰 HG/T 20592-2009、容器垫片 NB/T 47023-2012、视镜 NB/T 47017-2011",
         "x-solidcraft-visible-when": {
           "field": "kind",
-          "eq": "handhole"
+          "in": ["handhole", "flange", "vessel_gasket", "sight_glass"]
         }
       },
       "rating": {
         "type": "string",
         "title": "压力等级",
-        "default": "PN16",
+        "description": "如 PN16 / Class 150 / PN1.0；留空按类别默认",
         "x-solidcraft-visible-when": {
           "field": "kind",
-          "eq": "handhole"
+          "in": ["handhole", "flange", "sight_glass"]
+        }
+      },
+      "flange_type": {
+        "type": "string",
+        "title": "法兰型式",
+        "default": "WN",
+        "oneOf": [
+          { "const": "WN", "title": "WN 带颈对焊" },
+          { "const": "SO", "title": "SO 带颈平焊" },
+          { "const": "PL", "title": "PL 板式平焊" },
+          { "const": "SW", "title": "SW 承插焊" },
+          { "const": "BL", "title": "BL 法兰盖/盲板" },
+          { "const": "LWN", "title": "LWN 长高颈对焊" }
+        ],
+        "x-solidcraft-visible-when": {
+          "field": "kind",
+          "eq": "flange"
+        }
+      },
+      "designation": {
+        "type": "string",
+        "title": "热轧型钢型号",
+        "description": "如 [14a / I20a / L75x6 / HW200x200；留空则按下方型钢类别列出全表",
+        "x-solidcraft-visible-when": {
+          "field": "kind",
+          "eq": "structural_steel"
+        }
+      },
+      "family": {
+        "type": "string",
+        "title": "热轧型钢类别",
+        "description": "型号留空时按类别返回全表",
+        "default": "CHANNEL",
+        "oneOf": [
+          { "const": "CHANNEL", "title": "CHANNEL 热轧槽钢 (GB/T 706-2026)" },
+          { "const": "IBEAM", "title": "IBEAM 热轧工字钢 (GB/T 706-2026)" },
+          { "const": "ANGLE", "title": "ANGLE 热轧等边角钢 (GB/T 706-2026)" },
+          { "const": "HBEAM", "title": "HBEAM 热轧 H 型钢 (GB/T 11263-2024)" }
+        ],
+        "x-solidcraft-visible-when": {
+          "field": "kind",
+          "eq": "structural_steel"
+        }
+      },
+      "large_dn": {
+        "type": "number",
+        "title": "大端公称直径 DN (mm)",
+        "default": 150,
+        "x-solidcraft-visible-when": {
+          "field": "kind",
+          "eq": "reducer"
+        }
+      },
+      "small_dn": {
+        "type": "number",
+        "title": "小端公称直径 DN (mm)",
+        "default": 100,
+        "x-solidcraft-visible-when": {
+          "field": "kind",
+          "eq": "reducer"
+        }
+      },
+      "gasket_kind": {
+        "type": "string",
+        "title": "管法兰垫片型式",
+        "default": "SPIRAL_D",
+        "oneOf": [
+          { "const": "SPIRAL_D", "title": "SPIRAL_D 金属缠绕垫 (HG/T 20610)" },
+          { "const": "NONMETAL_RF", "title": "NONMETAL_RF 非金属平垫 (HG/T 20606)" }
+        ],
+        "x-solidcraft-visible-when": {
+          "field": "kind",
+          "eq": "pipe_gasket"
+        }
+      },
+      "support_type": {
+        "type": "string",
+        "title": "立式支座型式",
+        "default": "ear_lug",
+        "oneOf": [
+          { "const": "ear_lug", "title": "ear_lug 耳式支座 (NB/T 47065.3)" },
+          { "const": "leg", "title": "leg 腿式支座 (NB/T 47065.2)" },
+          { "const": "bracket", "title": "bracket 支承式支座 (NB/T 47065.4)" }
+        ],
+        "x-solidcraft-visible-when": {
+          "field": "kind",
+          "eq": "support_pad"
+        }
+      },
+      "model": {
+        "type": "string",
+        "title": "支座型号",
+        "description": "如耳座 B5、腿式 BN、支承式 A；留空默认 B5",
+        "x-solidcraft-visible-when": {
+          "field": "kind",
+          "eq": "support_pad"
         }
       },
       "load_ton": {

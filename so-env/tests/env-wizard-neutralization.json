@@ -1,0 +1,17 @@
+{
+  "entry": "env-wizard",
+  "params": {
+    "preset": "neutralization_basin",
+    "detail_level": "standard",
+    "build_geometry": true
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "basin_count": 1,
+        "check_ok": true
+      }
+    }
+  }
+}

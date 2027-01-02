@@ -1,0 +1,13 @@
+{
+  "entry": "env-init",
+  "params": {
+    "project_name": "测试工程"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true
+      }
+    }
+  }
+}

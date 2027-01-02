@@ -1,0 +1,10 @@
+{
+  "entry": "env-insert-nozzle",
+  "params": {
+    "face": "-X",
+    "dn": 150
+  },
+  "expect": {
+    "error": "invalid_input"
+  }
+}

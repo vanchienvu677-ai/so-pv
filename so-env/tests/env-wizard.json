@@ -1,0 +1,14 @@
+{
+  "entry": "env-wizard",
+  "params": {
+    "preset": "pickling_heating_tank",
+    "build_geometry": true
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true
+      }
+    }
+  }
+}

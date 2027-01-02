@@ -1,0 +1,10 @@
+{
+  "entry": "env-insert-access",
+  "params": {
+    "with_walkway": true,
+    "with_ladder": true
+  },
+  "expect": {
+    "error": "invalid_input"
+  }
+}

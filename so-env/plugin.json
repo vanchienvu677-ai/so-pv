@@ -1,0 +1,381 @@
+{
+  "id": "so-env",
+  "name": "湖阳环保非标槽与水处理",
+  "version": "0.1.0",
+  "min_host_version": "0.66.0",
+  "description": "面向环保水处理、湿法冶金、化工防腐、电镀酸洗的通用参数化箱式容器与非标槽体设计平台（支持多格室/四棱台泥斗/高架底座/7类内件/跨梁搅拌/中心及行车式刮泥机/自动真通孔/防漏物理算量BOM）",
+  "capabilities": [
+    "commands@0.2",
+    "design@0.1",
+    "storage@0.1",
+    "ui@0.1",
+    "forms@0.1",
+    "user-storage@0.1",
+    "dialog@0.1"
+  ],
+  "runtime": {
+    "module": "plugin.wasm",
+    "data_format": 1,
+    "limits": {
+      "fuel": 50000000000,
+      "memory_mib": 128,
+      "deadline_ms": 30000,
+      "host_calls": 256
+    },
+    "permissions": {
+      "files": [],
+      "clock": false,
+      "net": false
+    },
+    "commands": [
+      "component.create",
+      "component.rename",
+      "component.delete",
+      "component.activate",
+      "component.list",
+      "document.inspect",
+      "storage.get",
+      "storage.set",
+      "selection.delete",
+      "solid.box",
+      "solid.cylinder",
+      "solid.cone",
+      "solid.extrude",
+      "solid.revolve",
+      "solid.combine",
+      "solid.move",
+      "solid.loft",
+      "solid.pattern.rectangular",
+      "solid.pattern.circular",
+      "sketch.create",
+      "sketch.line",
+      "sketch.arc.center_point",
+      "sketch.rectangle.two_point",
+      "sketch.finish",
+      "material.assign",
+      "appearance.assign",
+      "browser.visibility"
+    ],
+    "listeners": [
+      {
+        "entry": "env-refresh",
+        "on": ["design.changed"]
+      }
+    ],
+    "entries": [
+      {
+        "name": "env-init",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "project_name": { "type": "string", "title": "工程名称", "default": "新建非标箱槽工程" },
+            "detail_level": { "type": "string", "title": "精细度", "enum": ["standard", "detailed"], "default": "standard" }
+          }
+        }
+      },
+      {
+        "name": "env-wizard",
+        "effect": "edit",
+        "job": true,
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "preset": {
+              "type": "string",
+              "title": "行业通用样板",
+              "default": "react_and_sed_suite",
+              "oneOf": [
+                { "const": "react_and_sed_suite", "title": "多格室反应槽 + 高效斜板沉淀池（双槽成套）" },
+                { "const": "multi_stage_react_tank", "title": "多格室反应槽（除氟/中和/调配）" },
+                { "const": "inclined_plate_sed_basin", "title": "高效斜板沉淀池（混凝/絮凝+双泥斗）" },
+                { "const": "neutralization_basin", "title": "酸碱中和 / 调节池（迷宫折流+曝气+密闭顶）" },
+                { "const": "pickling_heating_tank", "title": "酸洗 / 电镀加热槽（矮支腿+蛇形加热盘管）" },
+                { "const": "aeration_filter_basin", "title": "曝气生物滤池（穿孔曝气+滤料格栅+溢流堰）" }
+              ]
+            },
+            "project_name": { "type": "string", "title": "工程名称" },
+            "material": { "type": "string", "title": "主体材质", "enum": ["Q235B", "Q345R", "S30408", "S31603", "S22053", "PPH", "PP", "FRP"] },
+            "length_mm": { "type": "number", "title": "单槽长度(mm)" },
+            "width_mm": { "type": "number", "title": "单槽宽度(mm)" },
+            "height_mm": { "type": "number", "title": "单槽高度(mm)" },
+            "detail_level": { "type": "string", "title": "细节等级", "enum": ["standard", "detailed"], "default": "standard" },
+            "build_geometry": { "type": "boolean", "title": "生成三维实体", "default": true }
+          }
+        }
+      },
+      {
+        "name": "env-ws-enter",
+        "effect": "read",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "workspace": { "type": "string", "default": "envbasin" }
+          }
+        }
+      },
+      {
+        "name": "env-refresh",
+        "effect": "read",
+        "input_schema": {
+          "type": "object",
+          "properties": {}
+        }
+      },
+      {
+        "name": "env-insert-basin",
+        "effect": "edit",
+        "job": true,
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "tag": { "type": "string", "title": "位号", "default": "T-01" },
+            "name": { "type": "string", "title": "名称", "default": "矩形非标槽" },
+            "length_mm": { "type": "number", "title": "长度(mm)", "default": 4000 },
+            "width_mm": { "type": "number", "title": "宽度(mm)", "default": 2000 },
+            "height_mm": { "type": "number", "title": "高度(mm)", "default": 2500 },
+            "bottom_thk_mm": { "type": "number", "title": "底板厚(mm)", "default": 10 },
+            "wall_thk_mm": { "type": "number", "title": "壁板厚(mm)", "default": 6 },
+            "material": { "type": "string", "title": "材质", "default": "Q235B" },
+            "compartments": { "type": "integer", "title": "格室数", "default": 1 },
+            "bottom_type": { "type": "string", "title": "底型", "enum": ["flat", "sloped", "hopper"], "default": "flat" },
+            "top_type": { "type": "string", "title": "顶型", "enum": ["open", "partial_cover", "removable_cover"], "default": "open" },
+            "origin_y_mm": { "type": "number", "title": "Y 偏移(mm)", "default": 0 },
+            "origin_z_mm": { "type": "number", "title": "底面标高(mm)", "default": 0 },
+            "build_geometry": { "type": "boolean", "default": true }
+          }
+        }
+      },
+      {
+        "name": "env-insert-stiffener-grid",
+        "effect": "edit",
+        "job": true,
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "basin_tag": { "type": "string", "title": "目标槽位号" },
+            "vertical_steel": { "type": "string", "title": "竖肋型钢", "default": "[14a" },
+            "vertical_spacing_mm": { "type": "number", "title": "竖肋间距(mm)", "default": 1000 },
+            "horizontal_steel": { "type": "string", "title": "腰梁型钢", "default": "L75x6" },
+            "rim_steel": { "type": "string", "title": "圈梁型钢", "default": "[16a" },
+            "build_geometry": { "type": "boolean", "default": true }
+          }
+        }
+      },
+      {
+        "name": "env-insert-skid-frame",
+        "effect": "edit",
+        "job": true,
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "basin_tag": { "type": "string", "title": "目标槽位号" },
+            "support_type": { "type": "string", "title": "支承型式", "enum": ["elevated_skid", "leg_frame"], "default": "elevated_skid" },
+            "height_mm": { "type": "number", "title": "支承高度(mm)", "default": 1700 },
+            "beam_steel": { "type": "string", "title": "底梁/支腿型钢", "default": "I20a" },
+            "column_od_mm": { "type": "number", "title": "管柱外径(mm)", "default": 159 },
+            "column_rows": { "type": "integer", "title": "柱排数", "default": 4 },
+            "brace_steel": { "type": "string", "title": "斜撑型钢", "default": "L63x6" },
+            "build_geometry": { "type": "boolean", "default": true }
+          }
+        }
+      },
+      {
+        "name": "env-insert-lining",
+        "effect": "edit",
+        "job": true,
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "basin_tag": { "type": "string", "title": "目标槽位号" },
+            "lining_kind": { "type": "string", "title": "衬里类型", "enum": ["pre_vulc_butyl", "hot_vulc_butyl", "pe", "po", "ptfe", "glass_flake", "epoxy"], "default": "pre_vulc_butyl" },
+            "thickness_mm": { "type": "number", "title": "厚度(mm)", "default": 3 },
+            "top_wrap_mm": { "type": "number", "title": "外翻边(mm)", "default": 50 },
+            "build_geometry": { "type": "boolean", "default": true }
+          }
+        }
+      },
+      {
+        "name": "env-insert-agitator-beam",
+        "effect": "edit",
+        "job": true,
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "basin_tag": { "type": "string", "title": "目标槽位号" },
+            "mount": { "type": "string", "title": "安装方式", "enum": ["top_beam", "side_entry"], "default": "top_beam" },
+            "impeller": { "type": "string", "title": "桨型", "enum": ["pitched_blade", "turbine", "propeller", "anchor"], "default": "pitched_blade" },
+            "center_x_mm": { "type": "number", "title": "中心X(mm)" },
+            "center_y_mm": { "type": "number", "title": "中心Y(mm)" },
+            "beam_axis": { "type": "string", "enum": ["X", "Y"], "default": "Y" },
+            "motor_kw": { "type": "number", "title": "功率(kW)", "default": 7.5 },
+            "shaft_od_mm": { "type": "number", "title": "轴径(mm)", "default": 89 },
+            "impeller_od_mm": { "type": "number", "title": "桨径(mm)", "default": 1000 },
+            "impeller_stages": { "type": "integer", "title": "层数", "default": 2 },
+            "build_geometry": { "type": "boolean", "default": true }
+          }
+        }
+      },
+      {
+        "name": "env-insert-scraper",
+        "effect": "edit",
+        "job": true,
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "basin_tag": { "type": "string", "title": "目标槽位号" },
+            "scraper_kind": { "type": "string", "title": "型式", "enum": ["center_drive", "bridge_traveling"], "default": "center_drive" },
+            "center_x_mm": { "type": "number", "title": "中心X(mm)" },
+            "center_y_mm": { "type": "number", "title": "中心Y(mm)" },
+            "bridge_width_mm": { "type": "number", "title": "桥宽(mm)", "default": 800 },
+            "hopper_clearance_mm": { "type": "number", "title": "泥斗间隙(mm)", "default": 45 },
+            "build_geometry": { "type": "boolean", "default": true }
+          }
+        }
+      },
+      {
+        "name": "env-insert-internal",
+        "effect": "edit",
+        "job": true,
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "basin_tag": { "type": "string", "title": "目标槽位号" },
+            "kind": {
+              "type": "string",
+              "title": "内件类型",
+              "enum": ["inclined_plate", "weir_trough", "frp_grating", "perforated_pipe", "packing_grid", "heating_coil", "baffle"],
+              "default": "inclined_plate"
+            },
+            "x_start_mm": { "type": "number", "title": "起 X(mm)" },
+            "x_end_mm": { "type": "number", "title": "止 X(mm)" },
+            "y_start_mm": { "type": "number", "title": "起 Y(mm)" },
+            "y_end_mm": { "type": "number", "title": "止 Y(mm)" },
+            "z_mm": { "type": "number", "title": "标高 Z(mm)" },
+            "panels": { "type": "integer", "title": "格栅分块", "default": 2 },
+            "build_geometry": { "type": "boolean", "default": true }
+          }
+        }
+      },
+      {
+        "name": "env-insert-nozzle",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "basin_tag": { "type": "string", "title": "目标槽位号" },
+            "tag": { "type": "string", "title": "位号", "default": "进水" },
+            "face": { "type": "string", "title": "宿主面", "enum": ["-X", "+X", "-Y", "+Y", "-Z", "+Z"], "default": "-X" },
+            "dn": { "type": "integer", "title": "DN", "default": 150 },
+            "x_mm": { "type": "number", "title": "X(mm)" },
+            "y_mm": { "type": "number", "title": "Y(mm)" },
+            "z_mm": { "type": "number", "title": "Z(mm)" },
+            "projection_mm": { "type": "number", "title": "外伸(mm)", "default": 220 },
+            "cut_opening": { "type": "boolean", "title": "开真通孔", "default": true },
+            "lined_flange": { "type": "boolean", "title": "衬胶翻边", "default": true },
+            "build_geometry": { "type": "boolean", "default": true }
+          }
+        }
+      },
+      {
+        "name": "env-insert-access",
+        "effect": "edit",
+        "job": true,
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "basin_tag": { "type": "string", "title": "目标槽位号" },
+            "with_walkway": { "type": "boolean", "title": "含走道板", "default": false },
+            "with_ladder": { "type": "boolean", "title": "含直梯", "default": true },
+            "with_cage": { "type": "boolean", "title": "含护笼", "default": true },
+            "build_geometry": { "type": "boolean", "default": true }
+          }
+        }
+      },
+      {
+        "name": "env-check",
+        "effect": "read",
+        "input_schema": {
+          "type": "object",
+          "properties": {}
+        }
+      },
+      {
+        "name": "env-export",
+        "effect": "read",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "format": { "type": "string", "title": "导出格式", "enum": ["quote_json", "bom_csv", "report_html"], "default": "quote_json" }
+          }
+        }
+      },
+      {
+        "name": "env-delete",
+        "effect": "edit",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "basin_tag": { "type": "string", "title": "删除槽位号" }
+          }
+        }
+      }
+    ],
+    "ui": {
+      "ui_version": 1,
+      "panels": [
+        {
+          "id": "envbasin",
+          "title": "环保非标槽",
+          "zones": ["right", "bottom"],
+          "layout": { "file": "layouts/env_panel.json" },
+          "default_height": 340
+        }
+      ],
+      "workspaces": [
+        {
+          "id": "envbasin",
+          "name": "环保非标槽",
+          "icon": "ws_design",
+          "applies_to": ["part", "assembly"],
+          "ribbon": [
+            {
+              "name": "向导与工程",
+              "groups": [
+                { "name": "快速构建", "entries": ["env-init", "env-wizard", "env-delete"] }
+              ]
+            },
+            {
+              "name": "箱体与钢构",
+              "groups": [
+                { "name": "主体结构", "entries": ["env-insert-basin", "env-insert-stiffener-grid", "env-insert-skid-frame", "env-insert-lining"] }
+              ]
+            },
+            {
+              "name": "动设备与内件",
+              "groups": [
+                { "name": "水处理与工艺", "entries": ["env-insert-agitator-beam", "env-insert-scraper", "env-insert-internal"] }
+              ]
+            },
+            {
+              "name": "接管与通行",
+              "groups": [
+                { "name": "附件", "entries": ["env-insert-nozzle", "env-insert-access"] }
+              ]
+            },
+            {
+              "name": "校核与导出",
+              "groups": [
+                { "name": "交付", "entries": ["env-check", "env-export", "env-refresh"] }
+              ]
+            }
+          ],
+          "panels": [["right", ["envbasin"]]],
+          "builtin_panels": ["browser"],
+          "on_enter": "env-ws-enter",
+          "on_exit": null
+        }
+      ]
+    }
+  }
+}

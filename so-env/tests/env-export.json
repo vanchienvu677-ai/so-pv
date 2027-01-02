@@ -1,0 +1,13 @@
+{
+  "entry": "env-export",
+  "params": {
+    "format": "bom_csv"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true
+      }
+    }
+  }
+}

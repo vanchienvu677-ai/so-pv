@@ -1,0 +1,51 @@
+{
+  "root": 0,
+  "nodes": [
+    {
+      "widget": {
+        "group": [1, 2, 3]
+      }
+    },
+    {
+      "widget": {
+        "toolbar": [
+          { "label": "向导", "entry": "env-wizard", "icon": null },
+          { "label": "建槽", "entry": "env-insert-basin", "icon": null },
+          { "label": "校核", "entry": "env-check", "icon": null },
+          { "label": "导出BOM", "entry": "env-export", "icon": null },
+          { "label": "刷新", "entry": "env-refresh", "icon": null }
+        ]
+      }
+    },
+    {
+      "widget": {
+        "form": {
+          "bind": "/status",
+          "fields": [
+            { "key": "message", "label": "状态", "kind": "text", "choices": [], "on_change": null }
+          ]
+        }
+      }
+    },
+    {
+      "widget": {
+        "table": {
+          "bind": "/rows",
+          "row_id": "id",
+          "columns": [
+            { "key": "tag", "label": "位号", "unit": null },
+            { "key": "name", "label": "名称", "unit": null },
+            { "key": "size", "label": "尺寸(mm)", "unit": null },
+            { "key": "material", "label": "材质", "unit": null },
+            { "key": "cs_kg", "label": "碳钢(kg)", "unit": null },
+            { "key": "frame_kg", "label": "底座(kg)", "unit": null },
+            { "key": "lining_m2", "label": "衬里(m²)", "unit": null }
+          ],
+          "select": "single",
+          "on_select": null,
+          "on_edit": null
+        }
+      }
+    }
+  ]
+}

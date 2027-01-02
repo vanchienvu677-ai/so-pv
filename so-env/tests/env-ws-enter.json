@@ -1,0 +1,13 @@
+{
+  "entry": "env-ws-enter",
+  "params": {
+    "workspace": "envbasin"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true
+      }
+    }
+  }
+}

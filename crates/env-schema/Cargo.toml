@@ -1,0 +1,9 @@
+[package]
+name = "env-schema"
+version = "0.1.0"
+edition = "2021"
+description = "so-env 湖阳环保非标矩形槽与水处理装备领域 Schema、黄金样板、防漏 BOM 算量与工程自检引擎"
+
+[dependencies]
+pv-standards = { path = "../pv-standards" }
+serde = { version = "1", features = ["derive"] }

@@ -1,0 +1,11 @@
+{
+  "entry": "env-refresh",
+  "params": {},
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true
+      }
+    }
+  }
+}

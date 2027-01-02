@@ -15,6 +15,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
+name = "env-schema"
+version = "0.1.0"
+dependencies = [
+ "pv-standards",
+ "serde",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -122,6 +130,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "pv-standards"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -180,10 +195,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "so-env-wasm"
+version = "0.1.0"
+dependencies = [
+ "env-schema",
+ "pv-standards",
+ "serde",
+ "serde_json",
+ "wit-bindgen",
+]
+
+[[package]]
 name = "so-pv-wasm"
 version = "0.9.10"
 dependencies = [
  "pv-schema",
+ "pv-standards",
  "serde",
  "serde_json",
  "wit-bindgen",

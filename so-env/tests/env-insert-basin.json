@@ -1,0 +1,18 @@
+{
+  "entry": "env-insert-basin",
+  "params": {
+    "tag": "T-01",
+    "length_mm": 3000,
+    "width_mm": 2000,
+    "height_mm": 2000,
+    "compartments": 2,
+    "bottom_type": "hopper"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true
+      }
+    }
+  }
+}

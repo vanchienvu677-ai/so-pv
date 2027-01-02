@@ -205,7 +205,7 @@ pub(super) fn build_leg(
             cmd(
                 "solid.cylinder",
                 json!({
-                    "radius": std_leg.cap_width_mm * 0.5,
+                    "radius": leg_od * 0.5,
                     "height": cap_t,
                     "base": [cap_x, d[1] * r_leg, d[2] * r_leg],
                     "axis": [1.0, 0.0, 0.0],

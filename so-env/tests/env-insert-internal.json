@@ -1,0 +1,9 @@
+{
+  "entry": "env-insert-internal",
+  "params": {
+    "kind": "perforated_pipe"
+  },
+  "expect": {
+    "error": "invalid_input"
+  }
+}

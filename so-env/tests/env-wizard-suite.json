@@ -1,0 +1,17 @@
+{
+  "entry": "env-wizard",
+  "params": {
+    "preset": "react_and_sed_suite",
+    "detail_level": "standard",
+    "build_geometry": true
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "basin_count": 2,
+        "check_ok": true
+      }
+    }
+  }
+}

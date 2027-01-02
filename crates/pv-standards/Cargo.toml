@@ -1,0 +1,8 @@
+[package]
+name = "pv-standards"
+version = "0.1.0"
+edition = "2021"
+description = "so-pv 与 so-env 共享的国标/行标纯 Rust 数据表（热轧型钢、常用法兰、材料与衬胶参数）"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }

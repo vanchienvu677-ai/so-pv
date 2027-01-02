@@ -1,0 +1,9 @@
+{
+  "entry": "env-insert-stiffener-grid",
+  "params": {
+    "vertical_steel": "[14a"
+  },
+  "expect": {
+    "error": "invalid_input"
+  }
+}

@@ -444,18 +444,49 @@ pub fn lookup(params: &Value) -> Result<Value, PluginError> {
             }))
         }
         "structural_steel" => {
-            let desig = lookup_text(params, "designation", "[10");
-            let spec = find_structural_steel(desig).ok_or_else(|| {
-                crate::error::invalid(
+            let desig_opt = params
+                .get("designation")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let family_opt = params
+                .get("family")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            if let Some(desig) = desig_opt {
+                let spec = find_structural_steel(desig).ok_or_else(|| {
+                    crate::error::invalid(
+                        "designation",
+                        format!("未命中热轧型钢型号 {desig}（支持 GB/T 706 槽钢/工字钢/等边角钢 与 GB/T 11263 H型钢，如 [14a / I20a / L75x6 / HW200x200）"),
+                    )
+                })?;
+                Ok(json!({
+                    "ok": true,
+                    "kind": "structural_steel",
+                    "record": spec,
+                }))
+            } else if let Some(fam) = family_opt {
+                let items = crate::standards::data::structural_steel_data::list_structural_steel_by_category(fam);
+                if items.is_empty() {
+                    return Err(crate::error::invalid(
+                        "family",
+                        format!("未知型钢类别 {fam}（支持 CHANNEL / IBEAM / ANGLE / HBEAM）"),
+                    ));
+                }
+                Ok(json!({
+                    "ok": true,
+                    "kind": "structural_steel",
+                    "family": fam.to_ascii_uppercase(),
+                    "count": items.len(),
+                    "records": items,
+                }))
+            } else {
+                Err(crate::error::invalid(
                     "designation",
-                    format!("未命中热轧型钢型号 {desig}（支持 GB/T 706 槽钢/工字钢/等边角钢 与 GB/T 11263 H型钢）"),
-                )
-            })?;
-            Ok(json!({
-                "ok": true,
-                "kind": "structural_steel",
-                "record": spec,
-            }))
+                    "查询热轧型钢请传 designation（如 [14a / I20a / L75x6 / HW200x200）或传 family（CHANNEL / IBEAM / ANGLE / HBEAM）",
+                ))
+            }
         }
         "tee" => {
             let dn = num("dn", 100.0).round().max(1.0) as u32;
@@ -798,5 +829,28 @@ mod lookup_tests {
         assert!(manhole_rf_dims("HG/T 21527-2014", 500.0, "PN6").is_none());
         let m21525 = manhole_dims("HG/T 21525-2014", 500.0, "常压");
         assert_eq!((m21525.hinge_a_mm, m21525.hinge_span_l_mm, m21525.handle_b_mm, m21525.davit_h3_mm), (320.0, 710.0, 660.0, 354.0));
+    }
+
+    #[test]
+    fn catalog_lookup_structural_steel_by_designation_and_family() {
+        let by_desig = lookup(&json!({
+            "kind": "structural_steel",
+            "designation": "[14a"
+        }))
+        .unwrap();
+        assert_eq!(by_desig["ok"], true);
+        assert_eq!(by_desig["record"]["designation"], "[14a");
+
+        let by_family = lookup(&json!({
+            "kind": "structural_steel",
+            "family": "HBEAM"
+        }))
+        .unwrap();
+        assert_eq!(by_family["ok"], true);
+        assert_eq!(by_family["family"], "HBEAM");
+        assert!(by_family["count"].as_u64().unwrap_or(0) > 0);
+
+        let err = lookup(&json!({ "kind": "structural_steel" }));
+        assert!(err.is_err());
     }
 }

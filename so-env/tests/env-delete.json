@@ -1,0 +1,13 @@
+{
+  "entry": "env-delete",
+  "params": {
+    "basin_tag": "NONE"
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "ok": true
+      }
+    }
+  }
+}
