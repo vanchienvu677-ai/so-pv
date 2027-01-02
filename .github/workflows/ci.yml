@@ -30,7 +30,7 @@ jobs:
           restore-keys: |
             cargo-${{ runner.os }}-
 
-      - name: 执行 cargo test（全 workspace：pv-schema + wasm-plugin）
+      - name: 执行 cargo test（全 workspace：pv-standards + pv-schema + env-schema + wasm-plugin + so-env-wasm）
         run: cargo test --workspace
 
       - name: 静态检查（clippy 全目标 -D warnings）
@@ -56,5 +56,10 @@ jobs:
 
       - name: 执行 build.sh（清单组装校验 → wasm32 编译 → component 组件化 → plugin check/test → 打包）
         run: ./build.sh
+        env:
+          SOLIDCRAFT_CLI: ${{ github.workspace }}/solidcraft-cli-0.75.0-linux-x86_64/solidcraft-cli
+
+      - name: 执行 so-env/build.sh（so-env 环保插件单测/clippy → wasm32 编译 → component 组件化 → plugin check/test → 打包）
+        run: ./so-env/build.sh
         env:
           SOLIDCRAFT_CLI: ${{ github.workspace }}/solidcraft-cli-0.75.0-linux-x86_64/solidcraft-cli
